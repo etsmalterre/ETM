@@ -13,7 +13,7 @@ const ADRESSE_MATEL = {
 
 function doc(plus: Partial<DocLu> = {}): DocLu {
   return {
-    type: 'bon_transfert', id: 4515, date: '2026-11-26', client: '', commande_numero: null, reference: '029', coloris: 'ecru',
+    type: 'bon_transfert', id: 4515, date: '2026-11-26', client: '', commande_numero: null, reference: '029', coloris: 'ecru', nature: 'ecru',
     nb_rouleaux: 10, nb_cartons: 0, poids: 200.5, metrage: 0, envoye_le: null,
     lieu: USINE, destinataire: 'MATEL', iddestinataire_sst: 9, destination: ADRESSE_MATEL, idadresse: 24,
     idtransporteur: 21, transporteur: 'LACHAL 59', transporteur_mail: 'exploitation59@lachal.com', idenvoi: 5,

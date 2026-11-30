@@ -81,6 +81,9 @@ export interface DocumentTransporte {
   reference: string
   /** The coloris of a bon's rolls ('ecru', a dye…), '' for an avis. */
   coloris: string
+  /** What its rolls are: tombé de métier, fini, both; null without rolls
+   *  (an avis divers carries cartons). */
+  nature: 'ecru' | 'fini' | 'mixte' | null
   nb_rouleaux: number
   nb_cartons: number
   poids: number
@@ -164,6 +167,13 @@ export function placesAuSol(nbRacks: number): number {
 /** What the carrier loads: the goods and the racks holding them. */
 export function poidsBrut(poids: number, nbRacks: number): number {
   return poids + nbRacks * POIDS_RACK_VIDE_KG
+}
+
+/** What rolls are: all tombé de métier, all fini, or both; null when none. */
+export function natureDe(nb: number, nbEcru: number): DocumentTransporte['nature'] {
+  if (!(nb > 0)) return null
+  if (nbEcru >= nb) return 'ecru'
+  return nbEcru > 0 ? 'mixte' : 'fini'
 }
 
 /** Documents of one trip: same pickup place, same delivery address. */
@@ -274,6 +284,7 @@ interface BonBrut {
   metrage: number | null
   reference: string | null
   coloris: string | null
+  nb_ecru: number | null
 }
 
 /** The roll bons matching `filtre` (alias b = bon_transfert, ed = its link). */
@@ -285,7 +296,7 @@ async function lireBons(sql: Sql, filtre: ReturnType<Sql>): Promise<DocLu[]> {
            so.nom::text AS source, de.nom::text AS destinataire, ed.idenvoi,
            a.nom::text AS adr_nom, a.adresse1::text AS adr_adresse1, a.adresse2::text AS adr_adresse2,
            a.adresse3::text AS adr_adresse3, a.cp::text AS adr_cp, a.ville::text AS adr_ville, a.pays::text AS adr_pays,
-           p.nb, p.poids, p.metrage, p.reference, p.coloris
+           p.nb, p.nb_ecru, p.poids, p.metrage, p.reference, p.coloris
       FROM bon_transfert b
       LEFT JOIN envoi_document ed ON ed.type_doc = 'bon_transfert' AND ed.iddocument = b.idbon_transfert
       LEFT JOIN transporteur t ON t.idtransporteur = b.idtransporteur AND b.idtransporteur > 0
@@ -293,7 +304,7 @@ async function lireBons(sql: Sql, filtre: ReturnType<Sql>): Promise<DocLu[]> {
       LEFT JOIN sous_traitant de ON de.idsous_traitant = b.idmagasin_destination AND b.idmagasin_destination > 0
       LEFT JOIN adresse a ON a.idadresse = b.idadresse_destination AND b.idadresse_destination > 0
       LEFT JOIN LATERAL (
-        SELECT count(*)::int AS nb,
+        SELECT count(*)::int AS nb, (count(*) FILTER (WHERE pt.idpiece_ecru > 0))::int AS nb_ecru,
                sum(coalesce(se.poids, 0) + coalesce(sf.poids, 0))::float8 AS poids,
                sum(coalesce(se.metrage, 0) + coalesce(sf.metrage, 0))::float8 AS metrage,
                string_agg(DISTINCT coalesce(re.reference, rf.reference)::text, ', ') AS reference,
@@ -318,6 +329,7 @@ async function lireBons(sql: Sql, filtre: ReturnType<Sql>): Promise<DocLu[]> {
     return {
       type: 'bon_transfert' as const,
       id: Number(b.id), date: b.date, client: '', commande_numero: null, reference: txt(b.reference), coloris: txt(b.coloris),
+      nature: natureDe(num(b.nb), num(b.nb_ecru)),
       nb_rouleaux: num(b.nb), nb_cartons: 0, poids: num(b.poids), metrage: num(b.metrage), envoye_le: null,
       lieu: lieuDe(num(b.idmagasin_source), b.source),
       // Magasin 0 is the factory itself.
@@ -337,6 +349,7 @@ function docDeDepart(d: Depart): DocLu {
   return {
     type: d.kind === 'divers' ? 'avis_divers' : 'avis',
     id: d.id, date: d.date, client: d.client, commande_numero: d.commande_numero, reference: '', coloris: '',
+    nature: d.kind === 'divers' ? null : natureDe(d.nb_colis, d.nb_ecru),
     nb_rouleaux: d.kind === 'formelle' ? d.nb_colis : 0,
     nb_cartons: d.kind === 'divers' ? d.nb_colis : 0,
     poids: d.poids, metrage: d.metrage, envoye_le: d.envoye_le,
@@ -367,7 +380,7 @@ async function mailsTransporteurs(sql: Sql, ids: number[]): Promise<Map<number, 
 
 function pourEcran(d: DocLu): DocumentTransporte {
   return {
-    type: d.type, id: d.id, date: d.date, client: d.client, commande_numero: d.commande_numero, reference: d.reference, coloris: d.coloris,
+    type: d.type, id: d.id, date: d.date, client: d.client, commande_numero: d.commande_numero, reference: d.reference, coloris: d.coloris, nature: d.nature,
     nb_rouleaux: d.nb_rouleaux, nb_cartons: d.nb_cartons, poids: d.poids, metrage: d.metrage, envoye_le: d.envoye_le,
   }
 }

@@ -76,6 +76,8 @@ export interface Depart {
   numero_suivi: string
   /** Rolls picked up here (avis), cartons (divers). */
   nb_colis: number
+  /** Of the rolls, the écru ones (0 for an avis divers). */
+  nb_ecru: number
   poids: number
   metrage: number
   facture: boolean
@@ -123,6 +125,8 @@ export interface RouleauxBrut {
   idmagasin: number
   magasin: string | null
   nb: number
+  /** Of them, the tombé de métier (écru) rolls. */
+  nb_ecru: number | null
   poids: number | null
   metrage: number | null
 }
@@ -188,7 +192,7 @@ export function departsDesAvis(avis: readonly AvisBrut[], rouleaux: readonly Rou
     const commun = { ...communDe(a), kind: 'formelle' as const, client: txt(a.client) }
     const lieux = parAvis.get(commun.id) ?? []
     if (lieux.length === 0) {
-      out.push({ ...commun, cle: `formelle-${commun.id}`, lieu: LIEU_INCONNU, nb_colis: 0, poids: 0, metrage: 0 })
+      out.push({ ...commun, cle: `formelle-${commun.id}`, lieu: LIEU_INCONNU, nb_colis: 0, nb_ecru: 0, poids: 0, metrage: 0 })
       continue
     }
     for (const r of lieux) {
@@ -198,6 +202,7 @@ export function departsDesAvis(avis: readonly AvisBrut[], rouleaux: readonly Rou
         cle: lieux.length === 1 ? `formelle-${commun.id}` : `formelle-${commun.id}-${idmagasin}`,
         lieu: lieuDe(idmagasin, r.magasin),
         nb_colis: num(r.nb),
+        nb_ecru: num(r.nb_ecru),
         poids: num(r.poids),
         metrage: num(r.metrage),
       })
@@ -217,6 +222,7 @@ export function departDivers(d: AvisBrut & { ref_client: string | null; nb: numb
     client: txt(d.client) || txt(d.ref_client),
     lieu: LIEU_USINE,
     nb_colis: num(d.nb),
+    nb_ecru: 0,
     poids: 0,
     metrage: 0,
   }
@@ -266,13 +272,14 @@ export async function lireDeparts(filtreAvis: ReturnType<Sql>, filtreDivers: Ret
   const ids = avis.map((a) => Number(a.id))
   const rouleaux = ids.length === 0 ? [] : await sql<RouleauxBrut[]>`
     SELECT le.idexpedition, r.idmagasin, st.nom::text AS magasin,
-           count(*)::int AS nb, sum(r.poids)::float8 AS poids, sum(r.metrage)::float8 AS metrage
+           count(*)::int AS nb, (count(*) FILTER (WHERE r.ecru))::int AS nb_ecru,
+           sum(r.poids)::float8 AS poids, sum(r.metrage)::float8 AS metrage
       FROM ligne_expedition le
       JOIN (
-        SELECT idligne_expedition, coalesce(idmagasin, 0) AS idmagasin, poids, metrage
+        SELECT idligne_expedition, coalesce(idmagasin, 0) AS idmagasin, poids, metrage, false AS ecru
           FROM stock_fini WHERE idligne_expedition > 0
         UNION ALL
-        SELECT idligne_expedition_etm, coalesce(idmagasin, 0), poids, metrage
+        SELECT idligne_expedition_etm, coalesce(idmagasin, 0), poids, metrage, true
           FROM stock_ecru WHERE idligne_expedition_etm > 0
       ) r ON r.idligne_expedition = le.idligne_expedition
       LEFT JOIN sous_traitant st ON st.idsous_traitant = r.idmagasin

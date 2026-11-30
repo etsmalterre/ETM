@@ -10,7 +10,7 @@ function depart(id: number, plus: Partial<Depart> = {}): Depart {
     cle: `formelle-${id}`, kind: 'formelle', id, date: '2026-11-20', idclient: 7, client: 'Lemahieu',
     commande_numero: 4521, lieu: MATEL, idadresse: 12,
     destination: { nom: 'Lemahieu', adresse1: '', adresse2: '', adresse3: '', cp: '59280', ville: 'Armentières', pays: 'France', a_definir: false },
-    idtransporteur: 0, transporteur: '', idenvoi: null, numero_suivi: '', nb_colis: 3, poids: 60, metrage: 300, facture: false, envoye_le: null, destinataires: 0, ...plus,
+    idtransporteur: 0, transporteur: '', idenvoi: null, numero_suivi: '', nb_colis: 3, nb_ecru: 0, poids: 60, metrage: 300, facture: false, envoye_le: null, destinataires: 0, ...plus,
   }
 }
 

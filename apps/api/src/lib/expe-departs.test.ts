@@ -11,7 +11,7 @@ const avis = (id: number, plus: Partial<AvisBrut> = {}): AvisBrut => ({
   adr_cp: '59280', adr_ville: 'Armentières', adr_pays: 'FRANCE', envoye_le: null, destinataires: 0, ...plus,
 })
 const rouleaux = (idexpedition: number, idmagasin: number, magasin: string | null, nb = 3) =>
-  ({ idexpedition, idmagasin, magasin, nb, poids: 20.5 * nb, metrage: 100 * nb })
+  ({ idexpedition, idmagasin, magasin, nb, nb_ecru: 0, poids: 20.5 * nb, metrage: 100 * nb })
 
 describe('expe departures', () => {
   it('reads the window as whole days, bounded', () => {
