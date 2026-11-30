@@ -1,0 +1,196 @@
+// Expe › Transporteurs (repo expe; Vincent 2026-11-30): the carriers' sheet
+// and the people to write to.
+//
+// The carrier is the legacy `transporteur` row, shared with ETM (the carrier
+// of an avis, of a bon de transfert): its name, one phone, one mail, a
+// comment, and `est_visible` (a hidden carrier leaves every choice list, its
+// documents keep it). Expe edits it in place and may create one.
+//
+// Its people are Expe's own table `transporteur_contact` (migration 0094):
+// ETM's `contact` has no carrier link. A contact ticked
+// `destinataire_demande` is put in « À » of every pickup request to that
+// carrier (routes/expe-transport.ts); the carrier's own mail is offered when
+// none is. A contact is archived, never deleted.
+
+import type { Sql } from 'postgres'
+import { z } from 'zod'
+import { mpsPg } from './mps-pg.js'
+import type { Auteur } from './expe-envoi.js'
+
+export interface ContactTransporteur {
+  id: number
+  prenom: string
+  nom: string
+  /** What the person does there: « Exploitation », « Facturation »… */
+  fonction: string
+  tel: string
+  mail: string
+  /** Put in « À » of the pickup requests. */
+  destinataire_demande: boolean
+}
+
+export interface FicheTransporteur {
+  id: number
+  nom: string
+  tel: string
+  mail: string
+  commentaire: string
+  /** Offered in the choice lists (Expe and ETM). */
+  visible: boolean
+  contacts: ContactTransporteur[]
+}
+
+const txt = (v: unknown): string => (v == null ? '' : String(v).trim())
+
+/** Every carrier with its contacts, visible ones first, by name. */
+export async function listerFiches(sql: Sql = mpsPg()): Promise<FicheTransporteur[]> {
+  const [transporteurs, contacts] = await Promise.all([
+    sql<{ id: number; nom: string | null; tel: string | null; mail: string | null; commentaire: string | null; est_visible: number | null }[]>`
+      SELECT idtransporteur AS id, nom::text AS nom, tel::text AS tel, mail::text AS mail, commentaire::text AS commentaire, est_visible
+        FROM transporteur`,
+    sql<(ContactTransporteur & { idtransporteur: number })[]>`
+      SELECT id, idtransporteur, prenom, nom, fonction, tel, mail, destinataire_demande
+        FROM transporteur_contact WHERE archive_le IS NULL ORDER BY nom, prenom, id`,
+  ])
+  return transporteurs
+    .map((t) => ({
+      id: Number(t.id),
+      nom: txt(t.nom),
+      tel: txt(t.tel),
+      mail: txt(t.mail),
+      // Legacy comments carry \r line ends.
+      commentaire: txt(t.commentaire).replace(/\r\n?/g, '\n'),
+      visible: Number(t.est_visible) === 1,
+      contacts: contacts.filter((c) => Number(c.idtransporteur) === Number(t.id)).map((c) => ({
+        id: Number(c.id), prenom: c.prenom, nom: c.nom, fonction: c.fonction, tel: c.tel, mail: c.mail,
+        destinataire_demande: c.destinataire_demande,
+      })),
+    }))
+    .filter((t) => t.nom !== '')
+    .sort((a, b) => Number(b.visible) - Number(a.visible) || a.nom.localeCompare(b.nom, 'fr', { sensitivity: 'base' }))
+}
+
+export class RefusTransporteur extends Error {
+  constructor(public code: 'introuvable' | 'nom_vide' | 'nom_pris', message: string) { super(message) }
+}
+
+const MAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const mailOuVide = z.string().trim().max(200).refine((s) => s === '' || MAIL.test(s), 'Adresse e-mail invalide')
+
+const corpsTransporteur = z.object({
+  nom: z.string().trim().min(1).max(100).optional(),
+  tel: z.string().trim().max(60).optional(),
+  mail: mailOuVide.optional(),
+  commentaire: z.string().max(2000).optional(),
+  visible: z.boolean().optional(),
+})
+export type ModifTransporteur = z.infer<typeof corpsTransporteur>
+
+export function lireModifTransporteur(body: unknown): ModifTransporteur | null {
+  const p = corpsTransporteur.safeParse(body)
+  if (!p.success || Object.values(p.data).every((v) => v === undefined)) return null
+  return p.data
+}
+
+async function nomLibre(tx: Sql, nom: string, sauf: number): Promise<void> {
+  const pris = await tx`SELECT 1 FROM transporteur WHERE lower(trim(nom::text)) = lower(${nom}) AND idtransporteur <> ${sauf} LIMIT 1`
+  if (pris.length > 0) throw new RefusTransporteur('nom_pris', 'Un transporteur porte déjà ce nom.')
+}
+
+/** A new carrier, visible. Returns its id. */
+export async function creerTransporteur(nom: string, sql: Sql = mpsPg()): Promise<number> {
+  const n = nom.trim()
+  if (!n) throw new RefusTransporteur('nom_vide', 'Le nom du transporteur est obligatoire.')
+  return sql.begin(async (t) => {
+    const tx = t as unknown as Sql
+    await nomLibre(tx, n, 0)
+    const [cree] = await tx<{ id: number }[]>`
+      INSERT INTO transporteur (nom, tel, fax, mail, commentaire, est_visible, destinatairefax)
+      VALUES (${n}, '', '', '', '', 1, '') RETURNING idtransporteur AS id`
+    return Number(cree.id)
+  }) as Promise<number>
+}
+
+export async function modifierTransporteur(id: number, m: ModifTransporteur, sql: Sql = mpsPg()): Promise<void> {
+  await sql.begin(async (t) => {
+    const tx = t as unknown as Sql
+    const existe = await tx`SELECT 1 FROM transporteur WHERE idtransporteur = ${id}`
+    if (existe.length === 0) throw new RefusTransporteur('introuvable', 'Ce transporteur n’existe plus.')
+    if (m.nom !== undefined) {
+      await nomLibre(tx, m.nom, id)
+      await tx`UPDATE transporteur SET nom = ${m.nom} WHERE idtransporteur = ${id}`
+    }
+    if (m.tel !== undefined) await tx`UPDATE transporteur SET tel = ${m.tel} WHERE idtransporteur = ${id}`
+    if (m.mail !== undefined) await tx`UPDATE transporteur SET mail = ${m.mail} WHERE idtransporteur = ${id}`
+    if (m.commentaire !== undefined) await tx`UPDATE transporteur SET commentaire = ${m.commentaire} WHERE idtransporteur = ${id}`
+    if (m.visible !== undefined) await tx`UPDATE transporteur SET est_visible = ${m.visible ? 1 : 0} WHERE idtransporteur = ${id}`
+  })
+}
+
+const corpsContact = z.object({
+  prenom: z.string().trim().max(80).default(''),
+  nom: z.string().trim().max(80).default(''),
+  fonction: z.string().trim().max(80).default(''),
+  tel: z.string().trim().max(60).default(''),
+  mail: mailOuVide.default(''),
+  destinataire_demande: z.boolean().default(false),
+}).refine((c) => c.nom !== '' || c.prenom !== '' || c.mail !== '', 'Un nom ou une adresse e-mail est obligatoire')
+export type SaisieContact = z.infer<typeof corpsContact>
+
+export function lireContact(body: unknown): SaisieContact | null {
+  const p = corpsContact.safeParse(body)
+  return p.success ? p.data : null
+}
+
+export async function ajouterContact(idtransporteur: number, c: SaisieContact, par: Auteur, sql: Sql = mpsPg()): Promise<number> {
+  const existe = await sql`SELECT 1 FROM transporteur WHERE idtransporteur = ${idtransporteur}`
+  if (existe.length === 0) throw new RefusTransporteur('introuvable', 'Ce transporteur n’existe plus.')
+  const [cree] = await sql<{ id: number }[]>`
+    INSERT INTO transporteur_contact (idtransporteur, prenom, nom, fonction, tel, mail, destinataire_demande, cree_par_id, cree_par)
+    VALUES (${idtransporteur}, ${c.prenom}, ${c.nom}, ${c.fonction}, ${c.tel}, ${c.mail}, ${c.destinataire_demande}, ${par.id}, ${par.nom})
+    RETURNING id`
+  return Number(cree.id)
+}
+
+export async function modifierContact(id: number, c: SaisieContact, sql: Sql = mpsPg()): Promise<void> {
+  const fait = await sql`
+    UPDATE transporteur_contact
+       SET prenom = ${c.prenom}, nom = ${c.nom}, fonction = ${c.fonction}, tel = ${c.tel}, mail = ${c.mail},
+           destinataire_demande = ${c.destinataire_demande}
+     WHERE id = ${id} AND archive_le IS NULL RETURNING id`
+  if (fait.length === 0) throw new RefusTransporteur('introuvable', 'Ce contact n’existe plus.')
+}
+
+export async function archiverContact(id: number, sql: Sql = mpsPg()): Promise<void> {
+  const fait = await sql`UPDATE transporteur_contact SET archive_le = now() WHERE id = ${id} AND archive_le IS NULL RETURNING id`
+  if (fait.length === 0) throw new RefusTransporteur('introuvable', 'Ce contact n’existe plus.')
+}
+
+export interface Destinataire { email: string; name?: string; source: 'contact' | 'manual'; contactId?: number }
+
+/** Who a pickup request to this carrier goes to: its contacts ticked
+ *  « destinataire des demandes », else its own mail; the others as
+ *  suggestions. Pure. */
+export function destinatairesDemande(f: Pick<FicheTransporteur, 'nom' | 'mail' | 'contacts'>): { selected: Destinataire[]; suggestions: Destinataire[] } {
+  const selected: Destinataire[] = []
+  const suggestions: Destinataire[] = []
+  const vus = new Set<string>()
+  for (const c of f.contacts) {
+    const email = c.mail.trim()
+    if (!MAIL.test(email) || vus.has(email.toLowerCase())) continue
+    vus.add(email.toLowerCase())
+    const name = [c.prenom, c.nom].map((s) => s.trim()).filter(Boolean).join(' ')
+    const d: Destinataire = { email, source: 'contact', contactId: c.id, ...(name ? { name } : {}) }
+    if (c.destinataire_demande) selected.push(d); else suggestions.push(d)
+  }
+  const generique = f.mail.trim()
+  if (MAIL.test(generique) && !vus.has(generique.toLowerCase())) {
+    const d: Destinataire = { email: generique, name: f.nom, source: 'manual' }
+    if (selected.length === 0) selected.push(d); else suggestions.push(d)
+  }
+  return { selected, suggestions }
+}
+
+export async function lireFiche(id: number, sql: Sql = mpsPg()): Promise<FicheTransporteur | null> {
+  return (await listerFiches(sql)).find((f) => f.id === id) ?? null
+}

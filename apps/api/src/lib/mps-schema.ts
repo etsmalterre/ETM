@@ -2444,6 +2444,34 @@ ALTER TABLE etude_col_relance DROP CONSTRAINT etude_col_relance_cible_check;
 ALTER TABLE etude_col_relance ADD CONSTRAINT etude_col_relance_cible_check CHECK (cible IN ('type', 'labo', 'client'));
 `,
   },
+  {
+    // Expe › Transporteurs (Vincent 2026-11-30, lib/expe-transporteurs.ts): the
+    // people at a carrier. The legacy `transporteur` row holds one phone, one
+    // mail and a comment; ETM's `contact` table has no carrier link. A contact
+    // ticked `destinataire_demande` is put in « À » of the pickup request
+    // (routes/expe-transport.ts). A contact is archived, never deleted.
+    name: '0094_expe_transporteur_contact',
+    sql: `
+CREATE TABLE transporteur_contact (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idtransporteur bigint NOT NULL,
+  prenom text NOT NULL DEFAULT '',
+  nom text NOT NULL DEFAULT '',
+  fonction text NOT NULL DEFAULT '',
+  tel text NOT NULL DEFAULT '',
+  mail text NOT NULL DEFAULT '',
+  destinataire_demande boolean NOT NULL DEFAULT false,
+  cree_le timestamptz NOT NULL DEFAULT now(),
+  cree_par_id bigint NOT NULL DEFAULT 0,
+  cree_par text,
+  archive_le timestamptz
+);
+CREATE INDEX transporteur_contact_transporteur ON transporteur_contact (idtransporteur) WHERE archive_le IS NULL;
+${grantApi('SELECT, INSERT, UPDATE', 'transporteur_contact')}
+${grantApi('USAGE, SELECT', 'SEQUENCE transporteur_contact_id_seq')}
+${grantApi('INSERT, UPDATE', 'transporteur')}
+`,
+  },
 ]
 
 export interface MigrationStatus {

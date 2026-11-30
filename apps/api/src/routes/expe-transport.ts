@@ -40,6 +40,7 @@ import {
   type DocumentTransporte, type Transport,
 } from '../lib/expe-transport.js'
 import { ajouterJoursOuvres } from '../lib/jours-ouvres.js'
+import { destinatairesDemande, lireFiche } from '../lib/expe-transporteurs.js'
 import { sendMail } from '../lib/gmail.js'
 import { mpsPg } from '../lib/mps-pg.js'
 import { DemandeEnlevementPdf, type DemandeEnlevementPdfData } from '../lib/pdf/DemandeEnlevementPdf.js'
@@ -378,9 +379,12 @@ expeTransportRouter.get('/envois/:id/demande/email-defaults', async (req: Reques
     const t = await chargerTransport(req, res)
     if (!t) return
     if (!t.nb_racks) { res.status(409).json({ error: 'racks_a_compter', message: A_COMPTER }); return }
-    const selected: Destinataire[] = EMAIL.test(t.transporteur_mail)
-      ? [{ email: t.transporteur_mail, name: t.transporteur, source: 'manual' }]
-      : []
+    // The carrier's contacts ticked « destinataire des demandes », else its
+    // own mail (Expe › Transporteurs, lib/expe-transporteurs.ts).
+    const fiche = t.idtransporteur > 0 ? await lireFiche(t.idtransporteur) : null
+    const { selected, suggestions } = fiche
+      ? destinatairesDemande(fiche)
+      : { selected: [] as Destinataire[], suggestions: [] as Destinataire[] }
     const ou = [t.destination?.nom || t.destinataire, t.destination?.ville ? `(${t.destination.ville})` : ''].filter(Boolean).join(' ')
     const body =
       `Bonjour,\n\n` +
@@ -390,7 +394,7 @@ expeTransportRouter.get('/envois/:id/demande/email-defaults', async (req: Reques
       `Merci de nous confirmer par retour la date d'enlèvement et la date de livraison.\n\n` +
       `Cordialement,`
     res.json({
-      recipients: { selected, suggestions: [] },
+      recipients: { selected, suggestions },
       cc: (await derniereDemande(t.idadresse)).cc,
       subject: `Demande d'enlèvement N°${t.idenvoi} - ETS Malterre`,
       body,

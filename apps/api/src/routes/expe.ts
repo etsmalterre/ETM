@@ -40,10 +40,12 @@ import { nomUtilisateur } from '../lib/stock-fini-mesures.js'
 import { grouperEnTransports, type AdresseEnlevement } from '../lib/expe-transports.js'
 import { loadEnlevementAdresse, loadPiecesAvis } from './expeditions.js'
 import { expeTransportRouter } from './expe-transport.js'
+import { expeTransporteursRouter } from './expe-transporteurs.js'
 
 export const expeRouter: RouterType = Router()
 
 expeRouter.use('/', expeTransportRouter)
+expeRouter.use('/transporteurs', expeTransporteursRouter)
 
 expeRouter.get('/transports', async (req: Request, res: Response) => {
   try {

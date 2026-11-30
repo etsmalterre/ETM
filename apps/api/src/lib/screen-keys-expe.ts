@@ -49,6 +49,8 @@ export const EXPE_SCREEN_MENUS: readonly ExpeMenuDef[] = [
     ],
   },
   { id: 'transports', href: '/transports', label: 'Transports', screens: [] },
+  // The carriers' sheet and contacts (Vincent 2026-11-30).
+  { id: 'transporteurs', href: '/transporteurs', label: 'Transporteurs', screens: [] },
 ]
 
 /** '/a-faire-partir' → 'a_faire_partir' */

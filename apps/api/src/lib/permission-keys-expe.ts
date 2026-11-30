@@ -26,6 +26,14 @@ export const EXPE_PERMISSION_KEYS = [
       'Autorise, dans Expéditions › Transports, à choisir le transporteur d’un transport (il est écrit sur ses avis ou ses bons) et à saisir son numéro de suivi ; dans À faire partir, à créer un transport d’avis et de bons ; puis à saisir ses racks, envoyer la demande d’enlèvement, prévenir le destinataire, déclarer le départ et la livraison. Sans ce droit l’écran est en lecture seule.',
     category: 'Transports',
   },
+  // Transporteurs: the carriers' sheet and their contacts (Vincent 2026-11-30).
+  {
+    key: 'edit_transporteurs',
+    label: 'Gérer les transporteurs',
+    description:
+      'Autorise, dans Expéditions › Transporteurs, à créer un transporteur, modifier ses coordonnées et gérer ses contacts (dont ceux qui reçoivent les demandes d’enlèvement). Sans ce droit l’écran est en lecture seule.',
+    category: 'Transporteurs',
+  },
   // Agents IA: Expe's agents and automates, in the Console Administration.
   // Same keys as ETM's and TRM's, in Expe's store: reading needs only the
   // console (lib/console-acces.ts); every write of /api/agents-ia-expe and
