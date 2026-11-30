@@ -9,6 +9,10 @@ describe('urgenceEtude', () => {
     expect(urgenceEtude({ attente: 'labo', relanceLe: '20261126' }, '2026-11-26')).toEqual({ niveau: 'rouge', raison: 'Relancer l’ennoblisseur' })
     expect(urgenceEtude({ attente: 'client', relanceLe: '20261126' }, '2026-11-27')).toEqual({ niveau: 'rouge', raison: 'Relancer le client' })
   })
+  it('the client owes its type: red on its relance day', () => {
+    expect(urgenceEtude({ attente: 'type', relanceLe: '20261120' }, '2026-11-19')).toBeNull()
+    expect(urgenceEtude({ attente: 'type', relanceLe: '20261120' }, '2026-11-20')).toEqual({ niveau: 'rouge', raison: 'Relancer le client pour le type' })
+  })
   it('asks nothing once accepted or cancelled, nor without a date', () => {
     expect(urgenceEtude({ attente: 'acceptee', relanceLe: null }, '2026-11-27')).toBeNull()
     expect(urgenceEtude({ attente: 'annulee', relanceLe: null }, '2026-11-27')).toBeNull()
@@ -17,6 +21,12 @@ describe('urgenceEtude', () => {
 })
 
 describe('etapeEtude', () => {
+  it('opened without its type: the client holds it from the creation, red after its 10 days', () => {
+    const e = etapeEtude({ statut: 1, dateReception: null, creeLe: '20261110' }, [], [], '2026-11-30')
+    expect(e).toMatchObject({ attente: 'type', origine: 'creation', depuis: '2026-11-10', relances: 0 })
+    expect(e.fenetre).toMatchObject({ depuis: '2026-11-10', echeance: '2026-11-20', depassee: true })
+    expect(e.urgence?.raison).toBe('Relancer le client pour le type')
+  })
   it('the lab holds it from the type received: red once its 17 days are gone', () => {
     // Étude 1411 « 2411 paprika », type received on 2026-11-09, no soumission.
     const e = etapeEtude({ statut: 1, dateReception: '20261109' }, [], [], '2026-11-27')

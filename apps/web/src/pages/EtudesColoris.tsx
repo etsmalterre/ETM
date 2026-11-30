@@ -36,6 +36,7 @@ import {
   History,
   Inbox,
   Barcode,
+  Package,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -68,6 +69,11 @@ import { postEmail } from '@/lib/email'
 // ── Types ────────────────────────────────────────────────
 
 type EtudeStatut = 1 | 2 | 3 | 4
+/** The statut as shown: 0 = « Attente du type », an étude still in statut 1 whose client has not sent
+ *  its type (no reception date, no soumission — API `etatEtude`, Vincent 2026-11-30). */
+type StatutAffiche = 0 | EtudeStatut
+const statutAffiche = (e: { statut_col: EtudeStatut; attente?: string | null }): StatutAffiche =>
+  e.attente === 'type' ? 0 : e.statut_col
 /** The left list's buckets: running (the lab or the client holds the étude), closed
  *  (accepted / cancelled), all. The statut itself is a search-bar tag. */
 type StatutFilter = 'en_cours' | 'terminees' | 'all'
@@ -100,8 +106,9 @@ interface EtudeListRow {
   sous_traitant_nom: string | null
   nb_soumissions: number
   last_soumission_date: string | null
-  /** Who holds a running étude (a refused soumission gives it back to the lab); null once closed. */
-  attente?: 'labo' | 'client' | 'acceptee' | 'annulee' | null
+  /** Who holds a running étude: the client for its type, the lab (a refused soumission gives it back to
+   *  the lab), the client for its answer; null once closed. */
+  attente?: 'type' | 'labo' | 'client' | 'acceptee' | 'annulee' | null
   urgence?: UrgenceEtude | null
 }
 
@@ -153,9 +160,9 @@ interface SousTraitantOption { IDsous_traitant: number; nom: string | null }
 
 // The statut's look, shared by the footer pill, the list card and the search-bar tag
 // (§29.8). Colour = whose move, as on a lot (Qualité › Suivi lots): sky the
-// ennoblisseur, violet the client, green done. Never amber nor red: those say
-// « Malterre has something to do » (§41) and belong to the card's liseré.
-const STATUT_META: Record<EtudeStatut, {
+// ennoblisseur, violet the client (its type, then its answer), green done. Never amber
+// nor red: those say « Malterre has something to do » (§41) and belong to the card's liseré.
+const STATUT_META: Record<StatutAffiche, {
   label: string
   /** The list's bucket the statut falls in. */
   bucket: Exclude<StatutFilter, 'all'>
@@ -163,13 +170,14 @@ const STATUT_META: Record<EtudeStatut, {
   /** Solid bg + matching border (white text). */
   solidBg: string
 }> = {
+  0: { label: 'Attente du type', bucket: 'en_cours', icon: Package, solidBg: 'bg-violet-500 border-violet-500' },
   1: { label: 'Attente labo', bucket: 'en_cours', icon: FlaskConical, solidBg: 'bg-sky-600 border-sky-600' },
   2: { label: 'Soumis au client', bucket: 'en_cours', icon: Send, solidBg: 'bg-violet-500 border-violet-500' },
   3: { label: 'Accepté', bucket: 'terminees', icon: CheckCircle2, solidBg: 'bg-success border-success' },
   4: { label: 'Annulé', bucket: 'terminees', icon: Ban, solidBg: 'bg-zinc-500 border-zinc-500' },
 }
 
-const STATUT_ORDER: EtudeStatut[] = [1, 2, 3, 4]
+const STATUT_ORDER: StatutAffiche[] = [0, 1, 2, 3, 4]
 const FILTERS: Array<{ key: StatutFilter; label: string }> = [
   { key: 'en_cours', label: 'En cours' },
   { key: 'terminees', label: 'Terminées' },
@@ -177,7 +185,7 @@ const FILTERS: Array<{ key: StatutFilter; label: string }> = [
 ]
 
 /** The statut on a left-list card or a search-bar tag: the footer's solid colour (§29.8). */
-function StatutPill({ statut, className, children }: { statut: EtudeStatut; className?: string; children?: React.ReactNode }) {
+function StatutPill({ statut, className, children }: { statut: StatutAffiche; className?: string; children?: React.ReactNode }) {
   const meta = STATUT_META[statut]
   const Icon = meta.icon
   return (
@@ -192,7 +200,7 @@ function StatutPill({ statut, className, children }: { statut: EtudeStatut; clas
 /** Search-bar tags: one per statut, counted over the bucket's list. */
 function etudeTags(rows: EtudeListRow[]): SearchTagDef<EtudeListRow>[] {
   return STATUT_ORDER.map((statut): SearchTagDef<EtudeListRow> => {
-    const predicate = (r: EtudeListRow) => r.statut_col === statut
+    const predicate = (r: EtudeListRow) => statutAffiche(r) === statut
     return {
       key: `statut:${statut}`,
       label: STATUT_META[statut].label,
@@ -353,12 +361,13 @@ export function EtudesColoris() {
   // demande d'étude to the lab, and the relance of whoever holds the étude —
   // sending it IS the relance and restarts the holder's clock.
   const etape = detail?.etape
-  const aRelancer = etape?.attente === 'labo' || etape?.attente === 'client' ? etape.attente : null
+  const aRelancer = etape?.attente === 'type' || etape?.attente === 'labo' || etape?.attente === 'client' ? etape.attente : null
+  const titreRelance = aRelancer === 'type' ? 'Relancer le client pour le type' : aRelancer === 'labo' ? 'Relancer l’ennoblisseur' : 'Relancer le client'
   const mails: MailChoix[] = [
     { key: 'demande', label: 'Demande d’étude coloris', icon: Palette, onSelect: () => setEmailModalOpen(true) },
     ...(aRelancer ? [{
       key: 'relance',
-      label: aRelancer === 'labo' ? 'Relancer l’ennoblisseur' : 'Relancer le client',
+      label: titreRelance,
       icon: BellRing,
       niveau: etape?.urgence ? 'rouge' as const : null,
       onSelect: () => setRelanceOpen(true),
@@ -446,12 +455,19 @@ export function EtudesColoris() {
     },
   })
 
+  // « Attente du type » is not a statut of its own: it is statut 1 without the type's reception date.
+  // Back to it clears the date; from it to « Attente labo » = the type received today, the lab's
+  // clock starts (Vincent 2026-11-30).
   const changeStatutMut = useMutation({
-    mutationFn: (newStatut: EtudeStatut) =>
-      apiFetch(`/etudes-coloris/${selectedId}`, {
-        method: 'PUT',
-        body: JSON.stringify({ statut_col: newStatut }),
-      }),
+    mutationFn: (next: StatutAffiche) => {
+      const enType = detail?.etape?.attente === 'type'
+      const t = new Date()
+      const aujourdhui = `${t.getFullYear()}${String(t.getMonth() + 1).padStart(2, '0')}${String(t.getDate()).padStart(2, '0')}`
+      const body = next === 0 ? { statut_col: 1, date_reception_type: '' }
+        : next === 1 && enType ? { date_reception_type: aujourdhui }
+          : { statut_col: next }
+      return apiFetch(`/etudes-coloris/${selectedId}`, { method: 'PUT', body: JSON.stringify(body) })
+    },
     onSuccess: () => {
       invalidateAll()
       invalidateCommandeClientCaches(queryClient) // an order line may wait for this étude
@@ -767,7 +783,7 @@ export function EtudesColoris() {
         <SendEmailDialog
           open={relanceOpen}
           onClose={() => setRelanceOpen(false)}
-          title={aRelancer === 'client' ? 'Relancer le client' : 'Relancer l’ennoblisseur'}
+          title={titreRelance}
           contextLabel={detail?.libelle ?? undefined}
           queryKey={['etude-relance-email', selectedId, etape?.derniereRelance ?? '']}
           loadDefaults={() => apiFetch(`/etudes-coloris/${selectedId}/relance/email-defaults`)}
@@ -1008,7 +1024,7 @@ function EtudeListCard({
         <p className="text-xs text-muted-foreground truncate min-w-0 flex-1">
           {etude.client_nom ?? '—'}
         </p>
-        <StatutPill statut={etude.statut_col} className="flex-shrink-0" />
+        <StatutPill statut={statutAffiche(etude)} className="flex-shrink-0" />
       </div>
       {etude.urgence && (
         <p className="text-[11px] font-medium mt-1 truncate text-red-600" title={etude.urgence.raison}>
@@ -1813,7 +1829,7 @@ interface EtudeHistoryEvent {
   soumissionId: number | null
   soumissionObservation: string | null
   /** kind='relance': who was chased, and who sent it. */
-  cible?: 'labo' | 'client'
+  cible?: 'type' | 'labo' | 'client'
   par?: string
 }
 
@@ -1856,7 +1872,7 @@ function EtudeDetailSidebar({
   onIDClientChange: (n: number) => void
   onIDRefFiniChange: (n: number) => void
   onIDSousTraitantChange: (n: number) => void
-  onChangeStatut: (s: EtudeStatut) => void
+  onChangeStatut: (s: StatutAffiche) => void
   isChangingStatut: boolean
 }) {
   const [activeTab, setActiveTab] = useState<EtudeSidebarTab>('info')
@@ -1980,7 +1996,8 @@ function EtudeDetailSidebar({
       </div>
 
       <EtudeStatutFooter
-        current={detail.statut_col}
+        current={detail.etape?.attente === 'type' ? 0 : detail.statut_col}
+        typeRecu={detail.soumissions.length > 0}
         onChange={onChangeStatut}
         isChanging={isChangingStatut}
         disabled={isEditing}
@@ -2110,6 +2127,23 @@ function EtudeInfoTab({
                 className={inputCls}
               />
             ) : (detail.desig_client?.trim() || '—')
+          }
+        />
+        {/* Empty = the étude waits for the client's type (Vincent 2026-11-30); the lab's 17 days start
+            on this date. Same field as the footer's « Attente du type » → « Attente labo ». */}
+        <KV
+          label="Type reçu le"
+          value={
+            isEditing ? (
+              <input
+                type="date"
+                value={editDateRecep}
+                onChange={(e) => onDateRecepChange(e.target.value)}
+                className={inputCls}
+              />
+            ) : detail.date_reception_type
+              ? formatHfsqlDate(detail.date_reception_type)
+              : <span className="italic text-muted-foreground">en attente</span>
           }
         />
       </div>
@@ -2292,11 +2326,11 @@ function HistoryEventCard({ event }: { event: EtudeHistoryEvent }) {
     return (
       <div className="rounded-lg border border-border/60 bg-card shadow-sm p-2.5 flex items-start gap-2.5">
         <div className="h-7 w-7 rounded-md flex items-center justify-center flex-shrink-0 bg-zinc-100">
-          <BellRing className={cn('h-3.5 w-3.5', event.cible === 'client' ? 'text-violet-600' : 'text-sky-600')} />
+          <BellRing className={cn('h-3.5 w-3.5', event.cible === 'labo' ? 'text-sky-600' : 'text-violet-600')} />
         </div>
         <div className="min-w-0 flex-1">
           <p className="text-xs font-medium leading-snug">
-            {event.cible === 'client' ? 'Client relancé' : 'Ennoblisseur relancé'}
+            {event.cible === 'type' ? 'Client relancé pour le type' : event.cible === 'client' ? 'Client relancé' : 'Ennoblisseur relancé'}
           </p>
           <div className="flex items-center justify-between gap-2 mt-1">
             <span className="text-[10px] text-muted-foreground truncate">{event.par ?? ''}</span>
@@ -2388,10 +2422,12 @@ function AdresseReadOnlyCard({
 // ── Status footer (multi-state pill + menu) — §29.4 ──────
 
 function EtudeStatutFooter({
-  current, onChange, isChanging, disabled, canChange,
+  current, typeRecu, onChange, isChanging, disabled, canChange,
 }: {
-  current: EtudeStatut
-  onChange: (next: EtudeStatut) => void
+  current: StatutAffiche
+  /** A soumission exists: the type was there, « Attente du type » is no longer offered. */
+  typeRecu: boolean
+  onChange: (next: StatutAffiche) => void
   isChanging: boolean
   disabled: boolean
   /** Without the write right the pill keeps displaying the statut but loses
@@ -2461,7 +2497,7 @@ function EtudeStatutFooter({
       </div>
       {menuOpen && canChange && (
         <div className="absolute bottom-full right-0 mb-1 w-full min-w-[220px] rounded-lg border bg-white shadow-lg overflow-hidden z-50">
-          {STATUT_ORDER.map((s) => {
+          {STATUT_ORDER.filter((s) => s !== 0 || !typeRecu || current === 0).map((s) => {
             const m = STATUT_META[s]
             const active = current === s
             const SIcon = m.icon
@@ -2519,20 +2555,17 @@ function CreateEtudeDialog({
   const [dateRecep, setDateRecep] = useState('')
   const [error, setError] = useState<string | null>(null)
 
-  // Reset on open. Date de réception defaults to today.
+  // Reset on open. The type's reception date starts EMPTY: an étude is often opened before the
+  // client sent its type, and it then waits for it (Vincent 2026-11-30, order 3944).
   useEffect(() => {
     if (open) {
-      const now = new Date()
-      const y = now.getFullYear()
-      const m = String(now.getMonth() + 1).padStart(2, '0')
-      const d = String(now.getDate()).padStart(2, '0')
       setLibelle('')
       setIDclient(0)
       setIDRefFini(0)
       setIDsoustraitant(0)
       setNumCommande('')
       setDesigClient('')
-      setDateRecep(`${y}-${m}-${d}`)
+      setDateRecep('')
       setError(null)
     }
   }, [open])
@@ -2669,7 +2702,7 @@ function CreateEtudeDialog({
           <div className="grid grid-cols-2 gap-2">
             <div className="space-y-1">
               <label className="text-xs font-medium text-muted-foreground">
-                Date de réception
+                Type reçu le
               </label>
               <input
                 type="date"

@@ -46,6 +46,9 @@ describe('an étude coloris as its lab reads it', () => {
     expect(v2.soumissions.map((s) => s.version)).toEqual(['v1', 'v2'])
   })
 
+  it('still waiting for the client’s type: the lab has nothing in hand, not listed (order 3944)', () => {
+    expect(etudePartenaire(etude({ dateReception: null }), TODAY)).toBeNull()
+  })
   it('accepted: the coloris created and the day; cancelled: not listed', () => {
     const e = etudePartenaire(etude({ statut: 3, colorisCree: '512 bleu chambray 63901/2', soumissions: [soum(1, '20261112', 1, '20261120')] }), TODAY)!
     expect(e).toMatchObject({ etape: 'acceptee', coloris: '512 bleu chambray 63901/2', accepteeLe: '2026-11-20', fenetre: null, attenteReponse: null })

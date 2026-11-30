@@ -1,18 +1,19 @@
 // Finis › Études coloris — « Prochaines étapes », the first section of an étude's body
-// (Vincent 2026-11-27): who holds the étude now (the ennoblisseur's lab or the client),
+// (Vincent 2026-11-27): who holds the étude now (the client for its type, the ennoblisseur's
+// lab, or the client for its answer — the type step since 2026-11-30),
 // what started its wait, and its clock in working days. Same grammar as a lot's card
 // (components/qualite/LotCycle.tsx `CycleCard`); no button on the card: the relance is
 // the header's « @ » button, the statut the footer's pill.
 // The step is computed by apps/api/src/lib/etude-etape.ts, never here.
 
-import { Ban, CheckCircle2, FlaskConical, ListChecks, Send } from 'lucide-react'
+import { Ban, CheckCircle2, FlaskConical, ListChecks, Package, Send } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 /** The étude's step (API `EtapeEtude`). Dates 'YYYY-MM-DD'. */
 export interface EtapeEtude {
-  attente: 'labo' | 'client' | 'acceptee' | 'annulee'
+  attente: 'type' | 'labo' | 'client' | 'acceptee' | 'annulee'
   /** What started the holder's wait. */
-  origine: 'reception' | 'refus' | 'soumission' | null
+  origine: 'creation' | 'reception' | 'refus' | 'soumission' | null
   depuis: string | null
   /** Our relances of the current holder since then. */
   relances: number
@@ -36,17 +37,19 @@ export function EtapeEtudeCard({
   coloris: string | null
 }) {
   const { attente, fenetre: f } = etape
-  const enCours = attente === 'labo' || attente === 'client'
+  const enCours = attente === 'type' || attente === 'labo' || attente === 'client'
   const rouge = !!etape.urgence
   const retard = f ? f.ecoules - f.jours : 0
   // Colour = whose move, as on a lot: sky the ennoblisseur, violet the client.
-  const Icon = attente === 'labo' ? FlaskConical : attente === 'client' ? Send : attente === 'acceptee' ? CheckCircle2 : Ban
-  const iconColor = attente === 'labo' ? 'text-sky-600' : attente === 'client' ? 'text-violet-600' : attente === 'acceptee' ? 'text-green-600' : 'text-muted-foreground'
-  const titre = attente === 'labo'
+  const Icon = attente === 'type' ? Package : attente === 'labo' ? FlaskConical : attente === 'client' ? Send : attente === 'acceptee' ? CheckCircle2 : Ban
+  const iconColor = attente === 'labo' ? 'text-sky-600' : attente === 'client' || attente === 'type' ? 'text-violet-600' : attente === 'acceptee' ? 'text-green-600' : 'text-muted-foreground'
+  const titre = attente === 'type' ? 'Type attendu du client'
+    : attente === 'labo'
     ? (etape.origine === 'refus' ? 'Nouvelle soumission attendue de l’ennoblisseur' : 'Soumission attendue de l’ennoblisseur')
     : attente === 'client' ? 'Réponse du client attendue'
       : attente === 'acceptee' ? 'Étude acceptée' : 'Étude annulée'
-  const origine = etape.origine === 'reception' ? `type reçu le ${jjmm(etape.depuis)}`
+  const origine = etape.origine === 'creation' ? `étude ouverte le ${jjmm(etape.depuis)}`
+    : etape.origine === 'reception' ? `type reçu le ${jjmm(etape.depuis)}`
     : etape.origine === 'refus' ? `soumission refusée par le client le ${jjmm(etape.depuis)}`
       : etape.origine === 'soumission' ? `soumis le ${jjmm(etape.depuis)}` : ''
   const relance = etape.derniereRelance
@@ -93,7 +96,7 @@ export function EtapeEtudeCard({
                 key={i}
                 className={cn(
                   'h-2 flex-1 rounded-full',
-                  i >= f.ecoules ? 'bg-zinc-200' : rouge ? 'bg-red-500' : attente === 'client' ? 'bg-violet-500' : 'bg-sky-500',
+                  i >= f.ecoules ? 'bg-zinc-200' : rouge ? 'bg-red-500' : attente === 'labo' ? 'bg-sky-500' : 'bg-violet-500',
                 )}
               />
             ))}

@@ -20,11 +20,21 @@
 // without engagement, and no date is written on them while they wait (dateEnEtude). Once the coloris is
 // accepted the line is an ordinary one without a date — red « sans délai » — and the first date it is
 // given is its engagement, not a report.
+//
+// The type first (Vincent 2026-11-30, order 3944: MATEL was chased on 19/11 for an étude it had never
+// received — « il faudrait que j'ai un type »): an étude is often opened before the client sent its
+// « type » (a sample of the colour, on whatever support). Until it arrives the hand is the CLIENT's: an
+// étude without `date_reception_type` and without a soumission waits for its type, from its creation
+// (`cree_le`), and we chase the client after 10 days. « Type reçu » writes the date and hands it to the
+// lab, whose 17 days start then. The lab never sees an étude still waiting for its type.
 
 import { query, fixEncoding } from './hfsql-auto.js'
 import { mpsPg } from './mps-pg.js'
+import { company } from './pdf/theme.js'
 
 export const SEUILS_ETUDE = {
+  /** days the client has to send its type (the colour sample) before we chase */
+  type: 10,
   /** days the lab (the étude's ennoblisseur) has to send a soumission before we chase */
   labo: 17,
   /** days the client has to answer a soumission before we chase */
@@ -36,8 +46,15 @@ export const LIBELLE_COLORIS_EN_ETUDE = 'Coloris en cours d’étude'
 /** …and under it on the confirmation, in place of a date it cannot carry yet (Vincent 2026-11-27). */
 export const MENTION_DELAI_EN_ETUDE = 'Délai communiqué à la validation du coloris'
 
-/** Who holds the étude now: the lab, the client, or nobody (accepted / cancelled). */
-export type AttenteEtude = 'labo' | 'client' | 'acceptee' | 'annulee'
+/** Who holds the étude now: the client for its type, the lab, the client for its answer, or nobody
+ *  (accepted / cancelled). */
+export type AttenteEtude = 'type' | 'labo' | 'client' | 'acceptee' | 'annulee'
+
+/** Whom a relance chases: the client for its type, the lab, the client for its answer. */
+export type CibleRelance = 'type' | 'labo' | 'client'
+
+/** The attentes Malterre chases (an étude still running). */
+export const attenteEnCours = (a: AttenteEtude): a is CibleRelance => a === 'type' || a === 'labo' || a === 'client'
 
 export interface SoumissionEtude {
   id: number
@@ -50,7 +67,7 @@ export interface SoumissionEtude {
 }
 
 export interface RelanceEtude {
-  cible: 'labo' | 'client'
+  cible: CibleRelance
   /** YYYYMMDD */
   le: string
 }
@@ -87,9 +104,10 @@ function plusJours(d: string, n: number): string {
  * Who holds the étude and since when (pure).
  * statut_col: 1 attente labo · 2 soumis au client · 3 accepté · 4 annulé. A refused soumission keeps
  * statut 2 in the data while the lab works on the next one: the latest soumission decides.
+ * Without a type received and without any soumission, the client owes its type (`creeLe` starts it).
  */
 export function etatEtude(
-  e: { statut: number; dateReception: string | null; derniereAction?: string | null },
+  e: { statut: number; dateReception: string | null; derniereAction?: string | null; creeLe?: string | null },
   soumissions: readonly SoumissionEtude[],
   relances: readonly RelanceEtude[],
 ): EtatEtude {
@@ -99,9 +117,12 @@ export function etatEtude(
   const derniere = [...soumissions].sort((a, b) =>
     (a.dateSoum ?? '').localeCompare(b.dateSoum ?? '') || a.id - b.id).pop()
   if (derniere?.accepte === 1) return rien('acceptee')
-  let attente: 'labo' | 'client'
+  let attente: CibleRelance
   let depuis: string | null
-  if (derniere && derniere.accepte === 0) {
+  if (!derniere && !e.dateReception) {
+    attente = 'type'
+    depuis = e.creeLe ?? e.derniereAction ?? null
+  } else if (derniere && derniere.accepte === 0) {
     attente = 'client'
     depuis = derniere.dateSoum
   } else {
@@ -125,13 +146,13 @@ export async function etudesParId(ids: readonly number[]): Promise<Map<number, E
   const u = Array.from(new Set(ids.filter((x) => Number.isInteger(x) && x > 0)))
   if (u.length === 0) return out
   const [etudes, soums, relances] = await Promise.all([
-    query<{ IDetude_col: number; libelle: string | null; statut_col: number; date_reception_type: unknown; date_derniere_action: unknown }>(
-      `SELECT IDetude_col, libelle, statut_col, date_reception_type, date_derniere_action FROM etude_col WHERE IDetude_col IN (${u.join(',')})`,
+    query<{ IDetude_col: number; libelle: string | null; statut_col: number; date_reception_type: unknown; date_derniere_action: unknown; cree_le: unknown }>(
+      `SELECT IDetude_col, libelle, statut_col, date_reception_type, date_derniere_action, cree_le FROM etude_col WHERE IDetude_col IN (${u.join(',')})`,
     ),
     query<{ IDsoum_col: number; IDetude_col: number; date_soum: unknown; date_reponse: unknown; accepte: number | null }>(
       `SELECT IDsoum_col, IDetude_col, date_soum, date_reponse, accepte FROM soum_col WHERE IDetude_col IN (${u.join(',')})`,
     ),
-    mpsPg()<{ idetude_col: number; cible: 'labo' | 'client'; relancee_le: Date }[]>`
+    mpsPg()<{ idetude_col: number; cible: CibleRelance; relancee_le: Date }[]>`
       SELECT idetude_col, cible, relancee_le FROM etude_col_relance WHERE idetude_col IN ${mpsPg()(u)}`,
   ])
   for (const e of etudes) {
@@ -141,7 +162,7 @@ export async function etudesParId(ids: readonly number[]): Promise<Map<number, E
     }))
     const r = relances.filter((x) => Number(x.idetude_col) === id).map((x) => ({ cible: x.cible, le: ymd(x.relancee_le)! }))
     const etat = etatEtude(
-      { statut: Number(e.statut_col) || 0, dateReception: ymd(e.date_reception_type), derniereAction: ymd(e.date_derniere_action) },
+      { statut: Number(e.statut_col) || 0, dateReception: ymd(e.date_reception_type), derniereAction: ymd(e.date_derniere_action), creeLe: ymd(e.cree_le) },
       s, r,
     )
     out.set(id, { id, libelle: String(e.libelle ?? '').trim(), ...etat })
@@ -172,7 +193,7 @@ export function dateEnEtude(p: { enPreparation: boolean; actuelle: string; deman
 /** Every relance of one étude, oldest first, with who sent it (the étude's own screen: its step and its
  *  Historique). `le` YYYYMMDD, `quand` 'YYYY-MM-DD HH:MM:SS.mmm' (the shape of the screen's other events). */
 export async function relancesEtude(etudeId: number): Promise<Array<RelanceEtude & { id: number; quand: string; par: string }>> {
-  const rows = await mpsPg()<{ id: number; cible: 'labo' | 'client'; relancee_le: Date; par: string | null }[]>`
+  const rows = await mpsPg()<{ id: number; cible: CibleRelance; relancee_le: Date; par: string | null }[]>`
     SELECT id, cible, relancee_le, par FROM etude_col_relance WHERE idetude_col = ${etudeId} ORDER BY relancee_le, id`
   const p = (n: number, l = 2) => String(n).padStart(l, '0')
   return rows.map((r) => {
@@ -236,7 +257,7 @@ export async function refusLienEtude(
 export interface DestinataireRelance { email: string; name?: string; source: 'contact'; contactId: number }
 
 export interface RelanceEtudeMail {
-  cible: 'labo' | 'client'
+  cible: CibleRelance
   /** who the dialog names in its title: the dyer or the client */
   destinataire: string
   recipients: { selected: DestinataireRelance[]; suggestions: DestinataireRelance[] }
@@ -296,7 +317,7 @@ async function commandeDe(idCommande: number): Promise<CommandeEtude | null> {
 /** The mail to whoever holds the étude. Without a client order, it says nothing of one. */
 async function mailRelance(etudeId: number, commande: CommandeEtude | null): Promise<RelanceEtudeMail | null> {
   const etat = (await etudesParId([etudeId])).get(etudeId)
-  if (!etat || (etat.attente !== 'labo' && etat.attente !== 'client')) return null
+  if (!etat || !attenteEnCours(etat.attente)) return null
 
   const etudes = await query<{ IDclient: number; IDsous_traitant: number; IDref_fini: number }>(
     `SELECT IDclient, IDsous_traitant, IDref_fini FROM etude_col WHERE IDetude_col = ${etudeId}`)
@@ -345,10 +366,31 @@ async function mailRelance(etudeId: number, commande: CommandeEtude | null): Pro
   const fixed = await fixEncoding(contacts, 'contact', 'IDcontact', ['nom', 'prenom', 'mail'])
   const parSoumission = fixed.some((c: any) => Number(c.envoi_soumission) === 1)
   const pourCommande = commande ? `, pour votre commande N°${numero}${refClient ? ` (${refClient})` : ''}` : ''
+  const recipients = trierContacts(fixed, (c) => Number(parSoumission ? c.envoi_soumission : c.envoi_commande) === 1)
+  if (etat.attente === 'type') {
+    return {
+      cible: 'type',
+      destinataire: clientNom,
+      recipients,
+      subject: commande
+        ? `Votre type coloris — commande N°${numero}${refClient ? ` (${refClient})` : ''}`
+        : `Votre type coloris — ${etat.libelle}${ref ? ` · ${ref}` : ''}`,
+      body: [
+        'Bonjour,',
+        '',
+        `Pour lancer l’étude du coloris « ${etat.libelle} »${ref ? ` sur la référence ${ref}` : ''}${pourCommande}, nous attendons votre type (un échantillon de la couleur, sur le support de votre choix).`,
+        '',
+        `Pourriez-vous nous l’envoyer à l’adresse suivante : ETS MALTERRE, ${company.address1}, ${company.zip} ${company.city} ?`,
+        'Dès sa réception, nous lançons l’étude.',
+        '',
+        'Cordialement,',
+      ].join('\n'),
+    }
+  }
   return {
     cible: 'client',
     destinataire: clientNom,
-    recipients: trierContacts(fixed, (c) => Number(parSoumission ? c.envoi_soumission : c.envoi_commande) === 1),
+    recipients,
     subject: commande
       ? `Votre choix de coloris — commande N°${numero}${refClient ? ` (${refClient})` : ''}`
       : `Votre choix de coloris — ${etat.libelle}${ref ? ` · ${ref}` : ''}`,
@@ -371,9 +413,9 @@ export async function enregistrerRelance(
   etudeId: number,
   par: { id: number; nom: string },
   idLigne: number,
-): Promise<'labo' | 'client' | null> {
+): Promise<CibleRelance | null> {
   const etat = (await etudesParId([etudeId])).get(etudeId)
-  if (!etat || (etat.attente !== 'labo' && etat.attente !== 'client')) return null
+  if (!etat || !attenteEnCours(etat.attente)) return null
   await mpsPg()`
     INSERT INTO etude_col_relance (idetude_col, cible, par_id, par, idligne_commande_client)
     VALUES (${etudeId}, ${etat.attente}, ${par.id}, ${par.nom || null}, ${idLigne})`

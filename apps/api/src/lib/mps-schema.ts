@@ -2382,6 +2382,22 @@ ${grantApi('SELECT, INSERT', 'urgence_fil')}
 ${grantApi('USAGE, SELECT', 'SEQUENCE urgence_fil_id_seq')}
 `,
   },
+  {
+    // An étude coloris waits for the client's TYPE first (Vincent 2026-11-30,
+    // order 3944, lib/etude-ligne-client.ts): an étude without
+    // date_reception_type and without a soumission is the client's, from the
+    // day it was opened. cree_le keeps that day (the legacy had none: an old
+    // étude takes its type's reception, all of them have one). A relance of the
+    // client for its type is a relance of its own cible.
+    name: '0093_etude_attente_type',
+    sql: `
+ALTER TABLE etude_col ADD COLUMN cree_le date DEFAULT CURRENT_DATE;
+UPDATE etude_col SET cree_le = COALESCE(date_reception_type,
+  CASE WHEN date_derniere_action::text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN date_derniere_action::text::date END);
+ALTER TABLE etude_col_relance DROP CONSTRAINT etude_col_relance_cible_check;
+ALTER TABLE etude_col_relance ADD CONSTRAINT etude_col_relance_cible_check CHECK (cible IN ('type', 'labo', 'client'));
+`,
+  },
 ]
 
 export interface MigrationStatus {

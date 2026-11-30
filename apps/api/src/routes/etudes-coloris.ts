@@ -25,7 +25,7 @@ import { corpsMailSoumissionEtude } from '../lib/mail-soumission-etude.js'
 import { libelleAcceptation, usagesColorisFini } from '../lib/coloris-fini-suppression.js'
 import { isEffectiveAdmin } from '../lib/auth.js'
 import { destinatairesEtudeColoris } from '../lib/destinataires-etude-coloris.js'
-import { enregistrerRelance, etudesParId, mailRelanceEtudeParId, relancesEtude } from '../lib/etude-ligne-client.js'
+import { enregistrerRelance, etudesParId, mailRelanceEtudeParId, relancesEtude, type CibleRelance } from '../lib/etude-ligne-client.js'
 import { aujourdhuiIso, etapeEtude, urgenceEtude } from '../lib/etude-etape.js'
 import { nomUtilisateur } from '../lib/stock-fini-mesures.js'
 
@@ -285,7 +285,7 @@ async function loadEtudeDetail(id: number): Promise<Record<string, unknown> | nu
   const rows = await query<any>(
     `SELECT IDetude_col, IDclient, IDref_fini, IDref_fini_colori, IDsous_traitant,
             libelle, num_commande, desig_client, date_reception_type, statut_col,
-            commentaire, journal, date_derniere_action
+            commentaire, journal, date_derniere_action, cree_le
      FROM etude_col WHERE IDetude_col = ${id}`,
   )
   if (rows.length === 0) return null
@@ -531,6 +531,7 @@ etudesColorisRouter.get('/:id', async (req: Request, res: Response) => {
         statut: Number(detail.statut_col) || 0,
         dateReception: dateStr(detail.date_reception_type) || null,
         derniereAction: dateStr(detail.date_derniere_action) || null,
+        creeLe: dateStr(detail.cree_le) || null,
       },
       soums.map((x) => ({
         id: x.IDsoum_col, dateSoum: dateStr(x.date_soum) || null, dateReponse: dateStr(x.date_reponse) || null, accepte: x.accepte,
@@ -1077,7 +1078,7 @@ interface HistoryEvent {
   soumissionId: number | null         // non-null when kind='soumission' or 'acceptance'
   soumissionObservation: string | null // e.g. "1-2" for the sample numbers
   /** kind='relance': who was chased and who sent it. */
-  cible?: 'labo' | 'client'
+  cible?: CibleRelance
   par?: string
 }
 

@@ -194,18 +194,22 @@ describe('urgenceLigne', () => {
   it('a line waiting for its étude shows who holds it, before « à lancer » on the order (3904, 2026-10-30)', () => {
     expect(etatAffiche('a_lancer', 2, null, today, { attente: 'client' })).toBe('etude_client')
     expect(etatAffiche('a_lancer', 2, null, today, { attente: 'labo' })).toBe('etude_labo')
+    expect(etatAffiche('a_lancer', 2, null, today, { attente: 'type' })).toBe('etude_type')
+    expect(avancementCommande(['etude_labo', 'etude_type'], false)).toBe('etude_type')
     expect(etatAffiche('a_lancer', 2, null, today, { attente: 'acceptee' })).toBe('a_lancer')
     expect(etatAffiche('tricotage', 2, null, today, { attente: 'client' })).toBe('tricotage')
     expect(avancementCommande(['ennoblisseur', 'ennoblisseur', 'etude_client', 'etude_client'], false)).toBe('etude_client')
     expect(avancementCommande(['a_lancer', 'etude_labo'], false)).toBe('etude_labo')
   })
   it('a line in étude coloris asks no délai, only a relance once it is due', () => {
-    const e = (attente: 'labo' | 'client' | 'acceptee' | 'annulee', j: number | null, delai: number | null = null): LigneUrgence =>
+    const e = (attente: 'type' | 'labo' | 'client' | 'acceptee' | 'annulee', j: number | null, delai: number | null = null): LigneUrgence =>
       ({ ...l('a_lancer', delai), etude: { attente, relanceLe: j === null ? null : dans(j) } })
     expect(niveau(e('labo', 3))).toBe(null)
     expect(niveau(e('labo', 3, 5))).toBe(null) // a délai typed anyway is not judged
     expect(niveau(e('client', 1))).toBe(null)
     expect(niveau(e('client', 0))).toBe('rouge')
+    expect(niveau(e('type', 1))).toBe(null)
+    expect(urgenceCommande([e('type', 0)], today)).toEqual({ niveau: 'rouge', raison: `1 ligne en étude coloris : relancer le client pour le type` })
     expect(niveau(e('labo', -4))).toBe('rouge')
     expect(niveau(e('annulee', null))).toBe('rouge')
     expect(niveau(e('acceptee', null))).toBe('rouge')

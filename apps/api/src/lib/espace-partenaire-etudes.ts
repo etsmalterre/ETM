@@ -100,7 +100,8 @@ export interface EtudeFaits {
 /** One étude as its lab reads it, or null when it is not listed (cancelled). `today` YYYY-MM-DD. Pure. */
 export function etudePartenaire(e: EtudeFaits, today: string): EtudePartenaire | null {
   const etat = etatEtude({ statut: e.statut, dateReception: e.dateReception, derniereAction: e.derniereAction }, e.soumissions, e.relances)
-  if (etat.attente === 'annulee') return null
+  // Cancelled, or still waiting for the client's type: the lab has nothing in hand (Vincent 2026-11-30).
+  if (etat.attente === 'annulee' || etat.attente === 'type') return null
   const soumissions = [...e.soumissions]
     .sort((a, b) => (a.dateSoum ?? '').localeCompare(b.dateSoum ?? '') || a.id - b.id)
     .map((s): SoumissionEtudePartenaire => ({

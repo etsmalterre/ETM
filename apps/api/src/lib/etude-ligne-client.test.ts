@@ -4,6 +4,23 @@ import { attendEtude, dateEnEtude, etatEtude, etudeUrgence, MESSAGE_DATE_EN_ETUD
 const soum = (id: number, dateSoum: string, accepte = 0, dateReponse: string | null = null) => ({ id, dateSoum, dateReponse, accepte })
 
 describe('etatEtude', () => {
+  // Order 3944 (Vincent 2026-11-30): the étude was opened the day of the order, the type came later.
+  it('without its type: the client holds it from the étude’s creation, chased at 10 j', () => {
+    expect(etatEtude({ statut: 1, dateReception: null, creeLe: '20261110' }, [], []))
+      .toEqual({ attente: 'type', depuis: '20261110', attenteDepuis: '20261110', relanceLe: '20261120', derniereRelance: null })
+  })
+  it('a relance of the client for its type restarts that clock; one of the lab does not', () => {
+    const e = etatEtude({ statut: 1, dateReception: null, creeLe: '20261110' }, [],
+      [{ cible: 'type', le: '20261120' }, { cible: 'labo', le: '20261121' }])
+    expect(e).toMatchObject({ attente: 'type', depuis: '20261120', relanceLe: '20261130', derniereRelance: '20261120' })
+  })
+  it('the type received hands it to the lab, whose 17 days start that day', () => {
+    const e = etatEtude({ statut: 1, dateReception: '20261125', creeLe: '20261110' }, [], [{ cible: 'type', le: '20261120' }])
+    expect(e).toMatchObject({ attente: 'labo', depuis: '20261125', relanceLe: '20261212', derniereRelance: null })
+  })
+  it('a soumission means the type was there, even when its date was never typed', () => {
+    expect(etatEtude({ statut: 2, dateReception: null, creeLe: '20261001' }, [soum(1, '20261015')], []).attente).toBe('client')
+  })
   it('waits for the lab from the type received, chased at 17 j', () => {
     expect(etatEtude({ statut: 1, dateReception: '20261006' }, [], []))
       .toEqual({ attente: 'labo', depuis: '20261006', attenteDepuis: '20261006', relanceLe: '20261023', derniereRelance: null })

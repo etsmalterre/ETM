@@ -202,8 +202,8 @@ interface LigneCommande {
 /** A line's départ (API lib/mode-expedition.ts departLigne). */
 type ModeLivraison = 'des_que_prete' | 'date_exacte' | 'sur_appel'
 
-/** Who holds the étude now (API etatEtude): the lab, the client, or nobody. */
-type AttenteEtude = 'labo' | 'client' | 'acceptee' | 'annulee'
+/** Who holds the étude now (API etatEtude): the client for its type, the lab, the client for its answer, or nobody. */
+type AttenteEtude = 'type' | 'labo' | 'client' | 'acceptee' | 'annulee'
 interface EtudeLigne {
   id: number
   libelle: string
@@ -220,6 +220,7 @@ const attendEtude = (l: { type: number; IDetude_col: number; IDcolori: number })
  *  2026-11-27) — validated as it is, left out of every « date à donner » count and of the common date. */
 const sansDateEnEtude = (l: { type: number; IDetude_col: number; IDcolori: number; date_livraison: string | null }) => attendEtude(l) && !l.date_livraison
 const ATTENTE_ETUDE_LABEL: Record<AttenteEtude, string> = {
+  type: 'attente du type',
   labo: 'attente ennoblisseur',
   client: 'soumis au client',
   acceptee: 'acceptée',
@@ -1173,7 +1174,7 @@ const URGENCE_CARD: Record<NiveauUrgence, { lisere: string; selected: string; ho
 // One tag per line status present: an order carries it when at least one of its lines has it.
 // « À faire » / « Bientôt » are not tags: the counter pills right of the bar already filter on them.
 
-const ETAT_TAG_ORDER: EtatLigneClient[] = ['etude_labo', 'etude_client', 'a_lancer', 'planifiee', 'attente_fil', 'attente_stock', 'tricotage', 'ennoblisseur', 'pae', 'expediee', 'soldee']
+const ETAT_TAG_ORDER: EtatLigneClient[] = ['etude_type', 'etude_labo', 'etude_client', 'a_lancer', 'planifiee', 'attente_fil', 'attente_stock', 'tricotage', 'ennoblisseur', 'pae', 'expediee', 'soldee']
 
 function commandeTags(rows: CommandeListRow[]): SearchTagDef<CommandeListRow>[] {
   // « En préparation » is an ORDER state (doctrine des délais §5 ter), first: the orders to prepare.
@@ -2668,7 +2669,7 @@ function EtudeLigneBandeau({ line }: { line: LigneCommande }) {
   const e = line.etude
   const attente = e?.attente ?? 'annulee'
   const due = attente === 'annulee' || attente === 'acceptee' || line.urgence === 'rouge'
-  const qui = attente === 'labo' ? 'l’ennoblisseur' : 'le client'
+  const qui = attente === 'type' ? 'le type du client' : attente === 'labo' ? 'l’ennoblisseur' : 'le client'
   const texte = attente === 'annulee'
     ? 'Étude annulée : choisir un coloris ou annuler la ligne'
     : attente === 'acceptee'
@@ -2685,7 +2686,7 @@ function EtudeLigneBandeau({ line }: { line: LigneCommande }) {
       )}
       {!!e?.id && (
         <Link
-          to={`/finis/etudes-coloris?etude=${e.id}&statut=${attente === 'labo' || attente === 'client' ? 'en_cours' : 'terminees'}`}
+          to={`/finis/etudes-coloris?etude=${e.id}&statut=${attente === 'type' || attente === 'labo' || attente === 'client' ? 'en_cours' : 'terminees'}`}
           title="Ouvrir l’étude dans Finis › Études coloris"
           className="ml-auto flex-shrink-0 text-accent-blue hover:underline"
         >

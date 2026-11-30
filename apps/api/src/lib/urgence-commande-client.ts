@@ -172,7 +172,7 @@ export function commandeIncomplete(lignes: readonly Pick<LigneUrgence, 'etat' | 
 
 type Action = 'intenable' | 'relancer_urgence' | 'relancer_urgence_enno' | 'relancer_urgence_fil' | 'planif_tardive' | 'lancer' | 'transferer' | 'commander_fil' | 'tricoter' | 'ennoblir' | 'expedier' | 'retard_stock' | 'solder' | 'relancer' | 'tricotage' | 'ennoblisseur' | 'sans_delai'
   | 'relancer_fournisseur' | 'fil_sans_date'
-  | 'etude_labo' | 'etude_client' | 'etude_acceptee' | 'etude_annulee'
+  | 'etude_type' | 'etude_labo' | 'etude_client' | 'etude_acceptee' | 'etude_annulee'
 
 interface Verdict {
   niveau: NiveauUrgence
@@ -203,6 +203,7 @@ export function etatAffiche(etat: EtatLigneClient, typeKind: number, lancementLe
   if (attendStock({ etat, typeKind, stockManquant })) return 'attente_stock'
   if (etat !== 'a_lancer' || typeKind === 3) return etat
   // Waiting for its étude coloris: who holds it (Vincent 2026-10-30). Accepted / cancelled = à lancer, red.
+  if (etude?.attente === 'type') return 'etude_type'
   if (etude?.attente === 'labo') return 'etude_labo'
   if (etude?.attente === 'client') return 'etude_client'
   const d = ymd(lancementLe)
@@ -221,7 +222,7 @@ export function urgenceLigne(l: LigneUrgence, today: Date): Verdict | null {
     if (!due) return null
     const jr = joursAvant(due, today)
     return jr <= 0
-      ? { niveau: 'rouge', action: attente === 'labo' ? 'etude_labo' : 'etude_client', jours: jr, date: due }
+      ? { niveau: 'rouge', action: attente === 'type' ? 'etude_type' : attente === 'labo' ? 'etude_labo' : 'etude_client', jours: jr, date: due }
       : null
   }
   const date = ymd(l.dateLivraison)
@@ -328,6 +329,7 @@ const LIBELLE: Record<Action, [string, string]> = {
   sans_delai: ['ligne sans délai : en donner un', 'lignes sans délai : en donner un'],
   relancer_fournisseur: ['ligne en attente de fil : relancer le fournisseur', 'lignes en attente de fil : relancer le fournisseur'],
   fil_sans_date: ['ligne en attente de fil sans date : la demander au fournisseur', 'lignes en attente de fil sans date : la demander au fournisseur'],
+  etude_type: ['ligne en étude coloris : relancer le client pour le type', 'lignes en étude coloris : relancer le client pour le type'],
   etude_labo: ['ligne en étude coloris : relancer l’ennoblisseur', 'lignes en étude coloris : relancer l’ennoblisseur'],
   etude_client: ['ligne en étude coloris : relancer le client', 'lignes en étude coloris : relancer le client'],
   etude_acceptee: ['ligne : coloris accepté, à choisir sur la ligne', 'lignes : coloris accepté, à choisir sur la ligne'],
@@ -356,7 +358,7 @@ export function urgenceCommande(lignes: readonly LigneUrgence[], today: Date): U
 }
 
 /** Most advanced last. */
-const ECHELLE: readonly EtatLigneClient[] = ['etude_labo', 'etude_client', 'a_lancer', 'planifiee', 'attente_fil', 'attente_stock', 'tricotage', 'ennoblisseur', 'pae', 'expediee', 'soldee']
+const ECHELLE: readonly EtatLigneClient[] = ['etude_type', 'etude_labo', 'etude_client', 'a_lancer', 'planifiee', 'attente_fil', 'attente_stock', 'tricotage', 'ennoblisseur', 'pae', 'expediee', 'soldee']
 
 /** Where an order stands, on the line pills' own scale: its least advanced line still to deliver
  *  (that line holds the order back); « expediee » once every line left; « soldee » when closed.
