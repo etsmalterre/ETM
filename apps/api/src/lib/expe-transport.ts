@@ -38,6 +38,7 @@ import { mpsPg } from './mps-pg.js'
 import { destinationDe, lieuDe, lireDeparts, type Depart, type Destination, type LieuDepart } from './expe-departs.js'
 import type { AdresseEnlevement } from './expe-transports.js'
 import type { Auteur } from './expe-envoi.js'
+import { loadEnlevementAdresse } from '../routes/expeditions.js'
 
 /** Documents dated before this day are not offered: they left before Expe
  *  followed the transports. ⚠️ Set it to the day the feature goes live before
@@ -78,6 +79,8 @@ export interface DocumentTransporte {
   commande_numero: number | null
   /** The reference(s) of a bon's rolls (one per bon), '' for an avis. */
   reference: string
+  /** The coloris of a bon's rolls ('ecru', a dye…), '' for an avis. */
+  coloris: string
   nb_rouleaux: number
   nb_cartons: number
   poids: number
@@ -94,6 +97,8 @@ export interface DocumentAFairePartir extends DocumentTransporte {
   destination: Destination | null
   /** Documents of one trip may share a transport: same place, same address. */
   trajet: string
+  /** The town the goods leave from (the pickup address of the place). */
+  ville_depart: string
   idtransporteur: number
   transporteur: string
   /** The carrier to offer when a transport is made of it: the one of the
@@ -268,6 +273,7 @@ interface BonBrut {
   poids: number | null
   metrage: number | null
   reference: string | null
+  coloris: string | null
 }
 
 /** The roll bons matching `filtre` (alias b = bon_transfert, ed = its link). */
@@ -279,7 +285,7 @@ async function lireBons(sql: Sql, filtre: ReturnType<Sql>): Promise<DocLu[]> {
            so.nom::text AS source, de.nom::text AS destinataire, ed.idenvoi,
            a.nom::text AS adr_nom, a.adresse1::text AS adr_adresse1, a.adresse2::text AS adr_adresse2,
            a.adresse3::text AS adr_adresse3, a.cp::text AS adr_cp, a.ville::text AS adr_ville, a.pays::text AS adr_pays,
-           p.nb, p.poids, p.metrage, p.reference
+           p.nb, p.poids, p.metrage, p.reference, p.coloris
       FROM bon_transfert b
       LEFT JOIN envoi_document ed ON ed.type_doc = 'bon_transfert' AND ed.iddocument = b.idbon_transfert
       LEFT JOIN transporteur t ON t.idtransporteur = b.idtransporteur AND b.idtransporteur > 0
@@ -290,12 +296,19 @@ async function lireBons(sql: Sql, filtre: ReturnType<Sql>): Promise<DocLu[]> {
         SELECT count(*)::int AS nb,
                sum(coalesce(se.poids, 0) + coalesce(sf.poids, 0))::float8 AS poids,
                sum(coalesce(se.metrage, 0) + coalesce(sf.metrage, 0))::float8 AS metrage,
-               string_agg(DISTINCT coalesce(re.reference, rf.reference)::text, ', ') AS reference
+               string_agg(DISTINCT coalesce(re.reference, rf.reference)::text, ', ') AS reference,
+               -- A fini's coloris reads in the dyed catalogue, or in the écru
+               -- one when its reference is sold undyed (avec_teinture = 0), as
+               -- routes/transferts.ts loadRouleauxLines.
+               string_agg(DISTINCT coalesce(cse.reference, CASE WHEN coalesce(rf.avec_teinture, 0) = 0 THEN csf.reference ELSE rfc.reference END)::text, ', ') AS coloris
           FROM piece_transfert pt
           LEFT JOIN stock_ecru se ON pt.idpiece_ecru > 0 AND se.idstock_ecru = pt.idpiece_ecru
           LEFT JOIN ref_ecru re ON re.idref_ecru = se.idref_ecru
+          LEFT JOIN colori_ecru cse ON cse.idcolori_ecru = se.idcolori_ecru
           LEFT JOIN stock_fini sf ON pt.idpiece_fini > 0 AND sf.idstock_fini = pt.idpiece_fini
           LEFT JOIN ref_fini rf ON rf.idref_fini = sf.idref_fini
+          LEFT JOIN colori_ecru csf ON csf.idcolori_ecru = sf.idcoloris
+          LEFT JOIN ref_fini_colori rfc ON rfc.idref_fini_colori = sf.idcoloris
          WHERE pt.idbon_transfert = b.idbon_transfert
       ) p ON true
      WHERE b.type_matiere = 1 AND ${filtre}
@@ -304,7 +317,7 @@ async function lireBons(sql: Sql, filtre: ReturnType<Sql>): Promise<DocLu[]> {
     const dest = num(b.idmagasin_destination)
     return {
       type: 'bon_transfert' as const,
-      id: Number(b.id), date: b.date, client: '', commande_numero: null, reference: txt(b.reference),
+      id: Number(b.id), date: b.date, client: '', commande_numero: null, reference: txt(b.reference), coloris: txt(b.coloris),
       nb_rouleaux: num(b.nb), nb_cartons: 0, poids: num(b.poids), metrage: num(b.metrage), envoye_le: null,
       lieu: lieuDe(num(b.idmagasin_source), b.source),
       // Magasin 0 is the factory itself.
@@ -323,7 +336,7 @@ async function lireBons(sql: Sql, filtre: ReturnType<Sql>): Promise<DocLu[]> {
 function docDeDepart(d: Depart): DocLu {
   return {
     type: d.kind === 'divers' ? 'avis_divers' : 'avis',
-    id: d.id, date: d.date, client: d.client, commande_numero: d.commande_numero, reference: '',
+    id: d.id, date: d.date, client: d.client, commande_numero: d.commande_numero, reference: '', coloris: '',
     nb_rouleaux: d.kind === 'formelle' ? d.nb_colis : 0,
     nb_cartons: d.kind === 'divers' ? d.nb_colis : 0,
     poids: d.poids, metrage: d.metrage, envoye_le: d.envoye_le,
@@ -354,7 +367,7 @@ async function mailsTransporteurs(sql: Sql, ids: number[]): Promise<Map<number, 
 
 function pourEcran(d: DocLu): DocumentTransporte {
   return {
-    type: d.type, id: d.id, date: d.date, client: d.client, commande_numero: d.commande_numero, reference: d.reference,
+    type: d.type, id: d.id, date: d.date, client: d.client, commande_numero: d.commande_numero, reference: d.reference, coloris: d.coloris,
     nb_rouleaux: d.nb_rouleaux, nb_cartons: d.nb_cartons, poids: d.poids, metrage: d.metrage, envoye_le: d.envoye_le,
   }
 }
@@ -371,6 +384,11 @@ export async function listerAFairePartir(sql: Sql = mpsPg()): Promise<DocumentAF
   ])
   const docs = [...avis, ...bons.filter((b) => b.nb_rouleaux > 0)]
   // One read per delivery address (a handful), not per document.
+  // The town each place ships from: its pickup address (one read per place).
+  const villes = new Map<number | null, string>()
+  await Promise.all(Array.from(new Set(docs.map((d) => d.lieu.id))).map(async (id) => {
+    villes.set(id, id === null ? '' : txt((await loadEnlevementAdresse(id)).ville))
+  }))
   const habituels = new Map<number, number>()
   await Promise.all(Array.from(new Set(docs.map((d) => d.idadresse).filter((a) => a > 0))).map(async (a) => {
     habituels.set(a, (await derniereDemande(a, sql)).idtransporteur)
@@ -382,6 +400,7 @@ export async function listerAFairePartir(sql: Sql = mpsPg()): Promise<DocumentAF
       destinataire: d.destinataire,
       destination: d.destination,
       trajet: cleTrajet(d.lieu, d.idadresse),
+      ville_depart: villes.get(d.lieu.id) ?? '',
       idtransporteur: d.idtransporteur,
       transporteur: d.transporteur,
       idtransporteur_propose: habituels.get(d.idadresse) || d.idtransporteur,

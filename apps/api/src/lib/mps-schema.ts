@@ -2384,7 +2384,7 @@ ${grantApi('USAGE, SELECT', 'SEQUENCE urgence_fil_id_seq')}
   },
   {
     // Expe, the transfers (repo expe, docs/plan.md step 2; Vincent 2026-11-30,
-    // lib/expe-transferts.ts): the bons de transfert leaving the factory enter
+    // lib/expe-transport.ts): the bons de transfert leaving the factory enter
     // the register of 0086. Unlike the avis, whose grouping is computed, a
     // transfer transport is MADE by a person: an envoi and its bons
     // (envoi_document type_doc 'bon_transfert' = bon_transfert.idbon_transfert).

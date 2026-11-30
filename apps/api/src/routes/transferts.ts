@@ -88,7 +88,7 @@ async function ensurePermission(req: Request, res: Response, kind: Kind): Promis
   return true
 }
 
-/** A bon whose pickup was asked to the carrier (Expe, lib/expe-transferts.ts)
+/** A bon whose pickup was asked to the carrier (Expe, lib/expe-transport.ts)
  *  no longer changes: the request e-mailed names its rolls and its weight.
  *  Writes the 409 itself; callers `return` on true. Rolls only: a transfer of
  *  yarn is never in a transport. */
