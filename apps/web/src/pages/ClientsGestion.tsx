@@ -2956,11 +2956,12 @@ const TRANCHE_QTY_OPTIONS = TRANCHE_NB_VALUES.map((nb, i) => ({
   id: i + 1,
   primary: nb === 0 ? '< 1 rouleau (métrage)' : nb === 1 ? '1 rouleau' : `${nb} rouleaux`,
 }))
-const nbToOptionId = (nb: number) => {
-  const i = TRANCHE_NB_VALUES.indexOf(nb)
-  return i >= 0 ? i + 1 : 2
-}
+// 0 = a stored quantity that is not a tranche (LIVA #1405: a « 9 rouleaux » typed in
+// the legacy was shown as « 1 rouleau », sent as 9 and refused by the API). The select
+// then reads « à remplacer » and the save names it, instead of dressing it as a real one.
+const nbToOptionId = (nb: number) => TRANCHE_NB_VALUES.indexOf(nb) + 1
 const optionIdToNb = (id: number) => TRANCHE_NB_VALUES[id - 1] ?? 1
+const trancheNbLabel = (nb: number) => `${nb} rouleau${nb > 1 ? 'x' : ''}`
 
 interface TrancheDraft { key: number; nb_rouleaux: number; prix: string }
 
@@ -3055,7 +3056,8 @@ function TarifModeDialog({ open, onClose, clientId, target }: {
       queryClient.invalidateQueries({ queryKey: ['client-tarif', clientId, rccId] })
       onClose()
     },
-    onError: (err: Error) => setError(err.message || 'Erreur lors de l’enregistrement.'),
+    // The server's own sentence, never the bare « API 400 » (LIVA #1405).
+    onError: (err: Error & { body?: { message?: string } }) => setError(err.body?.message ?? 'L’enregistrement a échoué.'),
   })
 
   // Start a fresh contract (renewal) — history is kept server-side.
@@ -3089,6 +3091,8 @@ function TarifModeDialog({ open, onClose, clientId, target }: {
         .map((t) => ({ nb_rouleaux: t.nb_rouleaux, prix: Number(t.prix.replace(',', '.')) }))
         .filter((t) => Number.isFinite(t.prix) && t.prix > 0)
       if (rows.length === 0) { setError('Au moins une tranche avec un prix est requise.'); return }
+      const inconnue = rows.find((r) => !TRANCHE_NB_VALUES.includes(r.nb_rouleaux))
+      if (inconnue) { setError(`« ${trancheNbLabel(inconnue.nb_rouleaux)} » n’est pas une tranche : choisir une quantité de la liste.`); return }
       if (new Set(rows.map((r) => r.nb_rouleaux)).size !== rows.length) { setError('Chaque quantité de tranche ne peut apparaître qu’une seule fois.'); return }
       saveMut.mutate({ mode, contrat: { date_debut: d1, date_expiration: d2, tranches: rows, ...(contratId ? { IDcontrat_tarif: contratId } : {}) } })
       return
@@ -3151,6 +3155,7 @@ function TarifModeDialog({ open, onClose, clientId, target }: {
                   <div key={t.key} className="flex items-center gap-2">
                     <div className="flex-1 min-w-0">
                       <PopoverSelect size="sm" hideEmpty value={nbToOptionId(t.nb_rouleaux)}
+                        emptyLabel={`${trancheNbLabel(t.nb_rouleaux)} : à remplacer`}
                         onChange={(id) => setTranches((prev) => prev.map((x) => (x.key === t.key ? { ...x, nb_rouleaux: optionIdToNb(id) } : x)))}
                         options={TRANCHE_QTY_OPTIONS} />
                     </div>

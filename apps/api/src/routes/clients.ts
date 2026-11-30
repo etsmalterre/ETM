@@ -1737,6 +1737,9 @@ clientsRouter.get('/:id/coloris/:rccId/tarif', async (req: Request, res: Respons
   }
 })
 
+// The sentence the dialog prints when a tranche quantity is not one of the nine (LIVA #1405).
+const TRANCHE_INCONNUE = 'Quantité de tranche inconnue : choisir une quantité de la liste.'
+
 const tarifModeBody = z.object({
   mode: z.enum(['standard', 'coefficient', 'contrat']),
   coefficient: z.number().int().min(1).max(99).optional(),
@@ -1748,7 +1751,7 @@ const tarifModeBody = z.object({
       tranches: z
         .array(
           z.object({
-            nb_rouleaux: z.number().int().refine((n) => n in NB_RLX_TO_TRANCHE_IDX, 'invalid tranche'),
+            nb_rouleaux: z.number().int().refine((n) => n in NB_RLX_TO_TRANCHE_IDX, TRANCHE_INCONNUE),
             prix: z.number().positive(),
           }),
         )
@@ -1775,13 +1778,18 @@ clientsRouter.put('/:id/coloris/:rccId/tarif-mode', async (req: Request, res: Re
     if (!allowed) { res.status(403).json({ error: 'permission denied: gestion_tarifs' }); return }
 
     const parsed = tarifModeBody.safeParse(req.body)
-    if (!parsed.success) { res.status(400).json({ error: 'Validation failed', details: parsed.error.issues }); return }
+    if (!parsed.success) {
+      const message = parsed.error.issues.some((i) => i.message === TRANCHE_INCONNUE)
+        ? TRANCHE_INCONNUE
+        : 'Tarif refusé : une valeur saisie n’est pas valide.'
+      res.status(400).json({ error: 'Validation failed', message, details: parsed.error.issues }); return
+    }
     const b = parsed.data
     if (b.mode === 'coefficient' && !(b.coefficient && b.coefficient > 0)) {
-      res.status(400).json({ error: 'coefficient required for coefficient mode' }); return
+      res.status(400).json({ error: 'coefficient required for coefficient mode', message: 'Coefficient requis.' }); return
     }
     if (b.mode === 'contrat' && !b.contrat) {
-      res.status(400).json({ error: 'contrat required for contrat mode' }); return
+      res.status(400).json({ error: 'contrat required for contrat mode', message: 'Contrat requis.' }); return
     }
 
     const rcc = await fetchClientRcc(id, rccId)
