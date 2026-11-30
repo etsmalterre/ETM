@@ -1336,6 +1336,22 @@ Reference: `SousTraitantsCommandes.tsx` → `ReceptionForm` was originally rende
 
 When in doubt, prototype inline first. If you reach for `overflow-y-auto` to make room, or start trimming labels / padding to squeeze the form in, that's the cue to lift it into a Dialog.
 
+### 18.0bis Which dialog for which job — pick from this table, never from a neighbouring screen
+
+The variants below are not interchangeable looks: each one is the answer to a kind of job. A dialog built by copying the header of another dialog (the gold gradient of the mail dialog on a record's detail, Expe 2026-11-30) is a design error Vincent catches on sight.
+
+| The dialog… | Variant |
+|---|---|
+| asks a few fields to create / edit something | **A** (white sheet, `DialogHeader` with the accent icon, `DialogFooter`) |
+| shows a feature not built yet | **A-bis** |
+| shows a PDF / document full screen, nothing else | **B** |
+| edits fields next to a document preview | **C** |
+| **shows a record's detail** (an avis, a bon, a lot, a roll…: cards of KV rows, a read-only table, a print button), or a bilan read before an irreversible confirm | **D** — navy band, opaque zinc body of white cards, zinc footer (just « Fermer » when read-only) |
+| sends a mail | **§32 `SendEmailDialog`**, never forked; its gold gradient header belongs to IT only |
+| asks « are you sure? » before a destructive action | **§33 `ConfirmDialog`** |
+
+A record's detail opened in a SIDE panel is the §27.5 drawer, whose band is the same navy band: the two read alike on purpose.
+
 ### A. Basic Form Dialog
 
 For simple forms — use `DialogContent` with header, body, and footer.
