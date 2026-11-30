@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { UnsavedChangesDialog } from '@/components/shared/UnsavedChangesDialog'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
@@ -43,6 +43,7 @@ import { PopoverSelect, SearchableCombobox } from '@/components/ui/popover-selec
 import { MasterDetailLayout } from '@/components/layout/MasterDetailLayout'
 import { useAutoSelectFirst } from '@/hooks/useAutoSelectFirst'
 import { BobineIcon } from '@/components/icons/BobineIcon'
+import { TmRollIcon } from '@/components/icons/TmRollIcon'
 import { cn } from '@/lib/utils'
 import { apiFetch, API_URL } from '@/lib/api'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -2566,6 +2567,7 @@ function DetailSidebar({
             />
           </div>
         )}
+        {!isEditing && <TombesMetierCard refFilId={detail.IDref_fil} />}
         {!isEditing && (
           <div className="p-3 rounded-lg border bg-card shadow-sm space-y-2">
             <p className="text-xs font-semibold text-muted-foreground">Fournisseurs</p>
@@ -2608,6 +2610,77 @@ function DetailSidebar({
           )}
         </div>
       </div>
+      )}
+    </div>
+  )
+}
+
+// ── Sidebar card: Tombés de métier knitted with this yarn ───────────────
+//
+// Reads GET /references-fil/:id/utilisation (the « Utilisation fil » widget's
+// endpoint, composition_ecru), never a second query of its own. Archived refs
+// come last, marked.
+interface UtilisationRow {
+  IDref_ecru: number
+  reference: string
+  designation: string
+  archived: boolean
+  pourcentage: number | null
+}
+
+function TombesMetierCard({ refFilId }: { refFilId: number }) {
+  const { data, isLoading, isError } = useQuery<{ rows: UtilisationRow[] }>({
+    queryKey: ['references-fil-utilisation', refFilId],
+    queryFn: () => apiFetch(`/references-fil/${refFilId}/utilisation`),
+  })
+  const rows = useMemo(
+    () => [...(data?.rows ?? [])].sort((a, b) => Number(a.archived) - Number(b.archived)),
+    [data],
+  )
+  return (
+    <div className="p-3 rounded-lg border bg-card shadow-sm space-y-2">
+      <p className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
+        Tombés de métier
+        {rows.length > 0 && <span className="tabular-nums font-normal">{rows.length}</span>}
+      </p>
+      {isLoading ? (
+        <Loader2 className="h-4 w-4 animate-spin text-accent" />
+      ) : isError ? (
+        <p className="text-xs text-destructive">Erreur de chargement</p>
+      ) : rows.length === 0 ? (
+        <p className="text-xs text-muted-foreground italic">Aucune référence tricotée avec ce fil</p>
+      ) : (
+        <div className="space-y-1 max-h-72 overflow-y-auto scrollbar-transparent">
+          {rows.map((r) => (
+            <Link
+              key={r.IDref_ecru}
+              to={`/tombe-metier/references?id=${r.IDref_ecru}`}
+              className={cn(
+                'flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-accent/5 transition-colors',
+                r.archived && 'opacity-60',
+              )}
+              title={r.designation || r.reference}
+            >
+              <TmRollIcon className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm truncate flex items-center gap-1.5">
+                  {r.reference}
+                  {r.archived && (
+                    <span className="text-[10px] text-muted-foreground rounded bg-muted px-1">archivée</span>
+                  )}
+                </p>
+                {r.designation && (
+                  <p className="text-[11px] text-muted-foreground truncate">{r.designation}</p>
+                )}
+              </div>
+              {r.pourcentage != null && (
+                <span className="text-xs tabular-nums text-muted-foreground flex-shrink-0">
+                  {fmtNum(r.pourcentage, r.pourcentage % 1 ? 1 : 0)} %
+                </span>
+              )}
+            </Link>
+          ))}
+        </div>
       )}
     </div>
   )
