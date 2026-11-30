@@ -110,7 +110,10 @@ function Tooltip({
   return (
     <div
       ref={triggerRef}
-      className={cn('relative inline-flex', className)}
+      // A hand on whatever shows a tooltip (Vincent 2026-11-30, every app): it
+      // tells the eye there is something to read. A child setting its own
+      // cursor wins, so none of them sets cursor-default / cursor-help.
+      className={cn('relative inline-flex cursor-pointer', className)}
       onMouseEnter={(e) => { cursor.current = { x: e.clientX, y: e.clientY }; showTooltip() }}
       onMouseMove={followCursor ? (e) => { cursor.current = { x: e.clientX, y: e.clientY }; if (isVisible) placeAtCursor() } : undefined}
       onMouseLeave={hideTooltip}

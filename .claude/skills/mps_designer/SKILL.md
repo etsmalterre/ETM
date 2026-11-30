@@ -1317,6 +1317,10 @@ Two **independent** systems coexist: Tailwind breakpoints (`sm`/`md`/`lg`) drive
 
 ---
 
+## 17bis. A hand on every tooltip
+
+**Whatever shows a tooltip on hover shows a hand pointer** (Vincent 2026-11-30, every app): an icon (a roll's observations / défauts, `RollNoteIcons`), a dotted-underlined figure, a label with an explanation. The shared `components/ui/tooltip.tsx` puts `cursor-pointer` on its trigger; a child that sets its own cursor wins, so **never `cursor-default` nor `cursor-help` on a tooltip trigger**, clickable or not. A native `title` on a plain element is the same: give it `cursor-pointer`.
+
 ## 18. Dialog/Modal Pattern
 
 Four variants are used in the app — pick the one that matches your use case. A, B and C are forms and viewers; **D is the banded "bilan" dialog** for figures + verdicts read before an irreversible action.

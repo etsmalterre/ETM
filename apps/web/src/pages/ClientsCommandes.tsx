@@ -7379,7 +7379,7 @@ function LineFormDialog({
           )}
           {valide && !sansDateEtude && (
             <div className={cn('space-y-1', !PICKER_DATE && 'sm:w-1/2')}>
-              <label className="text-xs font-medium text-muted-foreground cursor-help" title="Prête à expédier à cette date : notre engagement">Prête le</label>
+              <label className="text-xs font-medium text-muted-foreground cursor-pointer" title="Prête à expédier à cette date : notre engagement">Prête le</label>
               {/* Same dashed box as Info › Expédition and the préparation branch (Vincent 2026-11-02): the date
                   is read, « Changer » opens the calendar straight away (hidden date input under the link), the
                   engagement sits under it. Without showPicker (old browser) a plain date field. */}
@@ -7419,7 +7419,7 @@ function LineFormDialog({
               )}
               {line?.au_plus_tot && !!dateSaisie && dateSaisie < line.au_plus_tot.date && (
                 <Tooltip side="bottom" align="start" content={<DelaiLigneDetail auPlusTot={line.au_plus_tot} />}>
-                  <p className="text-[11px] text-amber-700 cursor-help">Avant le délai au plus tôt ({formatHfsqlDate(line.au_plus_tot.date)})</p>
+                  <p className="text-[11px] text-amber-700 cursor-pointer">Avant le délai au plus tôt ({formatHfsqlDate(line.au_plus_tot.date)})</p>
                 </Tooltip>
               )}
             </div>

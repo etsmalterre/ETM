@@ -729,7 +729,7 @@ function InfoBulle({ contenu, children }: { contenu: React.ReactNode; children: 
     setPos({ top: dessus ? r.top - 6 : r.bottom + 6, left: Math.max(8, Math.min(r.right - largeur, window.innerWidth - largeur - 8)), dessus })
   }
   return (
-    <span ref={ref} onMouseEnter={ouvrir} onMouseLeave={() => setPos(null)} className="cursor-help underline decoration-dotted underline-offset-2">
+    <span ref={ref} onMouseEnter={ouvrir} onMouseLeave={() => setPos(null)} className="cursor-pointer underline decoration-dotted underline-offset-2">
       {children}
       {pos && createPortal(
         <div role="tooltip" style={{ top: pos.top, left: pos.left, width: 300 }}

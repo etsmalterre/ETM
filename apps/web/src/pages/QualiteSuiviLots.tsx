@@ -2809,7 +2809,7 @@ function LabelMesure({ label, titre, aide }: { label: string; titre?: string; ai
     // baseline of a taller line box and push the label 6 px under its value.
     <span className="w-[60px] flex-shrink-0 flex">
       <Tooltip side="left" content={aide}>
-        <span className={cn(cls, 'cursor-help underline decoration-dotted decoration-muted-foreground/50 underline-offset-2')}>{label}</span>
+        <span className={cn(cls, 'cursor-pointer underline decoration-dotted decoration-muted-foreground/50 underline-offset-2')}>{label}</span>
       </Tooltip>
     </span>
   )

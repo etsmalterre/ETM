@@ -37,7 +37,7 @@ export function DelaiField({
   )
   return (
     <div className="space-y-1">
-      <label className="text-xs font-medium text-muted-foreground cursor-help" title={aide}>{label}</label>
+      <label className="text-xs font-medium text-muted-foreground cursor-pointer" title={aide}>{label}</label>
       {PICKER_DATE ? (
         <div className={cn('px-3 flex items-center gap-2 rounded-md border border-dashed border-input bg-muted/40 text-sm', eng ? 'py-1.5' : 'h-9')}>
           <div className="min-w-0 leading-tight">

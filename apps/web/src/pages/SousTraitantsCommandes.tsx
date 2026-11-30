@@ -3073,7 +3073,7 @@ function PrixBreakdownInfo({ commandeId, ligneId, children }: { commandeId: numb
         onFocus={() => setHovering(true)}
         onBlur={() => setHovering(false)}
         onClick={(e) => e.stopPropagation()}
-        className={cn(SOULIGNE_INFO, 'cursor-help font-semibold tabular-nums')}
+        className={cn(SOULIGNE_INFO, 'cursor-pointer font-semibold tabular-nums')}
         aria-label="Voir le détail du calcul"
       >
         {children}

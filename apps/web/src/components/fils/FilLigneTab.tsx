@@ -517,7 +517,7 @@ export function FilLigneTab({ commandeId, ligneId, soldee, planifier, clientNom,
                         {besoin <= 0.05 && tient <= 0.05 ? 'Couvert par le stock'
                           : <>En commande {fmtNum(tient, 1)} /{' '}
                             <BesoinFilTooltip yarn={y} data={data} kgAffecte={data.kg_affecte ?? 0}>
-                              <span className="underline decoration-dotted underline-offset-2 cursor-help">{fmtNum(besoin, 1)} kg</span>
+                              <span className="underline decoration-dotted underline-offset-2 cursor-pointer">{fmtNum(besoin, 1)} kg</span>
                             </BesoinFilTooltip>
                             {enTrop && ' · en trop'}</>}
                       </span>
@@ -935,7 +935,7 @@ function BesoinsFil({ yarns, data, kgAffecte, tenu, besoinDe, details, attendu, 
                   <span className="ml-auto flex-shrink-0 tabular-nums">
                     reste à réserver{' '}
                     <BesoinFilTooltip yarn={y} data={data} kgAffecte={kgAffecte}>
-                      <span className="underline decoration-dotted decoration-muted-foreground/60 underline-offset-2 cursor-help">{fmtNum(reste, 1)} kg</span>
+                      <span className="underline decoration-dotted decoration-muted-foreground/60 underline-offset-2 cursor-pointer">{fmtNum(reste, 1)} kg</span>
                     </BesoinFilTooltip>
                   </span>
                 </div>

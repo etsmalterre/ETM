@@ -66,8 +66,9 @@ export function RollObservationsIcon({ text, onClick }: { text?: string | null; 
         aria-label="Observations"
         onClick={(e) => { e.stopPropagation(); onClick?.() }}
         className={cn(
-          'h-6 w-6 rounded-md flex items-center justify-center flex-shrink-0 border border-blue-200 bg-blue-50 transition-colors',
-          onClick ? 'cursor-pointer hover:bg-blue-100' : 'cursor-default',
+          // A hand on every tooltip trigger, clickable or not (Vincent 2026-11-30).
+          'h-6 w-6 rounded-md flex items-center justify-center flex-shrink-0 cursor-pointer border border-blue-200 bg-blue-50 transition-colors',
+          onClick && 'hover:bg-blue-100',
         )}
       >
         <MessageSquare className="h-3.5 w-3.5 text-blue-600" />
