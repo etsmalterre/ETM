@@ -43,7 +43,7 @@ import { loadEnlevementAdresse } from '../routes/expeditions.js'
 /** Documents dated before this day are not offered: they left before Expe
  *  followed the transports. ⚠️ Set it to the day the feature goes live before
  *  deploying, else the documents already gone since then show « à faire partir ». */
-export const TRANSPORTS_DEPUIS = '2026-11-23'
+export const TRANSPORTS_DEPUIS = '2026-11-30'
 
 /** An empty rack with its bars. Measured on the carrier requests for the
  *  returns of empty racks (2026-11): 640 kg for 16 racks, every time. */
