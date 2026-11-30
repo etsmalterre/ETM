@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { referenceCandidate, referenceKey } from './ref-fini-reference.js'
+import { messageNomEcru, referenceCandidate, referenceKey } from './ref-fini-reference.js'
 
 describe('referenceKey — what counts as « the same name »', () => {
   it('ignores case, accents, outer and repeated spaces', () => {
@@ -25,5 +25,13 @@ describe('referenceCandidate', () => {
 
   it('numbers a copy « X (copie) », « X (copie 2) »', () => {
     expect([1, 2].map((n) => referenceCandidate(' 061D ', n, true))).toEqual(['061D (copie)', '061D (copie 2)'])
+  })
+})
+
+// A fini never carries a tombé de métier's name (2026-11-30): the message
+// tells the user what to type instead.
+describe('messageNomEcru', () => {
+  it('names the écru and the lettered names to use', () => {
+    expect(messageNomEcru('120')).toBe('« 120 » est une référence tombé de métier : une référence finie prend une lettre (120A, 120B…).')
   })
 })

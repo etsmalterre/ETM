@@ -21,7 +21,7 @@ import type { PermissionKey } from '../lib/permission-keys.js'
 import { mpsPg } from '../lib/mps-pg.js'
 import { controlesDeRef, colonneMesure, coteDemande, MESURES_CONTROLE, MESURES_COTE, type CoteControle, type MesureControle } from '../lib/controles-lot.js'
 import { clesRequises, groupesModifies, LIBELLES_GROUPE, GROUPES_REF_FINI } from '../lib/ref-fini-droits.js'
-import { refFiniReferenceLock, refFiniReferenceTaken, freeRefFiniReference } from '../lib/ref-fini-reference.js'
+import { refFiniReferenceLock, refFiniReferenceTaken, freeRefFiniReference, nomEcruHomonyme, messageNomEcru, referenceKey } from '../lib/ref-fini-reference.js'
 import { FicheTechniquePdf, type FicheTechniquePdfData } from '../lib/pdf/FicheTechniquePdf.js'
 import { TarifsClientPdf, type TarifsClientPdfData, type TarifsSectionData } from '../lib/pdf/TarifsClientPdf.js'
 import { EtiquetteRefFiniPdf, echantillonUrl, type EtiquetteRefFiniData } from '../lib/pdf/EtiquetteRefFiniPdf.js'
@@ -1081,6 +1081,8 @@ referencesFiniRouter.post('/', async (req: Request, res: Response) => {
   try {
     if (!(await aLesDroits(req, res, ['create_ref_fini'], 'Vous n’avez pas le droit de créer une référence.'))) return
     const asked = typeof req.body?.reference === 'string' ? String(req.body.reference).trim() : ''
+    const ecru = asked ? await nomEcruHomonyme(asked) : null
+    if (ecru) { res.status(409).json({ error: 'nom_ecru', message: messageNomEcru(ecru) }); return }
     const result = await refFiniReferenceLock.run(async () => {
       if (asked && (await refFiniReferenceTaken(asked))) return null
       const reference = asked || (await freeRefFiniReference('Nouvelle référence', false))
@@ -1156,6 +1158,12 @@ referencesFiniRouter.put('/:id', async (req: Request, res: Response) => {
         res.status(400).json({ error: "La référence écru sélectionnée n'existe pas." })
         return
       }
+    }
+    // Never a tombé de métier's name (lib/ref-fini-reference.ts) — checked on a
+    // changed name only, so a legacy homonym stays editable until renamed.
+    if (referenceKey(parsed.data.reference) !== referenceKey(String(stored[0].reference ?? ''))) {
+      const ecru = await nomEcruHomonyme(parsed.data.reference)
+      if (ecru) { res.status(409).json({ error: 'nom_ecru', message: messageNomEcru(ecru) }); return }
     }
     // Unique name (lib/ref-fini-reference.ts) — check and write under one lock.
     const saved = await refFiniReferenceLock.run(async () => {

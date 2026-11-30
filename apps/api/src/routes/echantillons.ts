@@ -15,7 +15,7 @@ import { mpsPg } from '../lib/mps-pg.js'
 import { isEffectiveAdmin } from '../lib/auth.js'
 import { userCanOpenScreen, userHasPermission } from '../lib/permissions.js'
 import type { PermissionKey } from '../lib/permission-keys.js'
-import { refFiniReferenceLock, refFiniReferenceTaken } from '../lib/ref-fini-reference.js'
+import { refFiniReferenceLock, refFiniReferenceTaken, nomEcruHomonyme, messageNomEcru, referenceKey } from '../lib/ref-fini-reference.js'
 import { trmUserCanOpenScreen } from '../lib/permissions-trm.js'
 import { resolveMachineLabels } from '../lib/production-trm.js'
 import { nextRefNumber } from './references-ecru.js'
@@ -918,6 +918,9 @@ export function createEchantillonsRouter(scope: EchantillonsScope): RouterType {
               if (await refFiniReferenceTaken(nouveau, Number(f.idref_fini))) {
                 throw new RefusError('fini_existant', `La référence finie ${nouveau} existe déjà : renommez ${String(f.reference ?? '').trim()} sur Finis › Références.`)
               }
+              // The écru is renamed below, in this transaction: compare to its new name too.
+              const ecruHomonyme = referenceKey(nouveau) === referenceKey(reference) ? reference.trim() : await nomEcruHomonyme(nouveau)
+              if (ecruHomonyme) throw new RefusError('nom_ecru', messageNomEcru(ecruHomonyme))
               await tx`UPDATE ref_fini SET reference = ${nouveau} WHERE idref_fini = ${Number(f.idref_fini)}`
             }
           }

@@ -65,3 +65,28 @@ export async function freeRefFiniReference(base: string, copy: boolean): Promise
   }
   throw new Error(`No free ref_fini reference for « ${base} »`)
 }
+
+/**
+ * A finished reference never carries a tombé de métier's name (Vincent,
+ * 2026-11-30: fini « 120 » made from écru « 120 »). A fini is the écru's name
+ * plus a letter — 120A, 120B… — so the two catalogues never read alike on a
+ * BL, an order or a search. Same comparison key as the uniqueness rule.
+ * Returns the écru's name when `reference` is one, null otherwise. Only a
+ * NEW or CHANGED name is checked: the legacy homonyms stay editable until
+ * renamed (list: scripts/ref-fini-nom-ecru.ts).
+ */
+export async function nomEcruHomonyme(reference: string): Promise<string | null> {
+  const key = referenceKey(reference)
+  if (!key) return null
+  const rows = await query<{ IDref_ecru: number; reference: string | null }>(
+    `SELECT IDref_ecru, reference FROM ref_ecru`,
+  )
+  const fixed = await batchRepair(rows, 'ref_ecru', 'IDref_ecru', ['reference'])
+  const hit = fixed.find((r) => referenceKey(String(r.reference ?? '')) === key)
+  return hit ? String(hit.reference ?? '').trim() : null
+}
+
+/** The refusal's sentence, shared by every writer. */
+export function messageNomEcru(ecru: string): string {
+  return `« ${ecru} » est une référence tombé de métier : une référence finie prend une lettre (${ecru}A, ${ecru}B…).`
+}

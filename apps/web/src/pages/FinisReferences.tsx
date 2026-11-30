@@ -618,7 +618,7 @@ export function FinisReferences() {
     },
     onError: (err: Error & { status?: number; body?: { error?: string; message?: string } }) => {
       setSaveError(
-        err.body?.error === 'teinture_verrouillee' && err.body.message
+        (err.body?.error === 'teinture_verrouillee' || err.body?.error === 'nom_ecru') && err.body.message
           ? err.body.message
           : err.status === 409
           ? `La référence « ${draft.reference.trim()} » existe déjà. Choisissez un autre nom.`
