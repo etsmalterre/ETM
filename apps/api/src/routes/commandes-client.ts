@@ -31,7 +31,7 @@ import { mpsPg } from '../lib/mps-pg.js'
 import { LIBELLE_ETAPE_COMMANDE, etatCommande, lireCommandesEnnoblissement } from '../lib/cycle-ennoblissement.js'
 import {
   reservationsDesLignes, lignesCommandeFil, fixerReservation,
-  etatReservation, compteDansReserve, RefusReservation, plafondReservation, DEPASSEMENT_RESERVATION,
+  etatReservation, compteDansReserve, RefusReservation, plafondReservation, DEPASSEMENT_RESERVATION, type FilAttendu,
 } from '../lib/reservation-fil.js'
 import {
   lotsLibres, planLancement, ecrireAffectation, messageFilNonCouvert, nomsFils, filsALancer, ordreDeService, filNonReserve,
@@ -96,6 +96,7 @@ import { ETAPES_LANCEMENT, URGENCE_PREVUE_MAX_J, datesLancement, fixerDateLancem
 import { besoinsParStade, type StadesLigne } from '../lib/besoin-stades.js'
 import { aujourdhuiYmd, dateSouhaiteeUrgence, delaiAuPlusTot, ennoblissementApresTricotage, etapeALancer, FIL_ESTIME_JOURS, partenairesParDefaut, type DelaiAuPlusTot, type EtapePressee, type UrgenceEtape } from '../lib/delai-au-plus-tot.js'
 import { demanderUrgence, enAttenteDeReponse, refusUrgenceNouvelleLigne, URGENCE_ENNOBLISSEUR_MIN_J, UrgenceRefusee, urgencesLignes } from '../lib/urgence-sst.js'
+import { urgencesLignesFil } from '../lib/urgence-fil.js'
 import { ajouterJoursOuvres, joursOuvresEntre } from '../lib/jours-ouvres.js'
 
 const upload = multer({ storage: multer.memoryStorage() })
@@ -324,10 +325,12 @@ async function etatCommandesOuvertes(lignes: any[], relanceParCommande: Map<numb
   // A line at a partner whose délai leaves no margin is red now (LIVA #1364): its earliest date from
   // where the matter is, the partners' current délais included. Only lines in production: a partner
   // order exists only on a validated order, so no Malterre reserve is counted.
+  // A line waiting for its yarn too (order 3959, 2026-11-30): urgenceLigne reads the same earliest date
+  // on « attente fil », and without it here the detail was red while the list card stayed neutral.
   const enProd = lignes.filter((l) => {
     const f = faits.get(Number(l.IDligne_commande_client))
     const etat = f ? statutLigneClient(f, '').etat : null
-    return etat === 'tricotage' || etat === 'ennoblisseur'
+    return etat === 'tricotage' || etat === 'ennoblisseur' || etat === 'attente_fil'
   })
   const auPlusTot = new Map<number, DelaiAuPlusTot | null>()
   if (enProd.length > 0) {
@@ -5616,11 +5619,14 @@ function arriveeFil(f: FaitsLigneClient | undefined, today: string): string | nu
 
 /** The supplier order that yarn waits on, for the « Fil » step: an undated one (the estimate), else the
  *  latest date, with the supplier's engagement (lib/report-delai-fil.ts). */
-function commandeFilAttendue(f: FaitsLigneClient | undefined): { partenaire: string | null; delai: string | null; engagement: string | null } | null {
+function commandeFilAttendue(f: FaitsLigneClient | undefined): { partenaire: string | null; delai: string | null; engagement: string | null; urgence: UrgenceEtape | null } | null {
   if (!f || f.filAttendu.length === 0) return null
-  const a = f.filAttendu.find((x) => !x.date)
-    ?? [...f.filAttendu].sort((x, y) => String(y.date).localeCompare(String(x.date)))[0]
-  return { partenaire: a.fournisseur ?? null, delai: a.date, engagement: a.engagement ?? null }
+  // While an urgency asked of the supplier awaits its answer (lib/urgence-fil.ts), the date wished
+  // stands for its date: the order that decides is the latest on that reading.
+  const fin = (x: FilAttendu) => x.urgence?.dateSouhaitee ?? x.date
+  const a = f.filAttendu.find((x) => !fin(x))
+    ?? [...f.filAttendu].sort((x, y) => String(fin(y)).localeCompare(String(fin(x))))[0]
+  return { partenaire: a.fournisseur ?? null, delai: a.date, engagement: a.engagement ?? null, urgence: a.urgence ?? null }
 }
 
 /** Matter of a client line already at a partner on a launched order (lib/delai-au-plus-tot.ts): the écru
@@ -5855,9 +5861,9 @@ function urgenceEtapeDe(a: DelaiAuPlusTot | null | undefined): UrgenceEtape | nu
 }
 
 /** …and whose step carries it: the reason names who to chase (lib/urgence-commande-client.ts). */
-function urgenceChezDe(a: DelaiAuPlusTot | null | undefined): 'tricotage' | 'ennoblissement' | null {
+function urgenceChezDe(a: DelaiAuPlusTot | null | undefined): 'fil' | 'tricotage' | 'ennoblissement' | null {
   const e = a?.etapes.find((x) => x.urgence)
-  return !e ? null : e.libelle === 'Ennoblissement' ? 'ennoblissement' : 'tricotage'
+  return !e ? null : e.libelle === 'Ennoblissement' ? 'ennoblissement' : e.libelle === 'Fil' ? 'fil' : 'tricotage'
 }
 
 /** The later of a launch date (YYYYMMDD) and today: a passed date launches today. */
@@ -6044,6 +6050,8 @@ commandesClientRouter.get('/:id/lignes/:ligneId/fil', async (req: Request, res: 
         mienSurCmd.set(r.idref_fil_commande, round2c((mienSurCmd.get(r.idref_fil_commande) ?? 0) + r.quantite))
       }
     }
+    // The urgency asked of the supplier on each of those order lines (lib/urgence-fil.ts): the siren.
+    const urgencesFil = await urgencesLignesFil(lignesCmd.map((l) => ({ id: l.id, delai: l.date_livraison })))
     const yarns = paires.map((p) => {
       const k = `${p.refFil}:${p.coloriFil}`
       const pourcentage = pct.get(k) ?? 0
@@ -6136,6 +6144,8 @@ commandesClientRouter.get('/:id/lignes/:ligneId/fil', async (req: Request, res: 
               IDcommande_fil: l.idcommande_fil,
               fournisseur: frs.get(l.id) ?? '',
               date_livraison: l.date_livraison,
+              /** asked of the supplier « en urgence » (awaited, to chase or answered); null = none */
+              urgence: urgencesFil.get(l.id) ?? null,
               quantite: l.quantite,
               recu: l.recu,
               reste,

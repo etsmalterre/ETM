@@ -147,6 +147,9 @@ export function lotCertifie(
 //     PROVISIONAL — re-measure once a few months of ticks exist.
 //   - yarn awaited: the screen's long-standing delivery rule — rouge = earliest
 //     open line late or without a date, ambre = within 3 days.
+//   - an urgency asked of the supplier (lib/urgence-fil.ts, Vincent 2026-11-30):
+//     neutral while its answer is awaited — an order without a date whose date
+//     is asked that way waits for it too — rouge once the answer is overdue.
 export const SEUILS_URGENCE_FIL = {
   certificatAmbreJours: 35,
   certificatRougeJours: 75,
@@ -167,11 +170,14 @@ const ddmm = (iso: string): string => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
 /**
  * @param earliestDelivery earliest `date_livraison` (YYYYMMDD) of the open lines
  * @param today ISO date (Europe/Paris)
+ * @param urgenceDemandee an urgency asked of the supplier on an open line: its answer is awaited,
+ *                        or overdue (lib/urgence-sst.ts urgenceDemandee)
  */
 export function urgenceCommandeFil(
   c: CycleCommandeFil,
   earliestDelivery: string | null,
   today: string,
+  urgenceDemandee: 'attente' | 'a_relancer' | null = null,
 ): UrgenceCommandeFil | null {
   const t = jourIso(today)
   const S = SEUILS_URGENCE_FIL
@@ -181,10 +187,16 @@ export function urgenceCommandeFil(
   const arbitrage: UrgenceCommandeFil | null = c.lignes_a_arbitrer > 0
     ? { niveau: 'ambre', raison: 'Répartition du fil reçu à vérifier' } : null
   if (c.etape === 'en_cours') {
-    if (!earliestDelivery || !/^\d{8}$/.test(earliestDelivery)) return { niveau: 'rouge', raison: 'Sans date de livraison' }
+    const relancer: UrgenceCommandeFil | null = urgenceDemandee === 'a_relancer'
+      ? { niveau: 'rouge', raison: 'Urgence demandée : relancer le fournisseur' } : null
+    if (!earliestDelivery || !/^\d{8}$/.test(earliestDelivery)) {
+      // The date is asked through the urgency: waiting for the answer is nothing to do.
+      return relancer ?? (urgenceDemandee === 'attente' ? arbitrage : { niveau: 'rouge', raison: 'Sans date de livraison' })
+    }
     const iso = `${earliestDelivery.slice(0, 4)}-${earliestDelivery.slice(4, 6)}-${earliestDelivery.slice(6, 8)}`
     const d = jourIso(iso) - t
     if (d <= 0) return { niveau: 'rouge', raison: `Livraison en retard · ${ddmm(iso)}` }
+    if (relancer) return relancer
     if (d <= S.livraisonAmbreJours) return { niveau: 'ambre', raison: `Livraison le ${ddmm(iso)}` }
     return arbitrage
   }

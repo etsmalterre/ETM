@@ -67,8 +67,8 @@ export const ETAPE_ATTENTE = 'Attente du lancement'
 /** The step a launch date holds, as the timeline names it. */
 export type EtapePressee = 'Tricotage' | 'Ennoblissement'
 
-/** An urgency asked of the partner of a step: its answer is awaited until `reponseAttendue`, then it is
- *  ours to chase. Dates YYYYMMDD; `dateSouhaitee` the date we wish. */
+/** An urgency asked of the partner of a step (a knitter, a dyer, the yarn supplier): its answer is
+ *  awaited until `reponseAttendue`, then it is ours to chase. Dates YYYYMMDD; `dateSouhaitee` the date we wish. */
 export interface UrgenceEtape { demandeeLe: string; reponseAttendue: string; aRelancer: boolean; dateSouhaitee?: string | null }
 
 export interface DelaiAuPlusTot {
@@ -118,8 +118,10 @@ export interface EntreeDelai {
   filAttenduLe: string | null
   /** the supplier order that yarn waits on (the latest one): its current date and its engagement
    *  (lib/report-delai-fil.ts). Given, the « Fil » step reads like a partner's: it ends on that date, or
-   *  today when it is past, and carries the supplier's delay. Absent = filAttenduLe alone. */
-  filCommande?: { partenaire: string | null; delai: string | null; engagement?: string | null } | null
+   *  today when it is past, and carries the supplier's delay. Absent = filAttenduLe alone.
+   *  `urgence`: asked of the supplier on that order line and still awaiting its answer
+   *  (lib/urgence-fil.ts): the step then ends on the date wished, as an estimate. */
+  filCommande?: { partenaire: string | null; delai: string | null; engagement?: string | null; urgence?: UrgenceEtape | null } | null
   /** kg of écru per unit of the line (1 on a Kg line, 1 / rendement on Ml), null = unknown */
   kgParUnite: number | null
   aujourdhui: string

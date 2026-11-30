@@ -2351,6 +2351,37 @@ ALTER TABLE delai_sst_evenement ADD CONSTRAINT delai_sst_evenement_avance_delai_
     AND ancien_delai IS NOT NULL AND delai_donne < ancien_delai));
 `,
   },
+  {
+    // An urgency asked of a YARN SUPPLIER on one of its order lines (Vincent
+    // 2026-11-30, order 3959 / yarn order 733, lib/urgence-fil.ts): the twin of
+    // urgence_sst for ref_fil_commande. Same facts, append-only: 'demande',
+    // 'relance', 'reponse' (the supplier moved its delivery date), 'refus',
+    // 'levee', 'mail'. The delivery date the supplier then gives closes it.
+    name: '0091_urgence_fil',
+    sql: `
+CREATE TABLE urgence_fil (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idcommande_fil bigint NOT NULL,
+  idref_fil_commande bigint NOT NULL,
+  type text NOT NULL CHECK (type IN ('demande', 'relance', 'reponse', 'refus', 'levee', 'mail')),
+  le timestamptz NOT NULL DEFAULT now(),
+  reponse_attendue date,
+  date_souhaitee date,
+  delai_avant date,
+  delai_donne date,
+  note text,
+  geste text,
+  destinataires text,
+  par_id bigint NOT NULL DEFAULT 0,
+  par text,
+  CHECK (type NOT IN ('demande', 'relance') OR reponse_attendue IS NOT NULL)
+);
+CREATE INDEX urgence_fil_ligne ON urgence_fil (idref_fil_commande, le);
+CREATE INDEX urgence_fil_commande ON urgence_fil (idcommande_fil, le);
+${grantApi('SELECT, INSERT', 'urgence_fil')}
+${grantApi('USAGE, SELECT', 'SEQUENCE urgence_fil_id_seq')}
+`,
+  },
 ]
 
 export interface MigrationStatus {

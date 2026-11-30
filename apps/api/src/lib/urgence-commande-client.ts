@@ -60,6 +60,9 @@
 // « relancer le tricoteur / l'ennoblisseur ». The partner's délai ends it: the earliest date is then a
 // real figure, in time or not.
 // Never once D is passed: an urgency cannot save a date already missed.
+// The same of the yarn supplier (lib/urgence-fil.ts, Vincent 2026-11-30, order 3959): asked to deliver
+// earlier, a line « attente fil » is neutral until its answer is due, then red, « relancer le
+// fournisseur ». A supplier past its own date is still chased as before.
 //
 // A divers line carries no production and nothing leaves without stock (lib/stock-divers-dispo.ts). While
 // the stock on hand does not cover what is left to ship, there is nothing to do at Malterre: the goods
@@ -139,7 +142,7 @@ export interface LigneUrgence {
    *  (lib/urgence-sst.ts): the day it is expected (YYYYMMDD); absent = none asked */
   urgenceReponseLe?: string | null
   /** …and whose step it is: the reason names who to chase. Absent = the knitter. */
-  urgenceChez?: 'tricotage' | 'ennoblissement' | null
+  urgenceChez?: 'fil' | 'tricotage' | 'ennoblissement' | null
   /** divers line only: the stock on hand does not cover what is left to ship (lib/stock-divers-dispo.ts).
    *  Nothing leaves without stock: the line waits for it, neutral until D, late after. */
   stockManquant?: boolean
@@ -167,7 +170,7 @@ export function commandeIncomplete(lignes: readonly Pick<LigneUrgence, 'etat' | 
   return lignes.some(enProduction)
 }
 
-type Action = 'intenable' | 'relancer_urgence' | 'relancer_urgence_enno' | 'planif_tardive' | 'lancer' | 'transferer' | 'commander_fil' | 'tricoter' | 'ennoblir' | 'expedier' | 'retard_stock' | 'solder' | 'relancer' | 'tricotage' | 'ennoblisseur' | 'sans_delai'
+type Action = 'intenable' | 'relancer_urgence' | 'relancer_urgence_enno' | 'relancer_urgence_fil' | 'planif_tardive' | 'lancer' | 'transferer' | 'commander_fil' | 'tricoter' | 'ennoblir' | 'expedier' | 'retard_stock' | 'solder' | 'relancer' | 'tricotage' | 'ennoblisseur' | 'sans_delai'
   | 'relancer_fournisseur' | 'fil_sans_date'
   | 'etude_labo' | 'etude_client' | 'etude_acceptee' | 'etude_annulee'
 
@@ -249,9 +252,16 @@ export function urgenceLigne(l: LigneUrgence, today: Date): Verdict | null {
   }
   if (l.etat === 'attente_fil') {
     const due = ymd(l.filAttenduLe)
-    if (!due) return { niveau: 'rouge', action: 'fil_sans_date', jours: null, date: null }
+    // The supplier was asked for an urgency (lib/urgence-fil.ts): its answer is its date. Nothing to do
+    // until the answer is due, then chase it. Never once D is passed.
+    const reponse = j >= 0 && l.urgenceChez === 'fil' ? ymd(l.urgenceReponseLe) : null
+    if (reponse && joursAvant(reponse, today) < 0) {
+      return { niveau: 'rouge', action: 'relancer_urgence_fil', jours: joursAvant(reponse, today), date: reponse }
+    }
+    if (!due) return reponse ? null : { niveau: 'rouge', action: 'fil_sans_date', jours: null, date: null }
     const jf = joursAvant(due, today)
     if (jf < 0) return { niveau: 'rouge', action: 'relancer_fournisseur', jours: jf, date: due }
+    if (reponse) return null
     // The supplier is in time on its current date, but that date (its reports, lib/report-delai-fil.ts)
     // leaves no room for the knitting and the dyeing: the client's date cannot be held, ours to say now.
     const prete = ymd(l.preteAuPlusTot)
@@ -288,7 +298,8 @@ export function urgenceLigne(l: LigneUrgence, today: Date): Verdict | null {
   const reponse = ymd(l.urgenceReponseLe)
   if (reponse) {
     const jr = joursAvant(reponse, today)
-    const action: Action = l.urgenceChez === 'ennoblissement' ? 'relancer_urgence_enno' : 'relancer_urgence'
+    const action: Action = l.urgenceChez === 'ennoblissement' ? 'relancer_urgence_enno'
+      : l.urgenceChez === 'fil' ? 'relancer_urgence_fil' : 'relancer_urgence'
     return jr >= 0 ? null : { niveau: 'rouge', action, jours: jr, date: reponse }
   }
   // …or a partner's délai (its reports, LIVA #1364) that leaves no margin: the client's date cannot be held,
@@ -301,6 +312,7 @@ const LIBELLE: Record<Action, [string, string]> = {
   intenable: ['ligne : date client intenable', 'lignes : date client intenable'],
   relancer_urgence: ['ligne : urgence demandée, relancer le tricoteur', 'lignes : urgence demandée, relancer le tricoteur'],
   relancer_urgence_enno: ['ligne : urgence demandée, relancer l’ennoblisseur', 'lignes : urgence demandée, relancer l’ennoblisseur'],
+  relancer_urgence_fil: ['ligne : urgence demandée, relancer le fournisseur', 'lignes : urgence demandée, relancer le fournisseur'],
   planif_tardive: ['ligne planifiée trop tard', 'lignes planifiées trop tard'],
   lancer: ['ligne à lancer', 'lignes à lancer'],
   transferer: ['ligne : pièces à transférer', 'lignes : pièces à transférer'],

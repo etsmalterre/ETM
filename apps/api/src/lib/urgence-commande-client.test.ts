@@ -122,6 +122,23 @@ describe('urgenceLigne', () => {
     // a supplier past its date is chased first
     expect(urgenceLigne({ ...attente(52), filAttenduLe: dans(-2) }, today)?.action).toBe('relancer_fournisseur')
   })
+  it('an urgency asked of the yarn supplier holds « date client intenable » until its answer is due', () => {
+    // Order 3959: yarn due in 8 days, ready 3 days after the client date; the supplier is asked to deliver earlier.
+    const attente = (reponse: number, delai = 49): LigneUrgence =>
+      ({ ...l('attente_fil', delai), filAttenduLe: dans(8), preteAuPlusTot: dans(delai + 3), urgenceChez: 'fil', urgenceReponseLe: dans(reponse) })
+    expect(urgenceLigne({ ...attente(2), urgenceReponseLe: null, urgenceChez: null }, today)?.action).toBe('intenable')
+    expect(urgenceLigne(attente(2), today)).toBe(null)
+    expect(urgenceLigne(attente(0), today)).toBe(null)
+    expect(urgenceLigne(attente(-1), today)).toMatchObject({ niveau: 'rouge', action: 'relancer_urgence_fil' })
+    expect(urgenceCommande([attente(-1)], today)?.raison).toBe('1 ligne : urgence demandée, relancer le fournisseur')
+    // a supplier line without a date whose date is asked through the urgency waits for the answer too
+    expect(urgenceLigne({ ...attente(2), filAttenduLe: null }, today)).toBe(null)
+    // the supplier past its own date is still chased; and an urgency saves no date already missed
+    expect(urgenceLigne({ ...attente(2), filAttenduLe: dans(-1) }, today)?.action).toBe('relancer_fournisseur')
+    expect(urgenceLigne(attente(2, -1), today)?.action).toBe('intenable')
+    // a line already in knitting whose deciding step is the yarn names the supplier
+    expect(urgenceLigne({ ...l('tricotage', 49), urgenceChez: 'fil', urgenceReponseLe: dans(-1) }, today)?.action).toBe('relancer_urgence_fil')
+  })
   it('a line « à lancer » held by a launch date is neutral before it, red from it', () => {
     const held = (lancement: number, delai: number | null = 60, etat: LigneUrgence['etat'] = 'a_lancer'): LigneUrgence =>
       ({ ...l(etat, delai), lancementLe: dans(lancement) })

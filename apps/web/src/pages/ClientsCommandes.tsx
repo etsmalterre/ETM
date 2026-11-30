@@ -2628,7 +2628,7 @@ function LineCard({
             <span className="truncate text-red-600 font-medium">
               Urgence demandée{qui} le {formatHfsqlDate(u.demandeeLe).slice(0, 5)}
               {u.dateSouhaitee ? ` pour le ${formatHfsqlDate(u.dateSouhaitee).slice(0, 5)}` : ''}
-              {` · sans réponse depuis le ${formatHfsqlDate(u.reponseAttendue).slice(0, 5)} : relancer sur la commande ${etape?.libelle === 'Ennoblissement' ? 'd’ennoblissement' : 'de tricotage'}`}
+              {` · sans réponse depuis le ${formatHfsqlDate(u.reponseAttendue).slice(0, 5)} : relancer sur la commande ${etape?.libelle === 'Ennoblissement' ? 'd’ennoblissement' : etape?.libelle === 'Fil' ? 'de fil' : 'de tricotage'}`}
             </span>
           </div>
         )

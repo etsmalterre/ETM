@@ -36,6 +36,7 @@ import {
   ShieldCheck,
   ChevronUp,
   RotateCcw,
+  BellRing,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -50,6 +51,9 @@ import { Tooltip } from '@/components/ui/tooltip'
 import { SOULIGNE_INFO } from '@/components/commandes/LineStat'
 import { DelaiField } from '@/components/commandes/DelaiField'
 import { SendEmailDialog } from '@/components/email/SendEmailDialog'
+import { MailMenuButton, type MailChoix } from '@/components/email/MailMenuButton'
+import { UrgenceChoix, UrgenceMail, URGENCE_VIDE, jjmmIso, urgenceSaisieManque, useGesteUrgence, type MailUrgence, type UrgenceLigne, type UrgenceSaisie } from '@/components/sst/Urgence'
+import { UrgenceIcon } from '@/components/sst/UrgenceIcon'
 import { cn } from '@/lib/utils'
 import { formatHfsqlDate, hfsqlDateToInput, inputDateToHfsql } from '@/lib/dates'
 import { fmtNum } from '@/lib/format'
@@ -75,6 +79,8 @@ interface CommandeListRow {
   cycle: CycleResume | null
   /** What there is to do, and when (API urgenceCommandeFil); null = neutral. */
   urgence: { niveau: NiveauUrgence; raison: string } | null
+  /** a line still to receive was asked « en urgence » of the supplier (API lib/urgence-fil.ts) */
+  urgente?: boolean
 }
 
 type NiveauUrgence = 'rouge' | 'ambre'
@@ -138,6 +144,9 @@ interface LigneCommande {
   arbitrage?: ArbitrageLigne | null
   /** YYYYMMDD the first delivery date given: the supplier's engagement (API lib/report-delai-fil.ts) */
   date_delai?: string | null
+  /** asked of the supplier « en urgence » (API lib/urgence-fil.ts): awaited, to chase, or answered;
+   *  null = none, or the line is received */
+  urgence?: UrgenceLigne | null
   /** working days the current date is behind that engagement */
   retard_delai?: number
   /** no engagement yet, or given today: the date is still set without a report */
@@ -430,6 +439,7 @@ export function FilsCommandes() {
   const [createOpen, setCreateOpen] = useState(false)
   const [stockDrawerLineId, setStockDrawerLineId] = useState<number | null>(null)
   const [emailModalOpen, setEmailModalOpen] = useState(false)
+  const [relanceUrgenceMail, setRelanceUrgenceMail] = useState<MailUrgence | null>(null)
   // Set by CreateCommandeDialog's onCreated; watched by an effect that flips
   // the screen into edit mode once the detail for the new commande loads.
   const [autoEditForId, setAutoEditForId] = useState<number | null>(null)
@@ -698,7 +708,10 @@ export function FilsCommandes() {
                 window.open(`${API_URL}/commandes-fil/${selectedId}/pdf`, '_blank')
               }
             }}
-            onEmailClick={() => setEmailModalOpen(true)}
+            mails={detail ? mailsCommandeFil(detail, {
+              bon: () => setEmailModalOpen(true),
+              urgence: (ligneId, article) => setRelanceUrgenceMail({ ligneId, geste: 'relance', article, t: Date.now() }),
+            }) : []}
           />
         }
         detail={
@@ -798,6 +811,14 @@ export function FilsCommandes() {
           if (selectedId !== null) deleteMut.mutate(selectedId)
         }}
       />
+
+      {selectedId !== null && (
+        <UrgenceMail
+          famille="fil" commandeId={selectedId} mail={relanceUrgenceMail}
+          contextLabel={detail?.fournisseur_nom ?? undefined} onClose={() => setRelanceUrgenceMail(null)}
+          onSent={invalidateAll}
+        />
+      )}
 
       {selectedId !== null && (
         <SendEmailDialog
@@ -1055,6 +1076,7 @@ function CommandeList({
                     {fmtNum(row.total_eur)} €
                   </span>
                 )}
+                {row.urgente && <UrgenceIcon className="h-4 w-4" title="Urgence demandée au fournisseur" />}
               </div>
             </div>
           )
@@ -1079,7 +1101,7 @@ function CommandeList({
 function DetailHeader({
   commande, isLoading, isEditing,
   onStartEdit, onCancelEdit, onSave, isSaving,
-  onDelete, onPrintClick, onEmailClick,
+  onDelete, onPrintClick, mails,
 }: {
   commande: CommandeDetail | null
   isLoading: boolean
@@ -1090,7 +1112,8 @@ function DetailHeader({
   isSaving: boolean
   onDelete: () => void
   onPrintClick: () => void
-  onEmailClick: () => void
+  /** Every mail the order can send now, from the one mail button (mailsCommandeFil). */
+  mails: MailChoix[]
 }) {
   if (!commande && !isLoading) return null
 
@@ -1143,9 +1166,7 @@ function DetailHeader({
                 <Button variant="outline" size="icon" className="h-9 w-9" title="Imprimer" onClick={onPrintClick}>
                   <Printer className="h-4 w-4" />
                 </Button>
-                <Button variant="outline" size="icon" className="h-9 w-9" title="Envoyer un email" onClick={onEmailClick}>
-                  <AtSign className="h-4 w-4" />
-                </Button>
+                <MailMenuButton mails={mails} />
                 <Button variant="gold" size="sm" onClick={onStartEdit}>
                   <Pencil className="h-3.5 w-3.5 mr-1.5" />Modifier
                 </Button>
@@ -1218,6 +1239,7 @@ function LignesSection({
   // A line is added and edited in a dialog, like a client order line (Vincent 2026-11-16).
   const [lineDialogOpen, setLineDialogOpen] = useState(false)
   const [editingLine, setEditingLine] = useState<LigneCommande | null>(null)
+  const [urgenceMail, setUrgenceMail] = useState<MailUrgence | null>(null)
   const [deleteLineConfirmId, setDeleteLineConfirmId] = useState<number | null>(null)
   // « Marquer livrée » on a line client lines still wait for yarn on: the same pause as the order's close.
   const [closeLineId, setCloseLineId] = useState<number | null>(null)
@@ -1380,7 +1402,13 @@ function LignesSection({
       line={editingLine}
       refsGrouped={refsGrouped}
       onClose={closeLineDialog}
-      onSuccess={() => { closeLineDialog(); onMutationSuccess() }}
+      onSuccess={(mail) => { closeLineDialog(); onMutationSuccess(); if (mail) setUrgenceMail(mail) }}
+    />
+    {/* The mail that tells the supplier of an urgency asked or given up (closed unsent = told by phone). */}
+    <UrgenceMail
+      famille="fil" commandeId={commande.IDcommande_fil} mail={urgenceMail}
+      contextLabel={commande.fournisseur_nom ?? undefined} onClose={() => setUrgenceMail(null)}
+      onSent={onMutationSuccess}
     />
     <ClotureReceptionDialog
       open={closeLineId !== null}
@@ -1500,6 +1528,17 @@ function LineCard({
           )}
         </div>
       </div>
+      {/* Asked of the supplier « en urgence » (mps_designer §47): a plain mention, red only when the answer is overdue. */}
+      {line.urgence && (
+        <p className={cn('flex items-center gap-1.5 mt-2 ml-9 text-[11px]', line.urgence.etat === 'a_relancer' ? 'font-medium text-red-600' : 'text-muted-foreground')}>
+          <UrgenceIcon />
+          <span>
+            Urgent{line.urgence.dateSouhaitee ? ` · souhaité le ${jjmmIso(line.urgence.dateSouhaitee)}` : ''}
+            {line.urgence.etat === 'attente' && ` · réponse attendue le ${jjmmIso(line.urgence.reponseAttendue)}`}
+            {line.urgence.etat === 'a_relancer' && ' · sans réponse : relancer le fournisseur'}
+          </span>
+        </p>
+      )}
       {/* Bottom row: quantite · prix · total · livraison */}
       <div className="flex items-center gap-3 mt-2 ml-9 text-[11px] text-muted-foreground tabular-nums">
         {line.quantite != null && <span>{fmtNum(Number(line.quantite), 1)} kg</span>}
@@ -1769,6 +1808,28 @@ function StockLotRow({
   )
 }
 
+/** Every e-mail a yarn order can send now, from its ONE header mail button (mps_designer §42): the bon
+ *  de commande, always; « Relancer la demande d'urgence » for each line whose urgency awaits the
+ *  supplier's answer (red once that answer is overdue — sending the mail IS the relance). */
+function mailsCommandeFil(commande: CommandeDetail, ouvrir: {
+  bon: () => void
+  urgence: (ligneId: number, article: string) => void
+}): MailChoix[] {
+  const mails: MailChoix[] = [{ key: 'bon', label: 'Envoyer le bon de commande', icon: FileText, onSelect: ouvrir.bon }]
+  const urgentes = commande.lignes.filter((l) => l.urgence && l.urgence.etat !== 'repondue')
+  for (const l of urgentes) {
+    const article = [l.ref_fil, l.colori_reference].filter(Boolean).join(' - ')
+    mails.push({
+      key: `relance_urgence_${l.IDref_fil_commande}`,
+      label: `Relancer la demande d’urgence${urgentes.length > 1 ? ` · ${article}` : ''}`,
+      icon: BellRing,
+      niveau: l.urgence?.etat === 'a_relancer' ? 'rouge' : null,
+      onSelect: () => ouvrir.urgence(l.IDref_fil_commande, article),
+    })
+  }
+  return mails
+}
+
 const emptyLineForm = { IDref_fil: 0, IDcolori_fil: 0, quantite: '', prix_unitaire: '', date_livraison: '' }
 
 /** Add / edit one yarn order line, in a dialog shaped like a client order line's (Clients › Commandes,
@@ -1783,12 +1844,15 @@ function LineFormDialog({
   line: LigneCommande | null
   refsGrouped: { IDref_fil: number; reference: string; bio: boolean; coloris: { IDcolori_fil: number; reference: string }[] }[]
   onClose: () => void
-  onSuccess: () => void
+  /** `mail`: an urgency was asked or given up — the mail that tells the supplier opens next */
+  onSuccess: (mail?: MailUrgence | null) => void
 }) {
   const isNew = line === null
   const [form, setForm] = useState(emptyLineForm)
   const [report, setReport] = useState<{ motif: string; imputable: ImputableFil | null }>({ motif: '', imputable: null })
+  const [urgence, setUrgence] = useState<UrgenceSaisie>(URGENCE_VIDE)
   const [error, setError] = useState<string | null>(null)
+  const finUrgence = useGesteUrgence(commande.IDcommande_fil, undefined, 'fil')
 
   useEffect(() => {
     if (!open) return
@@ -1800,6 +1864,7 @@ function LineFormDialog({
       date_livraison: hfsqlDateToInput(line.date_livraison),
     } : emptyLineForm)
     setReport({ motif: '', imputable: null })
+    setUrgence(URGENCE_VIDE)
     setError(null)
   }, [open, line])
 
@@ -1813,9 +1878,16 @@ function LineFormDialog({
   const libre = isNew || !engagement || !!line?.delai_corrigeable
   const estReport = !libre && !!dateSaisie && !!reference && dateSaisie > reference
   const donneEngagement = libre && !!dateSaisie && dateSaisie !== dateLigne
+  // « Passer en urgence » (API lib/urgence-fil.ts): on a line still to receive, while no urgency
+  // awaits its answer. The date wished comes before the delivery date in the form.
+  const urgenceEnAttente = !!line?.urgence && line.urgence.etat !== 'repondue'
+  const urgenceOfferte = !isNew && line?.etat !== 1 && !urgenceEnAttente
+  const dateFormIso = form.date_livraison || null
+  const article = [line?.ref_fil, line?.colori_reference].filter(Boolean).join(' - ')
+  const fournisseur = commande.fournisseur_nom?.trim() || 'le fournisseur'
 
   const saveMut = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const body = JSON.stringify({
         IDref_fil: form.IDref_fil,
         IDcolori_fil: form.IDcolori_fil,
@@ -1824,11 +1896,18 @@ function LineFormDialog({
         date_livraison: inputDateToHfsql(form.date_livraison),
         ...(estReport ? { report: { motif: report.motif.trim(), imputable: report.imputable } } : {}),
       })
-      return isNew
-        ? apiFetch(`/commandes-fil/${commande.IDcommande_fil}/lignes`, { method: 'POST', body })
-        : apiFetch(`/commandes-fil/lignes/${line!.IDref_fil_commande}`, { method: 'PUT', body })
+      if (isNew) return apiFetch(`/commandes-fil/${commande.IDcommande_fil}/lignes`, { method: 'POST', body })
+      await apiFetch(`/commandes-fil/lignes/${line!.IDref_fil_commande}`, { method: 'PUT', body })
+      // The urgency is asked once the line is saved: its date wished is read against the date just written.
+      if (urgenceOfferte && urgence.active) {
+        await apiFetch(`/commandes-fil/${commande.IDcommande_fil}/lignes/${line!.IDref_fil_commande}/urgence`, {
+          method: 'POST', body: JSON.stringify({ date_souhaitee: urgence.date }),
+        })
+      }
     },
-    onSuccess,
+    onSuccess: () => onSuccess(!isNew && urgenceOfferte && urgence.active
+      ? { ligneId: line!.IDref_fil_commande, geste: 'demande', article, t: Date.now() }
+      : null),
     onError: (e: unknown) => {
       setError((e as { body?: { message?: string } } | null)?.body?.message ?? (e instanceof Error ? e.message : 'Erreur'))
     },
@@ -1840,6 +1919,7 @@ function LineFormDialog({
     : form.IDcolori_fil === 0 ? 'Choisissez un coloris'
     : !(Number(form.quantite) > 0) ? 'Indiquez la quantité'
     : estReport && (!report.imputable || !report.motif.trim()) ? 'Indiquez pourquoi la livraison est repoussée et à qui c’est dû'
+    : urgenceOfferte ? urgenceSaisieManque(urgence, dateFormIso)
     : null
 
   if (!open) return null
@@ -1913,6 +1993,52 @@ function LineFormDialog({
                 autoComplete="off"
                 className="w-full h-8 px-2.5 text-sm rounded-md border border-input bg-white focus:outline-none focus:ring-2 focus:ring-ring" />
             </div>
+          )}
+          {/* Beside the date: the one way to ask the supplier for an earlier date (API lib/urgence-fil.ts). */}
+          {urgenceOfferte && (
+            <div className="rounded-lg border border-border/60 bg-card px-3 py-2.5">
+              <UrgenceChoix
+                value={urgence} onChange={setUrgence} disabled={saveMut.isPending}
+                qui={fournisseur} libelle="Passer en urgence" avant={dateFormIso}
+              />
+            </div>
+          )}
+          {/* An urgency already on the line: said here, with the ways to end it. */}
+          {line?.urgence && line.etat !== 1 && (
+            <p className="flex items-start gap-1.5 text-[11px] text-muted-foreground">
+              <UrgenceIcon className="mt-0.5" />
+              <span>
+                {urgenceEnAttente ? 'Urgence demandée' : 'Déjà passée en urgence'} le {jjmmIso(line.urgence.demandeeLe)}
+                {line.urgence.dateSouhaitee ? `, souhaitée pour le ${jjmmIso(line.urgence.dateSouhaitee)}` : ''}
+                {urgenceEnAttente ? '.' : ' : le fournisseur a répondu.'}
+                {' '}
+                {/* The supplier cannot: its date stands, the urgency is over (no mail: it said so). */}
+                {urgenceEnAttente && (
+                  <>
+                    <button
+                      type="button" disabled={finUrgence.isPending}
+                      onClick={() => finUrgence.mutate({ ligneId: line.IDref_fil_commande, geste: 'refus' }, { onSuccess: () => onSuccess(null) })}
+                      title={`${fournisseur} ne peut pas livrer plus tôt : ${line.urgence.delaiAvant ? `sa livraison du ${jjmmIso(line.urgence.delaiAvant)} est maintenue` : 'sa date reste à donner'}, la ligne n’est plus marquée urgente`}
+                      className="font-medium underline underline-offset-2 hover:text-foreground cursor-pointer disabled:opacity-50"
+                    >
+                      Urgence refusée
+                    </button>
+                    {' · '}
+                  </>
+                )}
+                <button
+                  type="button" disabled={finUrgence.isPending}
+                  // Given up: the supplier is told too (it was pressed), then back to the order.
+                  onClick={() => finUrgence.mutate({ ligneId: line.IDref_fil_commande, geste: 'levee' }, {
+                    onSuccess: () => onSuccess({ ligneId: line.IDref_fil_commande, geste: 'levee', article, t: Date.now() }),
+                  })}
+                  title="Nous y renonçons : la ligne n’est plus marquée urgente"
+                  className="font-medium underline underline-offset-2 hover:text-foreground cursor-pointer disabled:opacity-50"
+                >
+                  Retirer l’urgence
+                </button>
+              </span>
+            </p>
           )}
           {error && (
             <div className="flex items-start gap-1.5 text-xs text-destructive mt-3">

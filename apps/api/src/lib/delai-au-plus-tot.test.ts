@@ -82,6 +82,18 @@ describe('délai au plus tôt (doctrine des délais §5 ter)', () => {
     // No date given: the yarn estimate.
     expect(delaiAuPlusTot(base({ fil: 1000, filCommande: { partenaire: 'Mundifios', delai: null } }))!.etapes[0]).toMatchObject({ libelle: 'Fil', estime: true, jours: 20 })
   })
+  it('an urgency asked of the yarn supplier: the « Fil » step ends on the date wished, as an estimate', () => {
+    // Order 3959 / yarn order 733: the supplier gave 27/11, we ask for 20/11 and wait for its answer.
+    const urgence = { demandeeLe: '20261102', reponseAttendue: '20261104', aRelancer: false, dateSouhaitee: '20261120' }
+    const sans = delaiAuPlusTot(base({ fil: 1000, filCommande: { partenaire: 'Weber', delai: '20261127', engagement: '20261127' } }))!
+    const avec = delaiAuPlusTot(base({ fil: 1000, filCommande: { partenaire: 'Weber', delai: '20261127', engagement: '20261127', urgence } }))!
+    expect(avec.etapes[0]).toMatchObject({ libelle: 'Fil', au: '20261120', estime: true, delai: '20261127', urgence })
+    expect(avec.etapes[1]).toMatchObject({ libelle: 'Tricotage', du: '20261120' })
+    expect(avec.date < sans.date).toBe(true)
+    // On a line without a date too: the date wished stands for the yarn estimate.
+    expect(delaiAuPlusTot(base({ fil: 1000, filCommande: { partenaire: 'Weber', delai: null, urgence } }))!.etapes[0])
+      .toMatchObject({ libelle: 'Fil', au: '20261120', estime: true })
+  })
   it('an écru line has no dyer step', () => {
     const d = delaiAuPlusTot(base({ kind: 'ecru', kgParUnite: 1, tricotage: 1000 }))!
     expect(d.etapes.map((x) => x.libelle)).toEqual(['Tricotage', 'Réserve Malterre'])

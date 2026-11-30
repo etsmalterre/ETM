@@ -84,14 +84,19 @@ export function UrgenceChoix({ value, onChange, disabled, qui = 'le tricoteur', 
   )
 }
 
+/** Whose order the urgency is asked on: a sous-traitant's (API lib/urgence-sst.ts) or a yarn
+ *  supplier's (lib/urgence-fil.ts, Vincent 2026-11-30). Same routes under each. */
+export type FamilleUrgence = 'sst' | 'fil'
+const RACINE: Record<FamilleUrgence, string> = { sst: '/commandes-sous-traitant', fil: '/commandes-fil' }
+
 /** A gesture that ends the urgency of a line (API lib/urgence-sst.ts): 'refus' = the sous-traitant
  *  cannot, 'levee' = we give it up. Both live in the line's edit dialog. The client lines that wait
  *  for this knitting read it too. */
-export function useGesteUrgence(commandeId: number, onDone?: () => void) {
+export function useGesteUrgence(commandeId: number, onDone?: () => void, famille: FamilleUrgence = 'sst') {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: ({ ligneId, geste }: { ligneId: number; geste: 'refus' | 'levee' }) =>
-      apiFetch(`/commandes-sous-traitant/${commandeId}/lignes/${ligneId}/urgence/${geste}`, { method: 'POST', body: JSON.stringify({}) }),
+      apiFetch(`${RACINE[famille]}/${commandeId}/lignes/${ligneId}/urgence/${geste}`, { method: 'POST', body: JSON.stringify({}) }),
     onSuccess: () => { invalidateSstCommandeCaches(queryClient); invalidateCommandeClientCaches(queryClient); onDone?.() },
   })
 }
@@ -106,26 +111,31 @@ export function useGesteUrgence(commandeId: number, onDone?: () => void) {
  *  again each time). */
 export interface MailUrgence { ligneId: number; geste: 'demande' | 'relance' | 'levee'; article: string; t: number }
 
-export function UrgenceMail({ commandeId, mail, contextLabel, onClose }: {
+export function UrgenceMail({ commandeId, mail, contextLabel, onClose, famille = 'sst', onSent }: {
   commandeId: number
   mail: MailUrgence | null
   /** the sous-traitant's name, in the window's title */
   contextLabel?: string
   onClose: () => void
+  /** 'fil': the order is a yarn supplier's (Fils › Commandes) */
+  famille?: FamilleUrgence
+  /** the mail left: the screen refreshes its own queries */
+  onSent?: () => void
 }) {
   const queryClient = useQueryClient()
   if (!mail) return null
-  const base = `/commandes-sous-traitant/${commandeId}/lignes/${mail.ligneId}/urgence`
+  const racine = `${RACINE[famille]}/${commandeId}`
+  const base = `${racine}/lignes/${mail.ligneId}/urgence`
   return (
     <SendEmailDialog
       open
       onClose={onClose}
       title={mail.geste === 'relance' ? 'Relancer la demande d’urgence' : undefined}
       contextLabel={contextLabel}
-      queryKey={['commande-sst-urgence-email', commandeId, mail.ligneId, mail.geste, mail.t]}
+      queryKey={['commande-urgence-email', famille, commandeId, mail.ligneId, mail.geste, mail.t]}
       loadDefaults={() => apiFetch(`${base}/email-defaults?geste=${mail.geste}&article=${encodeURIComponent(mail.article)}`)}
-      pdfUrl={`${API_URL}/commandes-sous-traitant/${commandeId}/pdf`}
-      pdfAttachmentLabel={`commande-sous-traitant-${commandeId}.pdf`}
+      pdfUrl={`${API_URL}${racine}/pdf`}
+      pdfAttachmentLabel={famille === 'fil' ? `commande-fournisseur-${commandeId}.pdf` : `commande-sous-traitant-${commandeId}.pdf`}
       onSend={async (p) => {
         await postEmail(`${API_URL}${base}/email?geste=${mail.geste}`, p, { includeAttachPdf: true })
         // The Journal tells the mail sent; a relance also calms the order and the client lines
@@ -133,6 +143,7 @@ export function UrgenceMail({ commandeId, mail, contextLabel, onClose }: {
         invalidateSstCommandeCaches(queryClient)
         invalidateCommandeClientCaches(queryClient)
         queryClient.invalidateQueries({ queryKey: ['commande-sst-journal', commandeId] })
+        onSent?.()
       }}
     />
   )

@@ -25,6 +25,8 @@
 import type { Sql } from 'postgres'
 import { mpsPg } from './mps-pg.js'
 import { lotsLibres } from './lancement-tricotage.js'
+import { urgencesEtapeFil } from './urgence-fil.js'
+import type { UrgenceEtape } from './delai-au-plus-tot.js'
 
 /** An order line counts as received from this share of its quantity (weights vary a little). */
 export const SEUIL_RECEPTION = 0.95
@@ -194,6 +196,10 @@ export interface FilAttendu {
   /** YYYYMMDD the supplier's first date, its engagement (lib/report-delai-fil.ts) */
   engagement?: string | null
   fournisseur?: string | null
+  /** the supplier order line (ref_fil_commande) */
+  ligne?: number
+  /** an urgency asked of the supplier on that line and still awaiting its answer (lib/urgence-fil.ts) */
+  urgence?: UrgenceEtape | null
 }
 
 export async function filAttenduParLigne(ligneIds: readonly number[]): Promise<Map<number, FilAttendu[]>> {
@@ -201,12 +207,16 @@ export async function filAttenduParLigne(ligneIds: readonly number[]): Promise<M
   const res = (await reservationsDesLignes(ligneIds)).filter((r) => attendLeFil(etatReservation(r)) && r.idref_fil_commande > 0)
   if (res.length === 0) return out
   const lignes = new Map((await lignesCommandeFil({ ids: res.map((r) => r.idref_fil_commande) })).map((l) => [l.id, l]))
+  const urgences = await urgencesEtapeFil([...lignes.values()].map((l) => ({ id: l.id, delai: l.date_livraison })))
   for (const r of res) {
     const l = lignes.get(r.idref_fil_commande)
     // A closed order line no longer brings anything: the reservation is (or will be) released.
     if (!l || l.etat !== 0 || l.etat_commande !== 0) continue
     const arr = out.get(r.idligne_commande_client) ?? []
-    arr.push({ kg: r.quantite, date: l.date_livraison, commande: l.idcommande_fil, engagement: l.date_delai, fournisseur: l.fournisseur })
+    arr.push({
+      kg: r.quantite, date: l.date_livraison, commande: l.idcommande_fil, engagement: l.date_delai, fournisseur: l.fournisseur,
+      ligne: l.id, urgence: urgences.get(l.id) ?? null,
+    })
     out.set(r.idligne_commande_client, arr)
   }
   return out

@@ -15,6 +15,11 @@ import { isEffectiveAdmin } from '../lib/auth.js'
 import { nomUtilisateur } from '../lib/stock-fini-mesures.js'
 import { marquerReglement, reglementsDeDocs } from '../lib/facture-fil-reglement.js'
 import { aujourdhuiParis, clotureForceeActive, cyclesCommandesFil, journaliserCloture, TYPE_DOC_CERTIFICAT_GOTS, urgenceCommandeFil, type CycleCommandeFil } from '../lib/cycle-commande-fil.js'
+import { GESTES_MAIL, UrgenceRefusee, urgenceDemandee, type UrgenceLigne } from '../lib/urgence-sst.js'
+import {
+  cloreUrgenceFil, contexteMailUrgenceFil, demanderUrgenceFil, noterMailUrgenceFil, noterReponseUrgenceFil,
+  texteMailUrgenceFil, urgenceFilEnAttente, urgencesLignesFil,
+} from '../lib/urgence-fil.js'
 
 export const commandesFilRouter: RouterType = Router()
 
@@ -292,10 +297,19 @@ async function commandesFilAvecUrgence(fournisseurFilter: number = NaN) {
     // Fetch line totals + earliest delivery date in one bulk query
     const ids = fixedWithFournisseurNom.map((c: any) => c.IDcommande_fil).filter(Boolean)
     const totalsMap = new Map<number, { total_kg: number; total_eur: number; nb_lignes: number; earliest_delivery: string | null }>()
+    // The urgencies asked of the supplier on the lines still to receive (lib/urgence-fil.ts).
+    const urgencesParCommande = new Map<number, UrgenceLigne[]>()
     if (ids.length > 0) {
       const lignes = await query<any>(
-        `SELECT IDcommande_fil, quantite, prix_unitaire, date_livraison, etat FROM ref_fil_commande WHERE IDcommande_fil IN (${ids.join(',')})`
+        `SELECT IDref_fil_commande, IDcommande_fil, quantite, prix_unitaire, date_livraison, etat FROM ref_fil_commande WHERE IDcommande_fil IN (${ids.join(',')})`
       )
+      const urgences = await urgencesLignesFil(lignes
+        .filter((l: any) => Number(l.etat) !== 1)
+        .map((l: any) => ({ id: Number(l.IDref_fil_commande) || 0, delai: typeof l.date_livraison === 'string' ? l.date_livraison : null })))
+      for (const l of lignes) {
+        const u = urgences.get(Number(l.IDref_fil_commande))
+        if (u) urgencesParCommande.set(Number(l.IDcommande_fil), [...(urgencesParCommande.get(Number(l.IDcommande_fil)) ?? []), u])
+      }
       for (const l of lignes) {
         const id = Number(l.IDcommande_fil)
         const acc = totalsMap.get(id) ?? { total_kg: 0, total_eur: 0, nb_lignes: 0, earliest_delivery: null }
@@ -325,12 +339,16 @@ async function commandesFilAvecUrgence(fournisseurFilter: number = NaN) {
       .map((c: any) => {
         const totals = totalsMap.get(Number(c.IDcommande_fil)) ?? { total_kg: 0, total_eur: 0, nb_lignes: 0, earliest_delivery: null }
         const cycle = cycles.get(Number(c.IDcommande_fil))
+        // An order whose yarn is all in no longer waits for anything of an urgency.
+        const urgences = Number(c.etat) === 1 ? [] : (urgencesParCommande.get(Number(c.IDcommande_fil)) ?? [])
         return {
           ...c, ...totals,
           factures_a_regler: cycle?.factures_a_regler ?? 0,
           cycle: cycle ? resumeCycle(cycle) : null,
           // rouge = to do now, ambre = can be done now (lib/cycle-commande-fil.ts)
-          urgence: cycle ? urgenceCommandeFil(cycle, totals.earliest_delivery, today) : null,
+          urgence: cycle ? urgenceCommandeFil(cycle, totals.earliest_delivery, today, urgenceDemandee(urgences, today)) : null,
+          /** a line still to receive was asked « en urgence » (answered or not): the card's siren */
+          urgente: urgences.length > 0,
         }
       })
 }
@@ -445,7 +463,11 @@ commandesFilRouter.get('/:id', async (req: Request, res: Response) => {
     // A line received short of its client reservations: the split to check (lib/arbitrage-fil.ts).
     const arbitrages = await etatsArbitrage(lineIds)
     // The supplier's engagement on each line and its reports (lib/report-delai-fil.ts).
-    const [delais, reports] = await Promise.all([delaisFil(lineIds), reportsFilParLigne(lineIds)])
+    const [delais, reports, urgences] = await Promise.all([
+      delaisFil(lineIds), reportsFilParLigne(lineIds),
+      // The urgency asked of the supplier on each line (lib/urgence-fil.ts).
+      urgencesLignesFil((fixedLignes as any[]).map((l) => ({ id: Number(l.IDref_fil_commande) || 0, delai: typeof l.date_livraison === 'string' ? l.date_livraison : null }))),
+    ])
     const today = aujourdhuiParis().replace(/-/g, '')
     const lignesWithLinked = (fixedLignes as any[]).map((l) => {
       const lid = Number(l.IDref_fil_commande)
@@ -460,6 +482,9 @@ commandesFilRouter.get('/:id', async (req: Request, res: Response) => {
         /** no engagement yet, or given today: the date is still set without a report */
         delai_corrigeable: !delai?.date_delai || delai.donne_le === today,
         reports_delai: reports.get(lid) ?? [],
+        /** asked of the supplier « en urgence »: awaited, to chase, or answered (the line stays
+         *  « urgente » until it is received); null = none, or the line is received */
+        urgence: Number(l.etat) === 1 || Number(header.etat) === 1 ? null : (urgences.get(lid) ?? null),
       }
     })
 
@@ -745,6 +770,24 @@ commandesFilRouter.get('/:id/email-defaults', async (req: Request, res: Response
   }
 })
 
+const MESSAGE_SANS_ADRESSE = "Aucune adresse email n'est associée à votre compte. Un administrateur doit en définir une dans Paramètres › Utilisateurs."
+
+/** Who a mail leaves from: the acting user's mapped address and « Prénom Nom — ETS Malterre »; null
+ *  when no address is mapped to the account. */
+async function expediteurDe(userId: number): Promise<{ from: string; fromName: string } | null> {
+  const from = await getUserEmail(userId)
+  if (!from) return null
+  const userRows = await query<{ prenom: string | null; nom: string | null }>(
+    `SELECT IDutilisateur, prenom, nom FROM utilisateur WHERE IDutilisateur = ${userId}`
+  )
+  const fixedUser = await fixEncoding(userRows, 'utilisateur', 'IDutilisateur', ['prenom', 'nom'])
+  const u = (fixedUser[0] as any) ?? null
+  const displayName = u
+    ? [u.prenom, u.nom].filter((s: string | null) => s && s.trim()).map((s: string) => s.trim()).join(' ')
+    : ''
+  return { from, fromName: displayName ? `${displayName} — ETS Malterre` : 'ETS Malterre' }
+}
+
 const extraAttachmentSchema = z.object({
   filename: z.string().min(1).max(255),
   content_base64: z.string().min(1),
@@ -777,27 +820,9 @@ commandesFilRouter.post('/:id/email', async (req: Request, res: Response) => {
       return
     }
 
-    // Look up the acting user's corporate email — required to impersonate.
-    const senderEmail = await getUserEmail(req.userId)
-    if (!senderEmail) {
-      res.status(400).json({
-        error: 'no_sender_email',
-        message:
-          "Aucune adresse email n'est associée à votre compte. Un administrateur doit en définir une dans Paramètres › Utilisateurs.",
-      })
-      return
-    }
-
-    // Look up the user's display name so the From header reads nicely.
-    const userRows = await query<{ prenom: string | null; nom: string | null }>(
-      `SELECT IDutilisateur, prenom, nom FROM utilisateur WHERE IDutilisateur = ${req.userId}`
-    )
-    const fixedUser = await fixEncoding(userRows, 'utilisateur', 'IDutilisateur', ['prenom', 'nom'])
-    const u = (fixedUser[0] as any) ?? null
-    const displayName = u
-      ? [u.prenom, u.nom].filter((s: string | null) => s && s.trim()).map((s: string) => s.trim()).join(' ')
-      : ''
-    const fromName = displayName ? `${displayName} — ETS Malterre` : 'ETS Malterre'
+    // The acting user's corporate email — required to impersonate — and display name.
+    const exp = await expediteurDe(req.userId)
+    if (!exp) { res.status(400).json({ error: 'no_sender_email', message: MESSAGE_SANS_ADRESSE }); return }
 
     // Build the server-rendered PDF first (if requested), then append any
     // user-uploaded attachments the dialog sent along.
@@ -821,8 +846,7 @@ commandesFilRouter.post('/:id/email', async (req: Request, res: Response) => {
     }
 
     const messageId = await sendMail({
-      from: senderEmail,
-      fromName,
+      ...exp,
       to: parsed.data.to,
       cc: parsed.data.cc,
       bcc: parsed.data.bcc,
@@ -1114,7 +1138,10 @@ commandesFilRouter.put('/lignes/:lineId', async (req: Request, res: Response) =>
 
     if (sets.length === 0) { res.status(400).json({ error: 'No fields to update' }); return }
 
+    const delaiAvant = d.date_livraison !== undefined ? ((await delaisFil([lineId])).get(lineId)?.date_livraison ?? null) : null
     await query(`UPDATE ref_fil_commande SET ${sets.join(', ')} WHERE IDref_fil_commande = ${lineId}`)
+    // The supplier moved the date it had given while an urgency awaited: its answer (lib/urgence-fil.ts).
+    if (d.date_livraison !== undefined) await noterReponseUrgenceFil(lineId, delaiAvant, dateStr(d.date_livraison), await auteur(req))
     if (ecriture.type === 'engagement') await fixerEngagementFil(lineId, ecriture.date)
     if (ecriture.type === 'report' && report) {
       await enregistrerReportFil({
@@ -1133,6 +1160,136 @@ commandesFilRouter.put('/lignes/:lineId', async (req: Request, res: Response) =>
   } catch (err) {
     console.error('Error updating ref_fil_commande:', err)
     res.status(500).json({ error: 'Internal server error' })
+  }
+})
+
+// ── Urgency asked of the supplier (lib/urgence-fil.ts, Vincent 2026-11-30) ──
+//
+// The twin of the sous-traitant routes (routes/commandes-sous-traitant.ts):
+// POST /:commandeId/lignes/:ligneId/urgence { date_souhaitee }
+//   the line is asked « en urgence »: we wish it delivered on that date. The supplier's answer is its
+//   delivery date, due after its answer time (never typed).
+// POST /:commandeId/lignes/:ligneId/urgence/refus — the supplier cannot: its date stands.
+// POST /:commandeId/lignes/:ligneId/urgence/levee — given up on our side.
+// GET  /:commandeId/lignes/:ligneId/urgence/email-defaults?geste=demande|relance|levee&article=…
+// POST /:commandeId/lignes/:ligneId/urgence/email?geste=…
+//   the mail that tells the supplier, to the contacts who receive the orders, the bon de commande
+//   attached. geste=relance: the mail IS the relance — sending it writes the 'relance' fact.
+const urgenceBody = z.object({
+  date_souhaitee: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  note: z.string().max(1000).optional().default(''),
+})
+const gesteMailUrgence = z.enum(GESTES_MAIL)
+const ALLOW_DEV_SKIP_SEND = process.env.NODE_ENV !== 'production'
+
+function idsUrgence(req: Request, res: Response): { id: number; ligneId: number } | null {
+  const id = parseInt(req.params.commandeId, 10)
+  const ligneId = parseInt(req.params.ligneId, 10)
+  if (isNaN(id) || isNaN(ligneId)) { res.status(400).json({ error: 'Invalid ID' }); return null }
+  return { id, ligneId }
+}
+
+commandesFilRouter.post('/:commandeId/lignes/:ligneId/urgence', async (req: Request, res: Response) => {
+  try {
+    if (req.userId === undefined) { res.status(401).json({ error: 'not authenticated' }); return }
+    const ids = idsUrgence(req, res)
+    if (!ids) return
+    const p = urgenceBody.safeParse(req.body)
+    if (!p.success) { res.status(400).json({ error: 'date_souhaitee_requise', message: 'Indiquez la date souhaitée.' }); return }
+    await demanderUrgenceFil({
+      idcommande: ids.id, idligne: ids.ligneId, dateSouhaitee: p.data.date_souhaitee, note: p.data.note,
+      par: await auteur(req), aujourdhui: aujourdhuiParis(),
+    })
+    res.json({ ok: true })
+  } catch (err) {
+    if (err instanceof UrgenceRefusee) { res.status(err.status).json({ error: err.code, message: err.message }); return }
+    console.error('Error recording yarn urgency:', err)
+    res.status(500).json({ error: 'Internal server error' })
+  }
+})
+
+for (const fin of ['refus', 'levee'] as const) {
+  commandesFilRouter.post(`/:commandeId/lignes/:ligneId/urgence/${fin}`, async (req: Request, res: Response) => {
+    try {
+      if (req.userId === undefined) { res.status(401).json({ error: 'not authenticated' }); return }
+      const ids = idsUrgence(req, res)
+      if (!ids) return
+      await cloreUrgenceFil(fin, { idcommande: ids.id, idligne: ids.ligneId, par: await auteur(req), aujourdhui: aujourdhuiParis() })
+      res.json({ ok: true })
+    } catch (err) {
+      if (err instanceof UrgenceRefusee) { res.status(err.status).json({ error: err.code, message: err.message }); return }
+      console.error('Error closing yarn urgency:', err)
+      res.status(500).json({ error: 'Internal server error' })
+    }
+  })
+}
+
+commandesFilRouter.get('/:commandeId/lignes/:ligneId/urgence/email-defaults', async (req: Request, res: Response) => {
+  try {
+    const ids = idsUrgence(req, res)
+    if (!ids) return
+    const geste = gesteMailUrgence.safeParse(req.query.geste)
+    if (!geste.success) { res.status(400).json({ error: 'Invalid request' }); return }
+    const [defaults, ctx] = await Promise.all([buildEmailDefaults(ids.id), contexteMailUrgenceFil(ids.id, ids.ligneId)])
+    if (!defaults || !ctx) { res.status(404).json({ error: 'Ligne not found' }); return }
+    const article = typeof req.query.article === 'string' ? req.query.article.trim().slice(0, 200) || null : null
+    const texte = texteMailUrgenceFil({ geste: geste.data, numero: ids.id, article, ...ctx })
+    res.json({ recipients: defaults.recipients, fournisseurNom: defaults.fournisseurNom, numero: defaults.numero, ...texte })
+  } catch (err) {
+    console.error('Error building yarn urgency email defaults:', err)
+    res.status(500).json({ error: 'Internal server error' })
+  }
+})
+
+commandesFilRouter.post('/:commandeId/lignes/:ligneId/urgence/email', async (req: Request, res: Response) => {
+  try {
+    if (req.userId === undefined) { res.status(401).json({ error: 'not authenticated' }); return }
+    const ids = idsUrgence(req, res)
+    if (!ids) return
+    const geste = gesteMailUrgence.safeParse(req.query.geste)
+    if (!geste.success) { res.status(400).json({ error: 'Invalid request' }); return }
+    const parsed = emailBody.extend({ dev_skip_send: z.boolean().optional() }).safeParse(req.body)
+    if (!parsed.success) { res.status(400).json({ error: 'Validation failed', details: parsed.error.issues }); return }
+    const ctx = await contexteMailUrgenceFil(ids.id, ids.ligneId)
+    if (!ctx) { res.status(404).json({ error: 'Ligne not found' }); return }
+    // A relance IS its mail: checked BEFORE it leaves — an answer come meanwhile needs no relance.
+    if (geste.data === 'relance' && !(await urgenceFilEnAttente(ids.ligneId, ctx.delai))) {
+      res.status(409).json({ error: 'pas_d_urgence', message: 'Aucune urgence n’attend de réponse sur cette ligne.' }); return
+    }
+
+    // Dev-only fake send: everything but Gmail.
+    if (parsed.data.dev_skip_send === true && ALLOW_DEV_SKIP_SEND) {
+      console.log(`[dev-skip-send] urgence commande_fil #${ids.id} ligne ${ids.ligneId} (${geste.data}) — fake send to ${parsed.data.to.join(', ')}`)
+    } else {
+      const exp = await expediteurDe(req.userId)
+      if (!exp) { res.status(400).json({ error: 'no_sender_email', message: MESSAGE_SANS_ADRESSE }); return }
+      const attachments: Array<{ filename: string; content: Buffer; contentType: string }> = []
+      if (parsed.data.attach_pdf !== false) {
+        const data = await buildCommandePdfData(ids.id)
+        if (!data) { res.status(404).json({ error: 'Commande not found' }); return }
+        attachments.push({ filename: `commande-fournisseur-${data.numero}.pdf`, content: await renderCommandePdfBuffer(data), contentType: 'application/pdf' })
+      }
+      for (const a of parsed.data.extra_attachments ?? []) {
+        attachments.push({ filename: a.filename, content: Buffer.from(a.content_base64, 'base64'), contentType: a.content_type })
+      }
+      await sendMail({
+        ...exp, to: parsed.data.to, cc: parsed.data.cc, bcc: parsed.data.bcc,
+        subject: parsed.data.subject, body: parsed.data.body,
+        attachments: attachments.length > 0 ? attachments : undefined,
+      })
+    }
+    const par = await auteur(req)
+    // The relance mail left: asked again, the supplier's answer time runs anew (same date wished).
+    if (geste.data === 'relance') await demanderUrgenceFil({ idcommande: ids.id, idligne: ids.ligneId, dateSouhaitee: null, par, aujourdhui: aujourdhuiParis() })
+    await noterMailUrgenceFil({
+      idcommande: ids.id, idligne: ids.ligneId, geste: geste.data,
+      destinataires: [...parsed.data.to, ...(parsed.data.cc ?? [])], par,
+    })
+    res.json({ ok: true })
+  } catch (err) {
+    if (err instanceof UrgenceRefusee) { res.status(err.status).json({ error: err.code, message: err.message }); return }
+    console.error('Error sending yarn urgency email:', err)
+    res.status(500).json({ error: 'send_failed', message: err instanceof Error ? err.message : 'Erreur d’envoi' })
   }
 })
 

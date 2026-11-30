@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { Tooltip } from '@/components/ui/tooltip'
 import { ZoneLigne } from '@/components/commandes/ZonesLigne'
+import { UrgenceIcon, type UrgenceLigne } from '@/components/sst/UrgenceIcon'
 import { AffecteGauge, ChoixQuantite, RepartitionCommande, COULEURS_AUTRES_LIGNES, type PartCommande } from '@/components/commandes/ReservationParts'
 import { apiFetch } from '@/lib/api'
 import { fmtNum } from '@/lib/format'
@@ -35,6 +36,8 @@ interface CommandeFilLigne {
   IDcommande_fil: number
   fournisseur: string
   date_livraison: string | null
+  /** asked of the supplier « en urgence » (API lib/urgence-fil.ts); null = none */
+  urgence?: UrgenceLigne | null
   quantite: number
   recu: number
   reste: number
@@ -559,6 +562,13 @@ export function FilLigneTab({ commandeId, ligneId, soldee, planifier, clientNom,
                       <td className={cn('px-2.5 py-2 whitespace-nowrap tabular-nums', enRetard && 'text-red-600 font-medium')}
                         title={enRetard ? 'Date du fournisseur dépassée ou absente : le relancer' : undefined}>
                         {c.date_livraison ? formatHfsqlDate(c.date_livraison) : 'sans date'}
+                        {/* Asked of the supplier « en urgence » (Fils › Commandes, mps_designer §47). */}
+                        {c.urgence && (
+                          <span className="ml-1.5 inline-flex items-center gap-1 align-middle font-normal text-muted-foreground">
+                            <UrgenceIcon title={c.urgence.etat === 'repondue' ? 'Commande passée en urgence : le fournisseur a répondu' : 'Urgence demandée au fournisseur'} />
+                            {c.urgence.etat !== 'repondue' && c.urgence.dateSouhaitee && `souhaité le ${c.urgence.dateSouhaitee.slice(8, 10)}/${c.urgence.dateSouhaitee.slice(5, 7)}`}
+                          </span>
+                        )}
                       </td>
                       <td className="px-2.5 py-2 whitespace-nowrap text-right tabular-nums"
                         title={`${fmtNum(c.quantite, 1)} kg commandés, ${fmtNum(c.recu, 1)} kg reçus`}>

@@ -111,6 +111,17 @@ describe('urgenceCommandeFil', () => {
     expect(urgenceCommandeFil(c, '20261017', today)).toBeNull()
   })
 
+  it('an urgency asked of the supplier: neutral while its answer is awaited, rouge once it is overdue', () => {
+    const c = cycleCommandeFil({ ...recue, etat: 0 })
+    expect(urgenceCommandeFil(c, '20261030', today, 'attente')).toBeNull()
+    expect(urgenceCommandeFil(c, '20261030', today, 'a_relancer')).toEqual({ niveau: 'rouge', raison: 'Urgence demandée : relancer le fournisseur' })
+    // no date yet, asked through the urgency: waiting for the answer is nothing to do
+    expect(urgenceCommandeFil(c, null, today, 'attente')).toBeNull()
+    expect(urgenceCommandeFil(c, null, today, 'a_relancer')?.raison).toBe('Urgence demandée : relancer le fournisseur')
+    // yarn late on its own date is said first
+    expect(urgenceCommandeFil(c, '20261013', today, 'a_relancer')?.raison).toBe('Livraison en retard · 13/10')
+  })
+
   it('certificate: neutral under 35 d, ambre from 35 d, rouge from 75 d — counted from the oldest uncovered lot', () => {
     const at = (date: string) => urgenceCommandeFil(cycleCommandeFil({ ...recue, lotsBio: [lot(date)] }), null, today)
     expect(at('2026-09-09')).toBeNull()                       // 34 d
