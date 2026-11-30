@@ -14,12 +14,11 @@
 // permission-keys-expe.ts, checked server side.
 //
 // Expe's home is not listed: every member opens it (being a member is the
-// right to enter, lib/expe-acces.ts). Each screen of docs/plan.md §6 (À faire
-// partir, En route, Livrés, Sur place, Transporteurs) gets its row here when it
-// is built, mirrored by hand from Expe's ecrans.ts: the Console Administration
-// reads this manifest (GET /permissions-expe/screens) to draw the Écrans tab,
-// since it cannot import Expe's navigation. Expe's menus are flat: a menu is
-// its one screen, so `screens` stays empty.
+// right to enter, lib/expe-acces.ts). Each screen of Expe gets its row here
+// when it is built, mirrored by hand from Expe's ecrans.ts: the Console
+// Administration reads this manifest (GET /permissions-expe/screens) to draw
+// the Écrans tab, since it cannot import Expe's navigation. A menu without
+// tabs is its one screen (`screens` empty); a menu with tabs lists them.
 
 export interface ExpeScreenDef {
   /** Route of the screen, e.g. '/transporteurs/fiche'. */
@@ -49,8 +48,12 @@ export const EXPE_SCREEN_MENUS: readonly ExpeMenuDef[] = [
     ],
   },
   { id: 'transports', href: '/transports', label: 'Transports', screens: [] },
-  // The carriers' sheet and contacts (Vincent 2026-11-30).
-  { id: 'transporteurs', href: '/transporteurs', label: 'Transporteurs', screens: [] },
+  // The référentiels, at the bottom of Expe's sidebar (Vincent 2026-11-30):
+  // one tab per référentiel, the carriers' sheet and contacts first.
+  {
+    id: 'parametres', href: '/parametres', label: 'Paramètres',
+    screens: [{ href: '/parametres/transporteurs', label: 'Transporteurs' }],
+  },
 ]
 
 /** '/a-faire-partir' → 'a_faire_partir' */
