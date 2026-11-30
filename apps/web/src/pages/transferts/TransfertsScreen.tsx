@@ -141,6 +141,10 @@ interface TransfertDetail {
   date: string | null
   commentaire: string | null
   lines: TransfertLine[]
+  /** The transport Expe put the bon in (rolls only), null when none. Once its
+   *  pickup was asked to the carrier the bon no longer changes: the API
+   *  refuses every write (409 `transport_demande`). */
+  transport?: { idenvoi: number; statut: string; verrouille: boolean } | null
 }
 
 interface AvailableRoll {
@@ -392,6 +396,8 @@ export function TransfertsScreen({ kind }: { kind: TransfertKind }) {
     queryFn: () => apiFetch(`/transferts/${kind}/${selectedId}`),
     enabled: selectedId !== null,
   })
+  // Expe asked the carrier to pick this bon up: read-only from then on.
+  const verrouille = detail?.transport?.verrouille === true
 
   const invalidateAll = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ['transferts'] })
@@ -551,7 +557,7 @@ export function TransfertsScreen({ kind }: { kind: TransfertKind }) {
             transfert={detail ?? null}
             isLoading={detailLoading && selectedId !== null}
             isEditing={isEditing}
-            canManage={canManage}
+            canManage={canManage && !verrouille}
             onStartEdit={startEdit}
             onCancelEdit={cancelEdit}
             onSave={() => saveHeaderMut.mutate(undefined)}
@@ -570,7 +576,7 @@ export function TransfertsScreen({ kind }: { kind: TransfertKind }) {
             isLoading={detailLoading && selectedId !== null}
             hasSelection={selectedId !== null}
             isEditing={isEditing}
-            canManage={canManage}
+            canManage={canManage && !verrouille}
             pickerOpen={pickerOpen}
             onPickerOpenChange={handlePickerOpenChange}
             onMutationSuccess={invalidateAll}
@@ -784,6 +790,17 @@ function DetailHeader({
               </h1>
               <div className="flex items-center gap-2 flex-shrink-0">
                 {transfert?.date && <Badge variant="secondary" className="text-xs">{formatHfsqlDate(transfert.date)}</Badge>}
+                {transfert?.transport && (
+                  <Badge
+                    variant="secondary"
+                    className="text-xs gap-1"
+                    title={transfert.transport.verrouille
+                      ? 'L’enlèvement de ce bon a été demandé au transporteur dans Expe : il ne peut plus être modifié.'
+                      : 'Ce bon est dans un transport en préparation dans Expe. Il reste modifiable tant que l’enlèvement n’est pas demandé.'}
+                  >
+                    <Truck className="h-3 w-3" />{transfert.transport.verrouille ? 'Enlèvement demandé' : 'Transport en préparation'}
+                  </Badge>
+                )}
                 {isEditing && (
                   <Badge className="bg-accent text-accent-foreground gap-1 shadow-sm"><Pencil className="h-3 w-3" />Mode edition</Badge>
                 )}

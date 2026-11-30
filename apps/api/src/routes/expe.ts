@@ -23,6 +23,12 @@
 //                             a transport, named by its avis. Key
 //                             `edit_transports` of Expe's own store
 //                             (lib/expe-envoi.ts)
+//
+// The same list carries the TRANSFERS under `transferts` (lib/expe-transferts.ts):
+// the bons de transfert no transport carries yet, and the transfer transports
+// with their computed status and what Malterre has to do. Their own routes
+// (make a transport, ask the pickup, declare it gone, delivered) are in
+// routes/expe-transferts.ts, mounted on /transferts.
 
 import { Router, type Request, type Response, type Router as RouterType } from 'express'
 import { listerDeparts, lireJours } from '../lib/expe-departs.js'
@@ -33,21 +39,27 @@ import { expeUserHasPermission } from '../lib/permissions-expe.js'
 import { nomUtilisateur } from '../lib/stock-fini-mesures.js'
 import { grouperEnTransports, type AdresseEnlevement } from '../lib/expe-transports.js'
 import { loadEnlevementAdresse, loadPiecesAvis } from './expeditions.js'
+import { listerTransferts } from '../lib/expe-transferts.js'
+import { expeTransfertsRouter } from './expe-transferts.js'
 
 export const expeRouter: RouterType = Router()
+
+expeRouter.use('/transferts', expeTransfertsRouter)
 
 expeRouter.get('/transports', async (req: Request, res: Response) => {
   try {
     const jours = lireJours(req.query.jours)
-    const transports = grouperEnTransports(await listerDeparts(jours))
+    const [departs, transferts] = await Promise.all([listerDeparts(jours), listerTransferts(jours)])
+    const transports = grouperEnTransports(departs)
 
     // One pickup address per place (a handful of places, whatever the window).
-    const lieux = Array.from(new Set(transports.map((t) => t.lieu.id).filter((id): id is number => id !== null)))
+    const tous = [...transports, ...transferts.transports]
+    const lieux = Array.from(new Set(tous.map((t) => t.lieu.id).filter((id): id is number => id !== null)))
     const adresses = new Map<number, AdresseEnlevement>()
     await Promise.all(lieux.map(async (id) => { adresses.set(id, await loadEnlevementAdresse(id)) }))
-    for (const t of transports) t.enlevement = t.lieu.id !== null ? adresses.get(t.lieu.id) ?? null : null
+    for (const t of tous) t.enlevement = t.lieu.id !== null ? adresses.get(t.lieu.id) ?? null : null
 
-    res.json({ jours, transports })
+    res.json({ jours, transports, transferts })
   } catch (err) {
     console.error('Error fetching Expe transports:', err)
     res.status(500).json({ error: 'Internal server error' })

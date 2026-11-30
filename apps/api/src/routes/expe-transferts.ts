@@ -1,0 +1,461 @@
+// Expe › Transports: the transfers (lib/expe-transferts.ts), mounted on
+// /api/expe/transferts behind exigerExpe() like the rest of routes/expe.ts.
+// The list itself rides GET /api/expe/transports (key `transferts`).
+//
+// Nothing here creates or changes a bon de transfert, and no stock moves: a
+// bon is made in ETM. What is written is the transport (which bons, how many
+// racks, the carrier on the bons, the dates) and its dated facts. Every write
+// and every mail needs the key `edit_transports` of Expe's own store.
+//
+//   POST   /                     make a transport of the bons named
+//   PUT    /:id                  racks, carrier, tracking number, the two dates
+//   DELETE /:id                  undo it (no pickup asked yet)
+//   POST   /:id/faits            declare « parti » or « livré » on a day
+//   DELETE /:id/faits/:idfait    cancel one of those, declared by mistake
+//   GET    /:id/proposition      the carrier and the pickup day to offer
+//   GET    /bons/:idbon/pieces   the rolls of one bon
+//   GET    /:id/bons/pdf         every bordereau of the transport, one PDF
+//   GET    /:id/demande/pdf | /demande/email-defaults, POST /demande/email
+//                                the pickup request to the carrier; its send
+//                                is the fact « enlèvement demandé »
+//   GET    /:id/annonce/email-defaults, POST /annonce/email
+//                                tell whoever receives the goods what comes
+//                                and when, the bordereaux attached
+
+import { Router, type Request, type Response, type Router as RouterType } from 'express'
+import React from 'react'
+import { renderToBuffer } from '@react-pdf/renderer'
+import { PDFDocument } from 'pdf-lib'
+import { z } from 'zod'
+import { isEffectiveAdmin } from '../lib/auth.js'
+import {
+  RefusTransfert, STATUT_REFUS, annulerFait, aujourdHuiParis, copiesHabituelles, creerTransfert, declarerFait, defaireTransfert,
+  enregistrerMail, lireCreation, lireFait, lireModifTransfert, lireTransfert, modifierTransfert, transporteurHabituel,
+  type TransportTransfert,
+} from '../lib/expe-transferts.js'
+import { ajouterJoursOuvres } from '../lib/jours-ouvres.js'
+import { sendMail } from '../lib/gmail.js'
+import { mpsPg } from '../lib/mps-pg.js'
+import { DemandeEnlevementPdf, type DemandeEnlevementPdfData } from '../lib/pdf/DemandeEnlevementPdf.js'
+import { expeUserHasPermission } from '../lib/permissions-expe.js'
+import { nomUtilisateur } from '../lib/stock-fini-mesures.js'
+import { getUserEmail } from '../lib/user-emails.js'
+import { loadEnlevementAdresse } from './expeditions.js'
+import { buildBonTransfertPdfData, loadRouleauxLines, renderBonTransfertPdfBuffer } from './transferts.js'
+
+export const expeTransfertsRouter: RouterType = Router()
+
+/** When the factory's dock takes trucks, as written on every request sent
+ *  from Moreuil (2026-11). */
+const HORAIRES_USINE = 'De 8h30 à 12h et de 14h à 17h30 (fermé entre 12h et 14h)'
+
+const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre']
+/** '2026-11-30' → « 30 novembre 2026 ». */
+const dateLongue = (ymd: string) => `${Number(ymd.slice(8, 10))} ${MOIS[Number(ymd.slice(5, 7)) - 1]} ${ymd.slice(0, 4)}`
+/** '2026-11-30' → « 30/11/2026 ». */
+const dateCourte = (ymd: string | null) => (ymd ? `${ymd.slice(8, 10)}/${ymd.slice(5, 7)}/${ymd.slice(0, 4)}` : '')
+const kg = (n: number) => Math.round(n).toLocaleString('fr-FR').replace(/ | /g, ' ')
+const pluriel = (n: number, mot: string, marque = 's') => `${n} ${mot}${n > 1 ? marque : ''}`
+
+/** The working day after 'YYYY-MM-DD' (lib/jours-ouvres.ts counts in YYYYMMDD). */
+export function prochainJourOuvre(ymd: string): string {
+  const d = ajouterJoursOuvres(ymd.replace(/-/g, ''), 1)
+  return `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`
+}
+
+function idDe(brut: string): number | null {
+  const id = /^\d+$/.test(brut) ? Number(brut) : NaN
+  return Number.isSafeInteger(id) && id > 0 ? id : null
+}
+
+/** True when the caller may write; else the 403 is written. exigerExpe()
+ *  already refused a request without a session. */
+async function peutModifier(req: Request, res: Response): Promise<boolean> {
+  if (await expeUserHasPermission(req.userId as number, isEffectiveAdmin(req), 'edit_transports')) return true
+  res.status(403).json({ error: 'forbidden', message: 'Vous n’avez pas le droit de modifier un transport.' })
+  return false
+}
+
+const auteur = async (req: Request) => ({ id: req.userId as number, nom: await nomUtilisateur(req.userId as number) })
+
+/** Turn a refusal into its HTTP answer; anything else is a 500. */
+function repondreErreur(res: Response, err: unknown, quoi: string): void {
+  if (err instanceof RefusTransfert) {
+    res.status(STATUT_REFUS[err.code]).json({ error: err.code, message: err.message })
+    return
+  }
+  console.error(`Error ${quoi}:`, err)
+  res.status(500).json({ error: 'Internal server error' })
+}
+
+/** The transport with its pickup address, or null (the 404 is written). */
+async function chargerTransport(req: Request, res: Response): Promise<TransportTransfert | null> {
+  const id = idDe(req.params.id)
+  const t = id ? await lireTransfert(id) : null
+  if (!t) { res.status(404).json({ error: 'transport_introuvable', message: 'Ce transport n’existe plus. Actualisez la liste.' }); return null }
+  t.enlevement = t.lieu.id !== null ? await loadEnlevementAdresse(t.lieu.id) : null
+  return t
+}
+
+// ── The transport itself ─────────────────────────────────
+
+expeTransfertsRouter.post('/', async (req: Request, res: Response) => {
+  try {
+    if (!(await peutModifier(req, res))) return
+    const bons = lireCreation(req.body)
+    if (!bons) { res.status(400).json({ error: 'validation', message: 'Sélection invalide.' }); return }
+    res.status(201).json(await creerTransfert(bons, await auteur(req)))
+  } catch (err) {
+    repondreErreur(res, err, 'creating Expe transfert')
+  }
+})
+
+expeTransfertsRouter.put('/:id', async (req: Request, res: Response) => {
+  try {
+    if (!(await peutModifier(req, res))) return
+    const id = idDe(req.params.id)
+    const modif = lireModifTransfert(req.body)
+    if (!id || !modif) { res.status(400).json({ error: 'validation', message: 'Modification invalide.' }); return }
+    await modifierTransfert(id, modif, await auteur(req))
+    res.json({ ok: true })
+  } catch (err) {
+    repondreErreur(res, err, 'updating Expe transfert')
+  }
+})
+
+expeTransfertsRouter.delete('/:id', async (req: Request, res: Response) => {
+  try {
+    if (!(await peutModifier(req, res))) return
+    const id = idDe(req.params.id)
+    if (!id) { res.status(400).json({ error: 'validation' }); return }
+    await defaireTransfert(id)
+    res.json({ ok: true })
+  } catch (err) {
+    repondreErreur(res, err, 'undoing Expe transfert')
+  }
+})
+
+expeTransfertsRouter.post('/:id/faits', async (req: Request, res: Response) => {
+  try {
+    if (!(await peutModifier(req, res))) return
+    const id = idDe(req.params.id)
+    const fait = lireFait(req.body)
+    if (!id || !fait) { res.status(400).json({ error: 'validation', message: 'Date invalide.' }); return }
+    await declarerFait(id, fait, await auteur(req))
+    res.status(201).json({ ok: true })
+  } catch (err) {
+    repondreErreur(res, err, 'declaring Expe transfert fact')
+  }
+})
+
+expeTransfertsRouter.delete('/:id/faits/:idfait', async (req: Request, res: Response) => {
+  try {
+    if (!(await peutModifier(req, res))) return
+    const id = idDe(req.params.id)
+    const idfait = idDe(req.params.idfait)
+    if (!id || !idfait) { res.status(400).json({ error: 'validation' }); return }
+    await annulerFait(id, idfait, await auteur(req))
+    res.json({ ok: true })
+  } catch (err) {
+    repondreErreur(res, err, 'cancelling Expe transfert fact')
+  }
+})
+
+// What to offer when the pickup is about to be asked: the carrier of the last
+// request for this destination, and the next working day.
+expeTransfertsRouter.get('/:id/proposition', async (req: Request, res: Response) => {
+  try {
+    const t = await chargerTransport(req, res)
+    if (!t) return
+    res.json({
+      idtransporteur: t.idtransporteur || await transporteurHabituel(t.destinataire.id),
+      enlevement: t.enlevement_prevu ?? prochainJourOuvre(aujourdHuiParis()),
+    })
+  } catch (err) {
+    repondreErreur(res, err, 'reading Expe transfert proposition')
+  }
+})
+
+// ── What a bon carries ───────────────────────────────────
+
+expeTransfertsRouter.get('/bons/:idbon/pieces', async (req: Request, res: Response) => {
+  try {
+    const id = idDe(req.params.idbon)
+    if (!id) { res.status(404).json({ error: 'not found' }); return }
+    const lignes = await loadRouleauxLines(id)
+    res.json({
+      id,
+      rouleaux: lignes.map((l) => ({
+        id: l.IDpiece_transfert,
+        kind: l.type === 'fini' ? 'fini' : 'ecru',
+        reference: l.reference,
+        numero: l.numero || null,
+        lot: l.lot || null,
+        poids: l.poids,
+        metrage: l.metrage,
+        coloris_reference: l.coloris_reference || null,
+        second_choix: l.second_choix > 0,
+      })),
+    })
+  } catch (err) {
+    repondreErreur(res, err, 'reading Expe bon pieces')
+  }
+})
+
+// ── PDFs ─────────────────────────────────────────────────
+
+function envoyerPdf(res: Response, buffer: Buffer, nom: string): void {
+  res.setHeader('Content-Type', 'application/pdf')
+  res.setHeader('Content-Disposition', `inline; filename="${nom}"`)
+  // Cross-origin iframe embedding (SendEmailDialog preview), as every /pdf route.
+  res.removeHeader('X-Frame-Options')
+  res.removeHeader('Content-Security-Policy')
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin')
+  res.end(buffer)
+}
+
+/** Every bordereau of the transport in one file, each as ETM prints it. */
+async function bordereauxPdf(ids: readonly number[]): Promise<Buffer> {
+  const out = await PDFDocument.create()
+  for (const id of ids) {
+    const data = await buildBonTransfertPdfData('rouleaux', id)
+    if (!data) continue
+    const bon = await PDFDocument.load(await renderBonTransfertPdfBuffer(data))
+    for (const page of await out.copyPages(bon, bon.getPageIndices())) out.addPage(page)
+  }
+  out.setTitle(`Bordereaux de livraison ${ids.join('-')}`)
+  return Buffer.from(await out.save())
+}
+
+const nomBordereaux = (t: TransportTransfert) => `bordereaux-transfert-${t.bons.map((b) => b.id).join('-')}.pdf`
+
+expeTransfertsRouter.get('/:id/bons/pdf', async (req: Request, res: Response) => {
+  try {
+    const t = await chargerTransport(req, res)
+    if (!t) return
+    envoyerPdf(res, await bordereauxPdf(t.bons.map((b) => b.id)), nomBordereaux(t))
+  } catch (err) {
+    repondreErreur(res, err, 'rendering Expe bordereaux PDF')
+  }
+})
+
+const A_COMPTER = 'Comptez d’abord les racks de ce transport.'
+
+function donneesDemande(t: TransportTransfert, expediteur: string): DemandeEnlevementPdfData | null {
+  if (!t.nb_racks || t.places_sol == null || t.poids_brut == null || !t.enlevement) return null
+  return {
+    numero: t.idenvoi,
+    dateLong: dateLongue(aujourdHuiParis()),
+    expediteur: `${expediteur} - Ets Malterre`,
+    transporteurNom: t.transporteur || null,
+    poidsBrut: t.poids_brut,
+    nbRacks: t.nb_racks,
+    placesSol: t.places_sol,
+    nbRouleaux: t.nb_rouleaux,
+    bons: t.bons.map((b) => b.id),
+    enlevement: t.enlevement,
+    horaires: t.lieu.id === 0 ? HORAIRES_USINE : '',
+    enlevementSouhaite: dateCourte(t.enlevement_prevu),
+    livraison: t.destination && !t.destination.a_definir ? t.destination : null,
+  }
+}
+
+async function demandePdf(data: DemandeEnlevementPdfData): Promise<Buffer> {
+  return renderToBuffer(
+    React.createElement(DemandeEnlevementPdf, { data }) as unknown as React.ReactElement<import('@react-pdf/renderer').DocumentProps>,
+  )
+}
+
+expeTransfertsRouter.get('/:id/demande/pdf', async (req: Request, res: Response) => {
+  try {
+    const t = await chargerTransport(req, res)
+    if (!t) return
+    const data = donneesDemande(t, await nomUtilisateur(req.userId as number))
+    if (!data) { res.status(409).json({ error: 'racks_a_compter', message: A_COMPTER }); return }
+    envoyerPdf(res, await demandePdf(data), `demande-enlevement-${t.idenvoi}.pdf`)
+  } catch (err) {
+    repondreErreur(res, err, 'rendering Expe demande PDF')
+  }
+})
+
+// ── Mails ────────────────────────────────────────────────
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+interface Destinataire { email: string; name?: string; source: 'contact' | 'manual'; contactId?: number }
+
+expeTransfertsRouter.get('/:id/demande/email-defaults', async (req: Request, res: Response) => {
+  try {
+    const t = await chargerTransport(req, res)
+    if (!t) return
+    if (!t.nb_racks) { res.status(409).json({ error: 'racks_a_compter', message: A_COMPTER }); return }
+    const selected: Destinataire[] = EMAIL.test(t.transporteur_mail)
+      ? [{ email: t.transporteur_mail, name: t.transporteur, source: 'manual' }]
+      : []
+    const ou = [t.destinataire.nom, t.destination?.ville ? `(${t.destination.ville})` : ''].filter(Boolean).join(' ')
+    const body =
+      `Bonjour,\n\n` +
+      `Veuillez trouver ci-joint notre demande d'enlèvement : ${kg(t.poids_brut ?? t.poids)} kg en ${pluriel(t.nb_racks, 'rack')}` +
+      `${t.nb_racks > 1 ? ' gerbés' : ''} (${pluriel(t.places_sol ?? 1, 'place')} au sol), à enlever chez ${t.enlevement?.nom ?? 'ETS Malterre'}` +
+      `${t.enlevement_prevu ? ` le ${dateCourte(t.enlevement_prevu)}` : ''}, pour livraison chez ${ou}.\n\n` +
+      `Merci de nous confirmer par retour la date d'enlèvement et la date de livraison.\n\n` +
+      `Cordialement,`
+    res.json({
+      recipients: { selected, suggestions: [] },
+      cc: await copiesHabituelles(t.destinataire.id),
+      subject: `Demande d'enlèvement N°${t.idenvoi} - ETS Malterre`,
+      body,
+    })
+  } catch (err) {
+    repondreErreur(res, err, 'building Expe demande email defaults')
+  }
+})
+
+const extraAttachmentSchema = z.object({
+  filename: z.string().min(1).max(255),
+  content_base64: z.string().min(1),
+  content_type: z.string().min(1).max(100),
+})
+const emailBody = z.object({
+  to: z.array(z.string().email()).min(1),
+  cc: z.array(z.string().email()).optional(),
+  bcc: z.array(z.string().email()).optional(),
+  subject: z.string().min(1).max(500),
+  body: z.string().min(1).max(20000),
+  attach_pdf: z.boolean().optional(),
+  extra_attachments: z.array(extraAttachmentSchema).optional(),
+  dev_skip_send: z.boolean().optional(),
+})
+const ALLOW_DEV_SKIP_SEND = process.env.NODE_ENV !== 'production'
+
+type Mail = z.infer<typeof emailBody>
+type PieceJointe = { filename: string; content: Buffer; contentType: string }
+
+/** Send a mail from the caller's own address (the carrier's answer comes back
+ *  to that mailbox). Returns the Gmail id, or null when the 400 was written.
+ *  In development « Faux envoi » skips Gmail and keeps every side effect. */
+async function envoyer(req: Request, res: Response, mail: Mail, pdf: PieceJointe | null): Promise<string | null> {
+  if (mail.dev_skip_send === true && ALLOW_DEV_SKIP_SEND) {
+    console.log(`[dev-skip-send] Expe transfert — fake send to ${mail.to.join(', ')}`)
+    return `dev-skip-${Date.now()}`
+  }
+  const from = await getUserEmail(req.userId as number)
+  if (!from) {
+    res.status(400).json({
+      error: 'no_sender_email',
+      message: "Aucune adresse email n'est associée à votre compte. Un administrateur doit en définir une dans la console Administration › Utilisateurs.",
+    })
+    return null
+  }
+  const attachments: PieceJointe[] = pdf && mail.attach_pdf !== false ? [pdf] : []
+  for (const a of mail.extra_attachments ?? []) {
+    attachments.push({ filename: a.filename, content: Buffer.from(a.content_base64, 'base64'), contentType: a.content_type })
+  }
+  return sendMail({
+    from, fromName: `${await nomUtilisateur(req.userId as number)} - ETS Malterre`,
+    to: mail.to, cc: mail.cc, bcc: mail.bcc, subject: mail.subject, body: mail.body,
+    attachments: attachments.length > 0 ? attachments : undefined,
+  })
+}
+
+function repondreEchecEnvoi(res: Response, err: unknown): void {
+  if (err instanceof RefusTransfert) { repondreErreur(res, err, ''); return }
+  console.error('Error sending Expe transfert email:', err)
+  res.status(500).json({ error: 'send_failed', message: err instanceof Error ? err.message : 'Internal server error' })
+}
+
+expeTransfertsRouter.post('/:id/demande/email', async (req: Request, res: Response) => {
+  try {
+    if (!(await peutModifier(req, res))) return
+    const parsed = emailBody.safeParse(req.body)
+    if (!parsed.success) { res.status(400).json({ error: 'Validation failed', details: parsed.error.issues }); return }
+    const t = await chargerTransport(req, res)
+    if (!t) return
+    const data = donneesDemande(t, await nomUtilisateur(req.userId as number))
+    if (!data) { res.status(409).json({ error: 'racks_a_compter', message: A_COMPTER }); return }
+    if (!(t.idtransporteur > 0)) {
+      res.status(409).json({ error: 'transporteur_a_choisir', message: 'Choisissez d’abord le transporteur de ce transport.' })
+      return
+    }
+    const messageId = await envoyer(req, res, parsed.data, {
+      filename: `demande-enlevement-${t.idenvoi}.pdf`, content: await demandePdf(data), contentType: 'application/pdf',
+    })
+    if (messageId === null) return
+    // The mail is the fact « enlèvement demandé »: it keeps what was asked.
+    await enregistrerMail(t.idenvoi, 'enlevement_demande', {
+      to: parsed.data.to, cc: parsed.data.cc ?? [], message_id: messageId,
+      idtransporteur: t.idtransporteur, transporteur: t.transporteur,
+      nb_racks: t.nb_racks, places_sol: t.places_sol, poids_brut: t.poids_brut, poids: t.poids,
+      enlevement_souhaite: t.enlevement_prevu, bons: t.bons.map((b) => b.id),
+    }, await auteur(req))
+    res.json({ ok: true, messageId })
+  } catch (err) {
+    repondreEchecEnvoi(res, err)
+  }
+})
+
+// Whoever receives the goods is told what comes and when: the contacts of the
+// destination ticked « bon de transfert » (contact.envoi_bt, as ETM's own mail
+// of a bon), the others one click away.
+expeTransfertsRouter.get('/:id/annonce/email-defaults', async (req: Request, res: Response) => {
+  try {
+    const t = await chargerTransport(req, res)
+    if (!t) return
+    const contacts = await mpsPg()<{ idcontact: number; nom: string | null; prenom: string | null; mail: string | null; envoi_bt: number | null }[]>`
+      SELECT idcontact, nom::text AS nom, prenom::text AS prenom, mail::text AS mail, envoi_bt
+        FROM contact
+       WHERE idsous_traitant = ${t.destinataire.id} AND coalesce(est_visible, 1) <> 0
+       ORDER BY idcontact`
+    const selected: Destinataire[] = []
+    const suggestions: Destinataire[] = []
+    const vus = new Set<string>()
+    for (const c of contacts) {
+      const email = (c.mail ?? '').trim()
+      if (!EMAIL.test(email) || vus.has(email.toLowerCase())) continue
+      vus.add(email.toLowerCase())
+      const name = [c.prenom, c.nom].map((s) => (s ?? '').trim()).filter(Boolean).join(' ')
+      const d: Destinataire = { email, source: 'contact', contactId: Number(c.idcontact), ...(name ? { name } : {}) }
+      if (Number(c.envoi_bt) === 1) selected.push(d); else suggestions.push(d)
+    }
+    const racks = t.nb_racks ? `${pluriel(t.nb_racks, 'rack')} (${pluriel(t.nb_rouleaux, 'rouleau', 'x')}, ${kg(t.poids)} kg)` : `${pluriel(t.nb_rouleaux, 'rouleau', 'x')} (${kg(t.poids)} kg)`
+    const dates = [
+      t.enlevement_prevu ? `Enlèvement prévu le ${dateCourte(t.enlevement_prevu)}.` : '',
+      t.livraison_prevue ? `Livraison annoncée au plus tard le ${dateCourte(t.livraison_prevue)}.` : '',
+    ].filter(Boolean).join(' ')
+    const numeros = t.bons.map((b) => `N°${b.id}`).join(', ')
+    const body =
+      `Bonjour,\n\n` +
+      `Nous vous expédions ${racks}${t.transporteur ? ` par ${t.transporteur}` : ''}.\n` +
+      `${dates ? `${dates}\n` : ''}\n` +
+      `${t.bons.length > 1 ? 'Bordereaux de livraison' : 'Bordereau de livraison'} ${numeros}, ci-joint${t.bons.length > 1 ? 's' : ''}.\n\n` +
+      `Cordialement,`
+    res.json({
+      recipients: { selected, suggestions },
+      subject: `Transfert ETS Malterre : ${t.nb_racks ? pluriel(t.nb_racks, 'rack') : pluriel(t.nb_rouleaux, 'rouleau', 'x')}, ${t.bons.length > 1 ? 'bordereaux' : 'bordereau'} ${numeros}`,
+      body,
+    })
+  } catch (err) {
+    repondreErreur(res, err, 'building Expe annonce email defaults')
+  }
+})
+
+expeTransfertsRouter.post('/:id/annonce/email', async (req: Request, res: Response) => {
+  try {
+    if (!(await peutModifier(req, res))) return
+    const parsed = emailBody.safeParse(req.body)
+    if (!parsed.success) { res.status(400).json({ error: 'Validation failed', details: parsed.error.issues }); return }
+    const t = await chargerTransport(req, res)
+    if (!t) return
+    const messageId = await envoyer(req, res, parsed.data, {
+      filename: nomBordereaux(t), content: await bordereauxPdf(t.bons.map((b) => b.id)), contentType: 'application/pdf',
+    })
+    if (messageId === null) return
+    await enregistrerMail(t.idenvoi, 'destinataire_prevenu', {
+      to: parsed.data.to, cc: parsed.data.cc ?? [], message_id: messageId,
+      enlevement_prevu: t.enlevement_prevu, livraison_prevue: t.livraison_prevue, nb_racks: t.nb_racks,
+    }, await auteur(req))
+    res.json({ ok: true, messageId })
+  } catch (err) {
+    repondreEchecEnvoi(res, err)
+  }
+})

@@ -50,6 +50,7 @@ import { getUserEmail } from '../lib/user-emails.js'
 import { userHasPermission } from '../lib/permissions.js'
 import { isEffectiveAdmin } from '../lib/auth.js'
 import type { PermissionKey } from '../lib/permission-keys.js'
+import { BON_VERROUILLE, oublierBon, transportDuBon } from '../lib/expe-transferts.js'
 
 export const transfertsRouter: RouterType = Router()
 
@@ -84,6 +85,18 @@ async function ensurePermission(req: Request, res: Response, kind: Kind): Promis
     res.status(403).json({ error: `permission denied: ${key}` })
     return false
   }
+  return true
+}
+
+/** A bon whose pickup was asked to the carrier (Expe, lib/expe-transferts.ts)
+ *  no longer changes: the request e-mailed names its rolls and its weight.
+ *  Writes the 409 itself; callers `return` on true. Rolls only: a transfer of
+ *  yarn is never in a transport. */
+async function refuseSiVerrouille(res: Response, kind: Kind, id: number): Promise<boolean> {
+  if (kind !== 'rouleaux') return false
+  const transport = await transportDuBon(id)
+  if (!transport?.verrouille) return false
+  res.status(409).json({ error: 'transport_demande', message: BON_VERROUILLE })
   return true
 }
 
@@ -246,7 +259,7 @@ async function loadBonHead(kind: Kind, id: number): Promise<BonHead | null> {
 
 // ── Lines loading (shared by detail + PDF) ───────────────
 
-interface RouleauxLine {
+export interface RouleauxLine {
   IDpiece_transfert: number
   type: 'tm' | 'fini'
   stock_id: number
@@ -321,7 +334,7 @@ const textOrNull = (v: unknown): string | null => (v ?? '').toString().trim() ||
 
 const pieceCollator = new Intl.Collator('fr', { numeric: true, sensitivity: 'base' })
 
-async function loadRouleauxLines(bonId: number): Promise<RouleauxLine[]> {
+export async function loadRouleauxLines(bonId: number): Promise<RouleauxLine[]> {
   const pieces = await query<any>(
     `SELECT IDpiece_transfert, IDpiece_ecru, IDpiece_fini FROM piece_transfert WHERE IDbon_transfert = ${bonId} ORDER BY IDpiece_transfert`,
   )
@@ -630,14 +643,17 @@ transfertsRouter.get('/:kind/:id', async (req: Request, res: Response) => {
     const h = await loadBonHead(kind, id)
     if (!h) { res.status(404).json({ error: 'Bon de transfert introuvable' }); return }
 
-    const [sstNames, transNames, adr, lines] = await Promise.all([
+    const [sstNames, transNames, adr, lines, transport] = await Promise.all([
       resolveSstNames([h.IDmagasin_source, h.IDmagasin_destination]),
       resolveTransporteurNames([h.IDtransporteur]),
       loadAdresse(h.IDadresse_destination),
       loadLines(kind, id),
+      // The transport Expe put the bon in, and whether it locks the bon.
+      kind === 'rouleaux' ? transportDuBon(id) : Promise.resolve(null),
     ])
 
     res.json({
+      transport,
       id, kind,
       IDmagasin_source: h.IDmagasin_source,
       source_nom: magasinNom(h.IDmagasin_source, sstNames),
@@ -727,6 +743,7 @@ transfertsRouter.put('/:kind/:id', async (req: Request, res: Response) => {
     if (!(await ensurePermission(req, res, kind))) return
     const h = await loadBonHead(kind, id)
     if (!h) { res.status(404).json({ error: 'Bon de transfert introuvable' }); return }
+    if (await refuseSiVerrouille(res, kind, id)) return
     const parsed = updateBody.safeParse(req.body)
     if (!parsed.success) { res.status(400).json({ error: 'Validation failed', details: parsed.error.issues }); return }
     const d = parsed.data
@@ -790,10 +807,13 @@ transfertsRouter.delete('/:kind/:id', async (req: Request, res: Response) => {
     if (!(await ensurePermission(req, res, kind))) return
     const h = await loadBonHead(kind, id)
     if (!h) { res.status(404).json({ error: 'Bon de transfert introuvable' }); return }
+    if (await refuseSiVerrouille(res, kind, id)) return
 
     await returnAllPiecesToSource(id, h.IDmagasin_source)
     await query(`DELETE FROM piece_transfert WHERE IDbon_transfert = ${id}`)
     await query(`DELETE FROM bon_transfert WHERE IDbon_transfert = ${id}`)
+    // The bon leaves the transport Expe had put it in (none asked yet).
+    if (kind === 'rouleaux') await oublierBon(id)
     res.json({ ok: true })
   } catch (err) {
     console.error('Error deleting transfert:', err)
@@ -1235,6 +1255,7 @@ transfertsRouter.put('/:kind/:id/pieces', async (req: Request, res: Response) =>
     const id = parseInt(req.params.id, 10)
     if (isNaN(id)) { res.status(400).json({ error: 'Invalid ID' }); return }
     if (!(await ensurePermission(req, res, kind))) return
+    if (await refuseSiVerrouille(res, kind, id)) return
     const parsed = addPiecesBody.safeParse(req.body)
     if (!parsed.success) { res.status(400).json({ error: 'Validation failed', details: parsed.error.issues }); return }
     const { type, stockIds } = parsed.data
@@ -1304,6 +1325,7 @@ transfertsRouter.delete('/:kind/:id/pieces/:pieceId', async (req: Request, res: 
     const pieceId = parseInt(req.params.pieceId, 10)
     if (isNaN(id) || isNaN(pieceId)) { res.status(400).json({ error: 'Invalid ID' }); return }
     if (!(await ensurePermission(req, res, kind))) return
+    if (await refuseSiVerrouille(res, kind, id)) return
     const h = await loadBonHead(kind, id)
     if (!h) { res.status(404).json({ error: 'Bon de transfert introuvable' }); return }
 

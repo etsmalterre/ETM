@@ -23,7 +23,7 @@ export const EXPE_PERMISSION_KEYS = [
     key: 'edit_transports',
     label: 'Modifier un transport',
     description:
-      'Autorise, dans Expéditions › Transports, à choisir le transporteur d’un transport (il est écrit sur ses avis) et à saisir son numéro de suivi. Sans ce droit l’écran est en lecture seule.',
+      'Autorise, dans Expéditions › Transports, à choisir le transporteur d’un transport (il est écrit sur ses avis ou ses bons) et à saisir son numéro de suivi ; pour les transferts, à créer un transport de bons, saisir ses racks, envoyer la demande d’enlèvement, prévenir le destinataire, déclarer le départ et la livraison. Sans ce droit l’écran est en lecture seule.',
     category: 'Transports',
   },
   // Agents IA: Expe's agents and automates, in the Console Administration.

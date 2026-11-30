@@ -2383,6 +2383,52 @@ ${grantApi('USAGE, SELECT', 'SEQUENCE urgence_fil_id_seq')}
 `,
   },
   {
+    // Expe, the transfers (repo expe, docs/plan.md step 2; Vincent 2026-11-30,
+    // lib/expe-transferts.ts): the bons de transfert leaving the factory enter
+    // the register of 0086. Unlike the avis, whose grouping is computed, a
+    // transfer transport is MADE by a person: an envoi and its bons
+    // (envoi_document type_doc 'bon_transfert' = bon_transfert.idbon_transfert).
+    //   - envoi.nb_racks: what the packer counted, the one figure of a pickup
+    //     request the ERP did not hold. enlevement_prevu / livraison_prevue:
+    //     the day asked for the pickup, then the two dates the carrier
+    //     answers.
+    //   - envoi_evenement: the dated facts every status is computed from
+    //     (never stored). A fact is never deleted: one declared by mistake is
+    //     cancelled (annule_le), the row stays. `detail` keeps what a mail
+    //     said (recipients, the figures sent).
+    // A transport nobody asked a pickup for can be undone (the bons go back
+    // to « à organiser »), hence DELETE on envoi and envoi_document.
+    name: '0092_expe_transferts',
+    sql: `
+ALTER TABLE envoi_document DROP CONSTRAINT envoi_document_type_doc_check;
+ALTER TABLE envoi_document ADD CONSTRAINT envoi_document_type_doc_check
+  CHECK (type_doc IN ('avis', 'avis_divers', 'bon_transfert'));
+ALTER TABLE envoi ADD COLUMN nb_racks integer CHECK (nb_racks > 0);
+ALTER TABLE envoi ADD COLUMN enlevement_prevu date;
+ALTER TABLE envoi ADD COLUMN livraison_prevue date;
+CREATE TABLE envoi_evenement (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idenvoi bigint NOT NULL REFERENCES envoi (id) ON DELETE CASCADE,
+  type text NOT NULL CHECK (type IN ('enlevement_demande', 'destinataire_prevenu', 'parti', 'livre')),
+  date_fait date NOT NULL DEFAULT current_date,
+  source text NOT NULL DEFAULT 'personne',
+  note text,
+  detail jsonb,
+  cree_le timestamptz NOT NULL DEFAULT now(),
+  cree_par_id bigint NOT NULL DEFAULT 0,
+  cree_par text,
+  annule_le timestamptz,
+  annule_par_id bigint,
+  annule_par text
+);
+CREATE INDEX envoi_evenement_envoi ON envoi_evenement (idenvoi, cree_le);
+${grantApi('SELECT, INSERT, UPDATE', 'envoi_evenement')}
+${grantApi('USAGE, SELECT', 'SEQUENCE envoi_evenement_id_seq')}
+${grantApi('DELETE', 'envoi')}
+${grantApi('DELETE', 'envoi_document')}
+`,
+  },
+  {
     // An étude coloris waits for the client's TYPE first (Vincent 2026-11-30,
     // order 3944, lib/etude-ligne-client.ts): an étude without
     // date_reception_type and without a soumission is the client's, from the
