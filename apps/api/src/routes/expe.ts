@@ -24,11 +24,11 @@
 //                             `edit_transports` of Expe's own store
 //                             (lib/expe-envoi.ts)
 //
-// The same list carries the TRANSFERS under `transferts` (lib/expe-transferts.ts):
-// the bons de transfert no transport carries yet, and the transfer transports
-// with their computed status and what Malterre has to do. Their own routes
-// (make a transport, ask the pickup, declare it gone, delivered) are in
-// routes/expe-transferts.ts, mounted on /transferts.
+// ⚠️ GET /transports and PUT /transports serve Expe 0.3.x only (the computed
+// grouping of the avis). Since 2026-11-30 a transport is MADE by a person, for
+// avis and bons alike: « À expédier » and the transports live in
+// routes/expe-transport.ts (GET /a-expedier, /envois…). Remove these two once
+// Expe 0.4 is deployed.
 
 import { Router, type Request, type Response, type Router as RouterType } from 'express'
 import { listerDeparts, lireJours } from '../lib/expe-departs.js'
@@ -39,27 +39,24 @@ import { expeUserHasPermission } from '../lib/permissions-expe.js'
 import { nomUtilisateur } from '../lib/stock-fini-mesures.js'
 import { grouperEnTransports, type AdresseEnlevement } from '../lib/expe-transports.js'
 import { loadEnlevementAdresse, loadPiecesAvis } from './expeditions.js'
-import { listerTransferts } from '../lib/expe-transferts.js'
-import { expeTransfertsRouter } from './expe-transferts.js'
+import { expeTransportRouter } from './expe-transport.js'
 
 export const expeRouter: RouterType = Router()
 
-expeRouter.use('/transferts', expeTransfertsRouter)
+expeRouter.use('/', expeTransportRouter)
 
 expeRouter.get('/transports', async (req: Request, res: Response) => {
   try {
     const jours = lireJours(req.query.jours)
-    const [departs, transferts] = await Promise.all([listerDeparts(jours), listerTransferts(jours)])
-    const transports = grouperEnTransports(departs)
+    const transports = grouperEnTransports(await listerDeparts(jours))
 
     // One pickup address per place (a handful of places, whatever the window).
-    const tous = [...transports, ...transferts.transports]
-    const lieux = Array.from(new Set(tous.map((t) => t.lieu.id).filter((id): id is number => id !== null)))
+    const lieux = Array.from(new Set(transports.map((t) => t.lieu.id).filter((id): id is number => id !== null)))
     const adresses = new Map<number, AdresseEnlevement>()
     await Promise.all(lieux.map(async (id) => { adresses.set(id, await loadEnlevementAdresse(id)) }))
-    for (const t of tous) t.enlevement = t.lieu.id !== null ? adresses.get(t.lieu.id) ?? null : null
+    for (const t of transports) t.enlevement = t.lieu.id !== null ? adresses.get(t.lieu.id) ?? null : null
 
-    res.json({ jours, transports, transferts })
+    res.json({ jours, transports })
   } catch (err) {
     console.error('Error fetching Expe transports:', err)
     res.status(500).json({ error: 'Internal server error' })

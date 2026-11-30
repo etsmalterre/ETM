@@ -22,6 +22,7 @@
 // Measured the same day: 723 avis of 855 were mailed, 655 on the avis date,
 // and 629 of the 710 leaving from a sous-traitant went to a MATEL address too.
 
+import type { Sql } from 'postgres'
 import { mpsPg } from './mps-pg.js'
 import { ADRESSE_A_DEFINIR_LABEL, isAdresseADefinir } from './adresse-a-definir.js'
 import { normalizePays } from './pays.js'
@@ -230,6 +231,14 @@ export function trierDeparts(departs: Depart[]): Depart[] {
 /** The ETM departures of the last `jours` days (avis date). */
 export async function listerDeparts(jours: number): Promise<Depart[]> {
   const sql = mpsPg()
+  return lireDeparts(sql`e.date >= current_date - ${jours}::int`, sql`d.date >= current_date - ${jours}::int`)
+}
+
+/** The departures of the avis matching `filtreAvis` (alias e = expedition)
+ *  and the avis divers matching `filtreDivers` (alias d = expedition_divers).
+ *  Shared with lib/expe-transport.ts, which reads them by date or by id. */
+export async function lireDeparts(filtreAvis: ReturnType<Sql>, filtreDivers: ReturnType<Sql>): Promise<Depart[]> {
+  const sql = mpsPg()
 
   const avis = await sql<AvisBrut[]>`
     SELECT e.idexpedition AS id, e.date::text AS date, e.idadresse, e.est_facture,
@@ -252,7 +261,7 @@ export async function listerDeparts(jours: number): Promise<Depart[]> {
           FROM envoi_email x
          WHERE x.idtype_doc = ${TYPE_DOC_AVIS} AND x.idreference = e.idexpedition
       ) m ON true
-     WHERE e.idsociete = 1 AND e.date >= current_date - ${jours}::int`
+     WHERE e.idsociete = 1 AND ${filtreAvis}`
 
   const ids = avis.map((a) => Number(a.id))
   const rouleaux = ids.length === 0 ? [] : await sql<RouleauxBrut[]>`
@@ -292,7 +301,7 @@ export async function listerDeparts(jours: number): Promise<Depart[]> {
           FROM envoi_email x
          WHERE x.idtype_doc = ${TYPE_DOC_AVIS_DIVERS} AND x.idreference = d.idexpedition_divers
       ) m ON true
-     WHERE d.date >= current_date - ${jours}::int`
+     WHERE ${filtreDivers}`
 
   return trierDeparts([...departsDesAvis(avis, rouleaux), ...divers.map(departDivers)])
 }

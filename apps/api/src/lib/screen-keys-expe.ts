@@ -39,6 +39,8 @@ export interface ExpeMenuDef {
 }
 
 export const EXPE_SCREEN_MENUS: readonly ExpeMenuDef[] = [
+  // What ETM made and no transport carries yet (Vincent 2026-11-30).
+  { id: 'a-expedier', href: '/a-expedier', label: 'À expédier', screens: [] },
   { id: 'transports', href: '/transports', label: 'Transports', screens: [] },
 ]
 

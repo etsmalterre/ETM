@@ -1,12 +1,12 @@
-// PDF of a « Demande d'enlèvement » for a transfer transport (Expe, repo expe,
-// lib/expe-transferts.ts): the pickup request e-mailed to the carrier for the
-// racks of rolls the factory sends to a sous-traitant.
+// PDF of a « Demande d'enlèvement » for a transport (Expe, repo expe,
+// lib/expe-transport.ts): the pickup request e-mailed to the carrier for the
+// racks a transport carries (avis, bons de transfert).
 //
 // It replaces the Word sheet typed by hand for every truck (Vincent
 // 2026-11-30). Same content, read on the sheets sent in 2026-11: the weight,
 // the racks and their floor places, where and when to pick up, where to
 // deliver, and the request to confirm both dates by return. The sibling for an
-// avis d'expédition is DemandeTransportPdf (counted in rolls, for a client).
+// single avis in ETM is DemandeTransportPdf (counted in rolls, no racks).
 
 import React from 'react'
 import { View, Text, StyleSheet } from '@react-pdf/renderer'
@@ -35,9 +35,10 @@ export interface DemandeEnlevementPdfData {
   poidsBrut: number
   nbRacks: number
   placesSol: number
-  nbRouleaux: number
-  /** The bons de transfert the racks carry. */
-  bons: number[]
+  /** « 84 rouleaux · 2 cartons ». */
+  contenu: string
+  /** The documents the racks carry, e.g. « Avis N°12500 · Bordereaux N°4515, N°4516 ». */
+  documents: string
   enlevement: EnlevementAdresse
   /** When the pickup place receives trucks, '' when unknown. */
   horaires: string
@@ -135,7 +136,6 @@ export function DemandeEnlevementPdf({ data }: { data: DemandeEnlevementPdfData 
   }
   const racks = data.nbRacks > 1 ? `${data.nbRacks} racks gerbés` : '1 rack'
   const places = `${data.placesSol} place${data.placesSol > 1 ? 's' : ''} au sol`
-  const bons = data.bons.map((n) => `N°${n}`).join(', ')
 
   return (
     <MalterreDocument
@@ -154,7 +154,7 @@ export function DemandeEnlevementPdf({ data }: { data: DemandeEnlevementPdfData 
         <Text style={styles.payloadValue}>{kg(data.poidsBrut)} kg, en {racks}, soit {places}</Text>
       </View>
       <Text style={styles.recap}>
-        {data.nbRouleaux} rouleau{data.nbRouleaux > 1 ? 'x' : ''} de tissu · {data.bons.length > 1 ? 'Bordereaux de livraison' : 'Bordereau de livraison'} {bons}
+        {data.contenu} · {data.documents}
       </Text>
 
       <View style={styles.cardsRow}>

@@ -2152,7 +2152,7 @@ export async function buildBlPdfData(id: number): Promise<BonLivraisonPdfData | 
   }
 }
 
-async function renderBlPdfBuffer(data: BonLivraisonPdfData): Promise<Buffer> {
+export async function renderBlPdfBuffer(data: BonLivraisonPdfData): Promise<Buffer> {
   return renderToBuffer(
     React.createElement(BonLivraisonPdf, { data }) as unknown as React.ReactElement<
       import('@react-pdf/renderer').DocumentProps
@@ -3305,7 +3305,7 @@ export async function buildBlDiversPdfData(id: number): Promise<BonLivraisonDive
   }
 }
 
-async function renderBlDiversPdfBuffer(data: BonLivraisonDiversPdfData): Promise<Buffer> {
+export async function renderBlDiversPdfBuffer(data: BonLivraisonDiversPdfData): Promise<Buffer> {
   return renderToBuffer(
     React.createElement(BonLivraisonDiversPdf, { data }) as unknown as React.ReactElement<
       import('@react-pdf/renderer').DocumentProps

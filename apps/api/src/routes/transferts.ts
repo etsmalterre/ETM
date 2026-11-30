@@ -50,7 +50,7 @@ import { getUserEmail } from '../lib/user-emails.js'
 import { userHasPermission } from '../lib/permissions.js'
 import { isEffectiveAdmin } from '../lib/auth.js'
 import type { PermissionKey } from '../lib/permission-keys.js'
-import { BON_VERROUILLE, oublierBon, transportDuBon } from '../lib/expe-transferts.js'
+import { BON_VERROUILLE, oublierBon, transportDuBon } from '../lib/expe-transport.js'
 
 export const transfertsRouter: RouterType = Router()
 
