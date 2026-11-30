@@ -23,6 +23,7 @@
 //   GET    /envois/:id/annonce/email-defaults, POST /annonce/email
 //                                          tell the sous-traitant receiving bons
 //                                          what comes and when
+//   GET    /documents/:type/:id/pdf        one document as ETM prints it
 //   GET    /bons/:idbon/pieces             the rolls of one bon (those of an
 //                                          avis: GET /avis/:kind/:id/pieces)
 
@@ -34,7 +35,7 @@ import { z } from 'zod'
 import { isEffectiveAdmin } from '../lib/auth.js'
 import { lireJours } from '../lib/expe-departs.js'
 import {
-  RefusTransport, STATUT_REFUS, annulerFait, aujourdHuiParis, creerTransport, declarerFait, defaireTransport, derniereDemande,
+  RefusTransport, STATUT_REFUS, annulerFait, blocage, lireDocuments, aujourdHuiParis, creerTransport, declarerFait, defaireTransport, derniereDemande,
   enregistrerMail, lireCreation, lireFait, lireModifTransport, lireTransport, listerAExpedier, listerTransports, modifierTransport,
   type DocumentTransporte, type Transport,
 } from '../lib/expe-transport.js'
@@ -247,6 +248,8 @@ expeTransportRouter.get('/bons/:idbon/pieces', async (req: Request, res: Respons
         metrage: l.metrage,
         coloris_reference: l.coloris_reference || null,
         second_choix: l.second_choix > 0,
+        observations: l.observations,
+        defauts: l.defauts,
       })),
     })
   } catch (err) {
@@ -295,6 +298,25 @@ async function documentsPdf(docs: readonly Pick<DocumentTransporte, 'type' | 'id
 }
 
 const nomDocuments = (t: Transport) => `transport-${t.idenvoi}-documents.pdf`
+
+// One document, printed from « À expédier ». An avis whose address is still
+// « à définir » is not printed, as in ETM (the delivery block would be wrong).
+expeTransportRouter.get('/documents/:type/:id/pdf', async (req: Request, res: Response) => {
+  try {
+    const type = req.params.type === 'avis' || req.params.type === 'avis_divers' || req.params.type === 'bon_transfert' ? req.params.type : null
+    const id = idDe(req.params.id)
+    if (!type || !id) { res.status(404).json({ error: 'not found' }); return }
+    const [doc] = await lireDocuments(mpsPg(), [{ type, id }])
+    if (!doc) { res.status(404).json({ error: 'document_introuvable', message: 'Ce document n’existe plus.' }); return }
+    if (doc.destination?.a_definir) { res.status(409).json({ error: 'adresse_a_definir', message: blocage(doc) }); return }
+    const pdf = await pdfDocument(doc)
+    if (!pdf) { res.status(404).json({ error: 'document_introuvable', message: 'Ce document n’existe plus.' }); return }
+    const nom = type === 'bon_transfert' ? `bordereau-transfert-${id}.pdf` : type === 'avis' ? `BL-${id}.pdf` : `BL-divers-${id}.pdf`
+    envoyerPdf(res, pdf, nom)
+  } catch (err) {
+    repondreErreur(res, err, 'rendering Expe document PDF')
+  }
+})
 
 expeTransportRouter.get('/envois/:id/documents/pdf', async (req: Request, res: Response) => {
   try {

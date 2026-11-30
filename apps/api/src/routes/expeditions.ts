@@ -55,6 +55,7 @@
 //    (`unshipFiniRolls`): IDligne_expedition → 0 AND état 4 → 3, keeping the
 //    commande-line affectation. Guard: scripts/check-expedition-unship.ts.
 
+import { defautSummary, fetchDefectsByEcru } from './stock-ecru.js'
 import { Router, type Request, type Response, type Router as RouterType } from 'express'
 import { z } from 'zod'
 import React from 'react'
@@ -1266,8 +1267,8 @@ export async function loadPiecesAvis(kind: Kind, id: number, lieu: number | null
             `FROM ligne_commande_client WHERE IDligne_commande_client IN (${lccIds.join(',')})`,
         )
       : Promise.resolve([]),
-    query<any>(`SELECT IDstock_fini, IDligne_expedition AS le, numero, lot, poids, metrage, IDColoris, IDmagasin, second_choix FROM stock_fini WHERE IDligne_expedition IN (${inLe}) ORDER BY numero`),
-    query<any>(`SELECT IDstock_ecru, IDligne_expedition_ETM AS le, numero, lot, poids, metrage, IDcolori_ecru, IDmagasin, second_choix FROM stock_ecru WHERE IDligne_expedition_ETM IN (${inLe}) ORDER BY numero`),
+    query<any>(`SELECT IDstock_fini, IDligne_expedition AS le, numero, lot, poids, metrage, IDColoris, IDmagasin, second_choix, observations, observation_sst FROM stock_fini WHERE IDligne_expedition IN (${inLe}) ORDER BY numero`),
+    query<any>(`SELECT IDstock_ecru, IDligne_expedition_ETM AS le, numero, lot, poids, metrage, IDcolori_ecru, IDmagasin, second_choix, observations FROM stock_ecru WHERE IDligne_expedition_ETM IN (${inLe}) ORDER BY numero`),
   ])
   const lcc = new Map<number, { type: number; refId: number; coloriId: number }>()
   for (const l of lccRows as any[]) {
@@ -1276,8 +1277,11 @@ export async function loadPiecesAvis(kind: Kind, id: number, lieu: number | null
     })
   }
   const maps = await resolveLineLabels(Array.from(lcc.values()).map((l) => ({ IDreference: l.refId, IDcolori: l.coloriId, type_kind: l.type })))
-  const fini = await fixEncoding(finiRaw, 'stock_fini', 'IDstock_fini', ['numero', 'lot']) as any[]
-  const ecru = await fixEncoding(ecruRaw, 'stock_ecru', 'IDstock_ecru', ['numero', 'lot']) as any[]
+  const fini = await fixEncoding(finiRaw, 'stock_fini', 'IDstock_fini', ['numero', 'lot', 'observations', 'observation_sst']) as any[]
+  const ecru = await fixEncoding(ecruRaw, 'stock_ecru', 'IDstock_ecru', ['numero', 'lot', 'observations']) as any[]
+  // Défauts (#1297): the visitage defects of an écru, the dyer's report of a fini.
+  const defautsEcru = await fetchDefectsByEcru(ecru.map((r) => Number(r.IDstock_ecru)))
+  const texte = (v: unknown): string | null => (v ?? '').toString().trim() || null
 
   // A fini roll's coloris reads in the dyed catalogue, or in the écru one when
   // its reference is sold undyed (ref_fini.avec_teinture = 0), as the roll drawer.
@@ -1296,12 +1300,16 @@ export async function loadPiecesAvis(kind: Kind, id: number, lieu: number | null
       numero: r.numero ?? null, lot: r.lot ?? null, poids: Number(r.poids) || 0, metrage: Number(r.metrage) || 0,
       coloris_reference: (teint(r) ? colFini : colEcru).get(Number(r.IDColoris)) ?? null,
       second_choix: (Number(r.second_choix) || 0) !== 0,
+      observations: texte(r.observations),
+      defauts: texte(r.observation_sst),
     })),
     ...ecru.map((r): RouleauBrut => ({
       id: Number(r.IDstock_ecru), kind: 'ecru', idligne_expedition: Number(r.le), idmagasin: Number(r.IDmagasin) || 0,
       numero: r.numero ?? null, lot: r.lot ?? null, poids: Number(r.poids) || 0, metrage: Number(r.metrage) || 0,
       coloris_reference: colEcru.get(Number(r.IDcolori_ecru)) ?? null,
       second_choix: (Number(r.second_choix) || 0) !== 0,
+      observations: texte(r.observations),
+      defauts: texte(defautSummary(defautsEcru.get(Number(r.IDstock_ecru)) ?? [])),
     })),
   ]
   // The order lines in the order of the order, as the avis lists them in ETM.

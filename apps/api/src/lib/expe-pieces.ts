@@ -25,6 +25,10 @@ export interface RouleauPiece {
   metrage: number
   coloris_reference: string | null
   second_choix: boolean
+  /** The roll's free-text observations (null: none). */
+  observations: string | null
+  /** Défauts: the visitage defects of an écru, the dyer's report of a fini. */
+  defauts: string | null
 }
 
 /** A roll as read, before it is filed under its line. */

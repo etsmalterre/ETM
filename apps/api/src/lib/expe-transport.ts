@@ -96,6 +96,9 @@ export interface DocumentAExpedier extends DocumentTransporte {
   trajet: string
   idtransporteur: number
   transporteur: string
+  /** The carrier to offer when a transport is made of it: the one of the
+   *  last pickup asked to the same address, else its own (0: none). */
+  idtransporteur_propose: number
   /** Why it cannot go in a transport yet (null: it can), with the gesture. */
   bloque: string | null
 }
@@ -366,7 +369,13 @@ export async function listerAExpedier(sql: Sql = mpsPg()): Promise<DocumentAExpe
     ),
     lireBons(sql, sql`ed.idenvoi IS NULL AND b.date >= ${TRANSPORTS_DEPUIS}::date`),
   ])
-  return [...avis, ...bons.filter((b) => b.nb_rouleaux > 0)]
+  const docs = [...avis, ...bons.filter((b) => b.nb_rouleaux > 0)]
+  // One read per delivery address (a handful), not per document.
+  const habituels = new Map<number, number>()
+  await Promise.all(Array.from(new Set(docs.map((d) => d.idadresse).filter((a) => a > 0))).map(async (a) => {
+    habituels.set(a, (await derniereDemande(a, sql)).idtransporteur)
+  }))
+  return docs
     .map((d) => ({
       ...pourEcran(d),
       lieu: d.lieu,
@@ -375,6 +384,7 @@ export async function listerAExpedier(sql: Sql = mpsPg()): Promise<DocumentAExpe
       trajet: cleTrajet(d.lieu, d.idadresse),
       idtransporteur: d.idtransporteur,
       transporteur: d.transporteur,
+      idtransporteur_propose: habituels.get(d.idadresse) || d.idtransporteur,
       bloque: blocage(d),
     }))
     .sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '') || b.id - a.id)
@@ -534,25 +544,38 @@ export interface RefDocument { type: TypeDoc; id: number }
 
 const corpsCreation = z.object({
   documents: z.array(z.object({ type: z.enum(['avis', 'avis_divers', 'bon_transfert']), id: z.number().int().positive() })).min(1).max(100),
+  idtransporteur: z.number().int().nonnegative().optional(),
+  nb_racks: z.number().int().positive().max(200).nullable().optional(),
 })
 
-/** The documents of POST /api/expe/envois, each once, or null. */
-export function lireCreation(body: unknown): RefDocument[] | null {
+export interface Creation {
+  documents: RefDocument[]
+  /** 0 / absent: chosen later. Written on the documents. */
+  idtransporteur?: number
+  /** null / absent: not counted yet (« en préparation »). */
+  nb_racks?: number | null
+}
+
+/** The body of POST /api/expe/envois (each document once), or null. Vincent
+ *  2026-11-30: the carrier and the racks are given when the transport is made,
+ *  once the goods are packed; both may wait. */
+export function lireCreation(body: unknown): Creation | null {
   const p = corpsCreation.safeParse(body)
   if (!p.success) return null
   const vus = new Set<string>()
-  return p.data.documents.filter((d) => {
+  const documents = p.data.documents.filter((d) => {
     const cle = `${d.type}-${d.id}`
     if (vus.has(cle)) return false
     vus.add(cle)
     return true
   })
+  return { documents, idtransporteur: p.data.idtransporteur, nb_racks: p.data.nb_racks }
 }
 
 const idsDe = (docs: readonly RefDocument[], type: TypeDoc) => docs.filter((d) => d.type === type).map((d) => d.id)
 
 /** The documents named, read with what decides whether they travel together. */
-async function lireDocuments(sql: Sql, docs: readonly RefDocument[]): Promise<DocLu[]> {
+export async function lireDocuments(sql: Sql, docs: readonly RefDocument[]): Promise<DocLu[]> {
   const avis = idsDe(docs, 'avis')
   const divers = idsDe(docs, 'avis_divers')
   const bons = idsDe(docs, 'bon_transfert')
@@ -568,8 +591,9 @@ async function lireDocuments(sql: Sql, docs: readonly RefDocument[]): Promise<Do
 
 /** Make a transport of documents that travel together: same place, same
  *  delivery address, none already in a transport. */
-export async function creerTransport(refs: readonly RefDocument[], par: Auteur, sql: Sql = mpsPg()): Promise<{ idenvoi: number }> {
-  return sql.begin(async (t) => {
+export async function creerTransport(c: Creation, par: Auteur, sql: Sql = mpsPg()): Promise<{ idenvoi: number }> {
+  const refs = c.documents
+  const idenvoi = await sql.begin(async (t) => {
     const tx = t as unknown as Sql
     const docs = await lireDocuments(tx, refs)
     if (docs.length !== refs.length) throw new RefusTransport('document_introuvable', 'Un de ces documents n’existe plus. Actualisez la liste.')
@@ -590,8 +614,15 @@ export async function creerTransport(refs: readonly RefDocument[], par: Auteur, 
     for (const d of docs) {
       await tx`INSERT INTO envoi_document (idenvoi, type_doc, iddocument) VALUES (${idenvoi}, ${d.type}, ${d.id})`
     }
-    return { idenvoi }
-  }) as Promise<{ idenvoi: number }>
+    return idenvoi
+  }) as number
+  // What was given with it, through the one writer of a transport (the same
+  // checks, the carrier on the documents).
+  const modif: ModifTransport = {}
+  if (c.idtransporteur && c.idtransporteur > 0) modif.idtransporteur = c.idtransporteur
+  if (c.nb_racks) modif.nb_racks = c.nb_racks
+  if (Object.keys(modif).length > 0) await modifierTransport(idenvoi, modif, par, sql)
+  return { idenvoi }
 }
 
 async function documentsDe(tx: Sql, idenvoi: number): Promise<RefDocument[]> {

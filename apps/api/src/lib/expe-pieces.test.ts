@@ -6,7 +6,7 @@ const ligne = (idligne_expedition: number, plus: Partial<LigneBrute> = {}): Lign
 })
 const rouleau = (id: number, idligne_expedition: number, plus: Partial<RouleauBrut> = {}): RouleauBrut => ({
   id, idligne_expedition, idmagasin: 9, kind: 'fini', numero: String(id), lot: '109825', poids: 20.5, metrage: 100,
-  coloris_reference: 'Noir 54507', second_choix: false, ...plus,
+  coloris_reference: 'Noir 54507', second_choix: false, observations: null, defauts: null, ...plus,
 })
 
 describe('expe pieces of an avis', () => {

@@ -158,8 +158,12 @@ describe('transportDe', () => {
 
 describe('bodies', () => {
   it('reads the documents of a new transport, each once', () => {
-    expect(lireCreation({ documents: [{ type: 'bon_transfert', id: 4515 }, { type: 'avis', id: 12500 }, { type: 'bon_transfert', id: 4515 }] }))
+    expect(lireCreation({ documents: [{ type: 'bon_transfert', id: 4515 }, { type: 'avis', id: 12500 }, { type: 'bon_transfert', id: 4515 }] })?.documents)
       .toEqual([{ type: 'bon_transfert', id: 4515 }, { type: 'avis', id: 12500 }])
+    // The carrier and the racks may come with it, or wait.
+    expect(lireCreation({ documents: [{ type: 'avis', id: 1 }], idtransporteur: 21, nb_racks: 7 }))
+      .toEqual({ documents: [{ type: 'avis', id: 1 }], idtransporteur: 21, nb_racks: 7 })
+    expect(lireCreation({ documents: [{ type: 'avis', id: 1 }], nb_racks: 0 })).toBeNull()
     expect(lireCreation({ documents: [] })).toBeNull()
     expect(lireCreation({ documents: [{ type: 'facture', id: 1 }] })).toBeNull()
   })
