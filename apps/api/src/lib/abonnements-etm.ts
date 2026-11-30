@@ -28,8 +28,11 @@ export const ABONNEMENT_FACTURES_SST = 100002
 // act now. A person subscribes to the families that are theirs (the sales administrator: client
 // orders) and gets one task per red item: the list's own rule, read by lib/taches/sources.ts.
 export const ABONNEMENT_COMMANDES_CLIENT = 100003
-export const ABONNEMENT_ENNOBLISSEMENT = 100004
-export const ABONNEMENT_TRICOTAGE = 100005
+/** Sous-traitants › Ennoblissement AND Tricotage: one subscription since 2026-11-30 (Vincent: one list
+ *  of subscriptions, short). It kept the id of the former « Ennoblissement à traiter ». */
+export const ABONNEMENT_COMMANDES_SST = 100004
+/** The former « Tricotage à traiter », merged into ABONNEMENT_COMMANDES_SST: a stored 100005 is read as it. */
+const ABONNEMENT_TRICOTAGE_FUSIONNE = 100005
 export const ABONNEMENT_SUIVI_LOTS = 100006
 export const ABONNEMENT_COMMANDES_FIL = 100007
 /** Every task left red more than 2 working days, whoever it belongs to (lib/taches/registre.ts). */
@@ -37,6 +40,8 @@ export const ABONNEMENT_RETARD = 100008
 /** Not a subscription: the id the reminders of lib/rappels.ts wear in the feed (keys, icon, filter).
  *  A reminder reaches the person it is for, with nothing to tick. */
 export const ID_RAPPELS = 100009
+/** Finis › Études coloris: an étude whose relance is due (lib/etude-etape.ts). */
+export const ABONNEMENT_ETUDES_COLORIS = 100010
 
 export interface AbonnementEtm {
   id: number
@@ -49,11 +54,56 @@ export interface AbonnementEtm {
   permission: PermissionKey
 }
 
+// Descriptions: one short line, the actions only (Vincent 2026-11-30).
+// The order of the « Liste des abonnements » dialog (Vincent 2026-11-30): the red families, then the
+// two agents' families (Superviseur, Factures), whose cards are the only place their points are handled.
 export const ABONNEMENTS_ETM: readonly AbonnementEtm[] = [
+  {
+    id: ABONNEMENT_COMMANDES_CLIENT,
+    nom: 'Commandes clients à traiter',
+    description: 'À préparer, à lancer, à expédier, délai à donner.',
+    icone: 'commande_client',
+    permission: 'dashboard_notif_commandes_client',
+  },
+  {
+    id: ABONNEMENT_COMMANDES_SST,
+    nom: 'Commandes sous-traitants à traiter',
+    description: 'Ennoblissement et tricotage : bon à envoyer, délai à relancer ou dépassé.',
+    icone: 'commande_sst',
+    permission: 'dashboard_notif_ennoblissement',
+  },
+  {
+    id: ABONNEMENT_ETUDES_COLORIS,
+    nom: 'Études coloris à traiter',
+    description: 'Client ou laboratoire à relancer.',
+    icone: 'etude_coloris',
+    permission: 'dashboard_notif_etudes_coloris',
+  },
+  {
+    id: ABONNEMENT_SUIVI_LOTS,
+    nom: 'Suivi lots à traiter',
+    description: 'Contrôle à faire, ennoblisseur ou client à relancer.',
+    icone: 'lot',
+    permission: 'dashboard_notif_suivi_lots',
+  },
+  {
+    id: ABONNEMENT_COMMANDES_FIL,
+    nom: 'Commandes de fil à traiter',
+    description: 'Fournisseur à relancer, certificat ou facture manquant.',
+    icone: 'commande_fil',
+    permission: 'dashboard_notif_commandes_fil_rouges',
+  },
+  {
+    id: ABONNEMENT_RETARD,
+    nom: 'Tâches en retard (plus de 2 jours ouvrés)',
+    description: 'Toute tâche rouge depuis plus de 2 jours ouvrés, chez tout le monde.',
+    icone: 'retard',
+    permission: 'dashboard_notif_retard',
+  },
   {
     id: ABONNEMENT_SUPERVISEUR,
     nom: 'Superviseur — points à traiter',
-    description: 'Les points relevés chaque matin par l’agent Superviseur, à marquer « Traité » ou « Fausse alerte ».',
+    description: 'Les points du contrôle du matin.',
     icone: 'superviseur',
     // Also lets the widget's « Traité » / « Fausse alerte » through
     // (routes/agents-ia.ts traiteurPoints), without the Agents IA scoring right.
@@ -62,51 +112,9 @@ export const ABONNEMENTS_ETM: readonly AbonnementEtm[] = [
   {
     id: ABONNEMENT_FACTURES_SST,
     nom: 'Factures sous-traitants — écarts',
-    description: 'Les factures des ennoblisseurs où l’agent « Flux Ennoblisseur › Factures » a trouvé un écart (prix, poids, lot introuvable) ou n’a pas pu contrôler les prix, à traiter dans Sous-traitants › Factures.',
+    description: 'Les factures d’ennoblisseurs avec un écart.',
     icone: 'facture_sst',
     permission: 'dashboard_notif_factures_sst',
-  },
-  {
-    id: ABONNEMENT_COMMANDES_CLIENT,
-    nom: 'Commandes clients à traiter',
-    description: 'Une tâche par commande client rouge dans Clients › Commandes : à préparer, à lancer, à expédier, délai à donner, sous-traitant ou fournisseur à relancer.',
-    icone: 'commande_client',
-    permission: 'dashboard_notif_commandes_client',
-  },
-  {
-    id: ABONNEMENT_ENNOBLISSEMENT,
-    nom: 'Ennoblissement à traiter',
-    description: 'Une tâche par commande rouge dans Sous-traitants › Ennoblissement : bon à envoyer, délai à relancer, délai dépassé, réponse coloris à relancer, Tricobot en attente.',
-    icone: 'commande_sst',
-    permission: 'dashboard_notif_ennoblissement',
-  },
-  {
-    id: ABONNEMENT_TRICOTAGE,
-    nom: 'Tricotage à traiter',
-    description: 'Une tâche par commande rouge dans Sous-traitants › Tricotage : fil à affecter, à lancer, délai à relancer, délai dépassé, urgence à relancer.',
-    icone: 'commande_sst',
-    permission: 'dashboard_notif_tricotage',
-  },
-  {
-    id: ABONNEMENT_SUIVI_LOTS,
-    nom: 'Suivi lots à traiter',
-    description: 'Une tâche par lot rouge dans Qualité › Suivi lots : contrôle à faire, ennoblisseur ou client à relancer, contrôles de Tricobot à valider.',
-    icone: 'lot',
-    permission: 'dashboard_notif_suivi_lots',
-  },
-  {
-    id: ABONNEMENT_COMMANDES_FIL,
-    nom: 'Commandes de fil à traiter',
-    description: 'Une tâche par commande rouge dans Fils › Commandes : fournisseur à relancer, certificat ou facture manquant, répartition à valider.',
-    icone: 'commande_fil',
-    permission: 'dashboard_notif_commandes_fil_rouges',
-  },
-  {
-    id: ABONNEMENT_RETARD,
-    nom: 'Tâches en retard (plus de 2 jours ouvrés)',
-    description: 'Toute tâche restée rouge plus de 2 jours ouvrés, quelle que soit sa famille et à qui elle revient, rappels compris. Elle reste aussi chez la personne abonnée.',
-    icone: 'retard',
-    permission: 'dashboard_notif_retard',
   },
 ]
 
@@ -116,7 +124,14 @@ type Fichier = Record<string, number[]>
 
 async function lire(): Promise<Fichier> {
   try {
-    return JSON.parse(await fs.readFile(FILE_PATH, 'utf8')) as Fichier
+    const f = JSON.parse(await fs.readFile(FILE_PATH, 'utf8')) as Fichier
+    // « Tricotage à traiter » became part of « Commandes sous-traitants à traiter » (2026-11-30).
+    for (const [user, ids] of Object.entries(f)) {
+      if (ids.includes(ABONNEMENT_TRICOTAGE_FUSIONNE)) {
+        f[user] = [...new Set(ids.map((id) => (id === ABONNEMENT_TRICOTAGE_FUSIONNE ? ABONNEMENT_COMMANDES_SST : id)))]
+      }
+    }
+    return f
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {}
     throw err

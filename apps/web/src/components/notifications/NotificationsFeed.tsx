@@ -14,16 +14,15 @@
 // The legacy rows port FI_Notifications.wdw: recomputed on every read, hidden
 // per user with the eye (apps/api/src/lib/abonnements.ts).
 
-import { useMemo, useState, type ComponentType } from 'react'
+import { Fragment, useMemo, useState, type ComponentType } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlarmClock, Bell, BellOff, CalendarClock, CheckCheck, CheckCircle2, ChevronRight, ClipboardCheck, ClipboardList,
-  Clock, Eye, EyeOff, Factory, FlaskConical, History, Hourglass, Loader2, ReceiptText, Save, Settings, ShieldCheck, X,
+  Clock, Eye, EyeOff, Factory, FlaskConical, History, Hourglass, Loader2, Palette, ReceiptText, Save, Settings, ShieldCheck, X,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { PopoverSelect } from '@/components/ui/popover-select'
 import { BobineIcon } from '@/components/icons/BobineIcon'
 import { TmRollIcon } from '@/components/icons/TmRollIcon'
 import { FormerTricobotDialog, HistoriqueDialog, SuperviseurPointCard, TraiteDialog, type CiblePoint, type PointSuperviseur } from '@/components/dashboard/SuperviseurPoints'
@@ -83,10 +82,7 @@ export interface CatalogResponse {
   subscribed: number[]
 }
 
-/** The feed's two views: the tasks only, or everything (tasks first, then the plain notifications). */
-export type VueFeed = 'a_faire' | 'tout'
-
-/** The tasks alone: the bell's count and the « À faire » view share this cache entry. */
+/** The tasks: the bell's count and the feed share this cache entry. */
 export const CLE_TACHES = ['abonnements-notifications', 'rouge'] as const
 export const chargerTaches = () => apiFetch<FeedResponse>('/abonnements/notifications?rouge=1')
 
@@ -103,6 +99,7 @@ export function iconFor(icone: string): ComponentType<{ className?: string }> {
   if (icone === 'commande_client') return ClipboardList
   if (icone === 'commande_sst') return Factory
   if (icone === 'lot') return FlaskConical
+  if (icone === 'etude_coloris') return Palette
   if (icone === 'commande_fil') return BobineIcon
   if (icone === 'retard') return Hourglass
   // The alarm clock is the reminder's icon everywhere (button, dialog, card, Journal); the bell is the centre's.
@@ -128,9 +125,9 @@ export function useAbonnements(enabled = true) {
   return useQuery<CatalogResponse>({ queryKey: ['abonnements'], queryFn: () => apiFetch('/abonnements'), enabled })
 }
 
-export function NotificationsFeed({ vueInitiale = 'tout', isEditing = false, onOuvrirAbonnements, onNaviguer }: {
-  /** The bell opens on the tasks, the widget on everything. */
-  vueInitiale?: VueFeed
+// The feed lists the TASKS, grouped by type, each group under its title (Vincent 2026-11-30: no side
+// rail, no « À faire / Tout » views, no type filter; the legacy plain notifications are no longer offered).
+export function NotificationsFeed({ isEditing = false, onOuvrirAbonnements, onNaviguer }: {
   /** The dashboard is being rearranged: no gesture that opens a dialog. */
   isEditing?: boolean
   onOuvrirAbonnements: () => void
@@ -140,14 +137,11 @@ export function NotificationsFeed({ vueInitiale = 'tout', isEditing = false, onO
   const queryClient = useQueryClient()
   const navigate = useNavigate()
 
-  const [vue, setVue] = useState<VueFeed>(vueInitiale)
-  const [showAll, setShowAll] = useState(false)
   // « Mes rappels » (Vincent 2026-11-18): off by default; on, the list shows every open reminder of
   // the person, those to come included. A reminder put for in 6 months is otherwise invisible until
   // its day, and nobody could check what they had planned.
   const [rappelsSeuls, setRappelsSeuls] = useState(false)
   const { user } = useUser()
-  const [typeFilter, setTypeFilter] = useState(0) // 0 = tous
   const [historiqueOpen, setHistoriqueOpen] = useState(false)
   const [aTraiter, setATraiter] = useState<{ titre: string; point: PointSuperviseur } | null>(null)
   const [aFormer, setAFormer] = useState<CiblePoint | null>(null)
@@ -155,10 +149,7 @@ export function NotificationsFeed({ vueInitiale = 'tout', isEditing = false, onO
   const [rappelARepousser, setRappelARepousser] = useState<{ id: number; echeance: string } | null>(null)
 
   const catalogQuery = useAbonnements()
-  const feedQuery = useQuery<FeedResponse>({
-    queryKey: vue === 'a_faire' ? CLE_TACHES : ['abonnements-notifications', showAll],
-    queryFn: () => (vue === 'a_faire' ? chargerTaches() : apiFetch(`/abonnements/notifications?all=${showAll ? '1' : '0'}`)),
-  })
+  const feedQuery = useQuery<FeedResponse>({ queryKey: CLE_TACHES, queryFn: chargerTaches })
 
   const hideMut = useMutation({
     mutationFn: (vars: { key: string; hidden: boolean }) =>
@@ -198,39 +189,40 @@ export function NotificationsFeed({ vueInitiale = 'tout', isEditing = false, onO
   const chargement = vueRappels ? mesRappels.isLoading : feedQuery.isLoading
   const catalog = catalogQuery.data?.catalog ?? []
 
-  /** Counts per subscription, for the type filter's labels. */
+  /** Counts per subscription, for the group titles. */
   const countsByAbo = useMemo(() => {
     const m = new Map<number, number>()
     for (const r of rows) m.set(r.abonnementId, (m.get(r.abonnementId) ?? 0) + 1)
     return m
   }, [rows])
 
-  // `0` is PopoverSelect's reserved "none" sentinel: it can never be a real
-  // option (hideEmpty would swallow it and the trigger would read "— aucun —").
-  // That suits us: "no type selected" IS "all types", so the unfiltered state
-  // rides on the component's own empty row via `emptyLabel`.
-  const typeOptions = useMemo(() => {
+  /** One entry per type present in the list, in the catalog's order. */
+  const types = useMemo(() => {
     const noms = new Map(catalog.map((a) => [a.id, a.nom]))
     return [...countsByAbo.entries()]
-      // A reminder has no subscription, a late task may come from a list the person does not follow.
-      .map(([id, count]) => ({ id, primary: `${noms.get(id) ?? (rows.find((r) => r.abonnementId === id)?.rappel ? 'Rappels' : 'Autres tâches')} (${count})` }))
+      .map(([id, count]) => {
+        const exemple = rows.find((r) => r.abonnementId === id)
+        return {
+          id,
+          // A reminder has no subscription, a late task may come from a list the person does not follow.
+          nom: noms.get(id) ?? (exemple?.rappel ? 'Rappels' : 'Autres tâches'),
+          icone: exemple?.icone ?? '',
+          count,
+        }
+      })
       .sort((a, b) => a.id - b.id)
   }, [catalog, countsByAbo, rows])
-
-  // A filter on a type that just emptied (its last task was handled) must not leave a blank list.
-  const filtreActif = typeFilter !== 0 && countsByAbo.has(typeFilter) ? typeFilter : 0
-  const filtered = useMemo(
-    () => (filtreActif === 0 ? rows : rows.filter((r) => r.abonnementId === filtreActif)),
-    [rows, filtreActif],
-  )
+  // Grouped by type: the rows of one type together, in the catalog's order (stable within a type).
+  const filtered = useMemo(() => {
+    const rang = new Map(types.map((t, i) => [t.id, i]))
+    return [...rows].sort((a, b) => (rang.get(a.abonnementId) ?? 0) - (rang.get(b.abonnementId) ?? 0))
+  }, [rows, types])
   const shown = filtered.slice(0, RENDER_CAP)
   const hiddenTail = filtered.length - shown.length
 
-  const hiddenCount = vue === 'tout' ? (feedQuery.data?.hidden_count ?? 0) : 0
   const subscribedCount = feedQuery.data?.subscribed_count ?? 0
   const unimplemented = feedQuery.data?.unimplemented ?? []
   const suitSuperviseur = (catalogQuery.data?.subscribed ?? []).includes(ABONNEMENT_SUPERVISEUR)
-  const rouges = feedQuery.data?.rouges ?? rows.filter((r) => r.niveau === 'rouge').length
 
   const ouvrir = (lien: string) => {
     navigate(lien)
@@ -239,45 +231,24 @@ export function NotificationsFeed({ vueInitiale = 'tout', isEditing = false, onO
 
   return (
     <>
-      <div className="flex h-full min-h-0 flex-col gap-2">
-        {/* The two views (mps_designer §5 segmented filter): the tasks, or everything. */}
-        <div className="flex flex-shrink-0 gap-1">
-          {([['a_faire', 'À faire'], ['tout', 'Tout']] as const).map(([cle, libelle]) => (
-            <button
-              key={cle}
-              type="button"
-              onClick={() => { setVue(cle); setTypeFilter(0); setRappelsSeuls(false) }}
-              className={cn(
-                'flex-1 rounded-md px-2 py-1 text-xs transition-colors',
-                vue === cle && !vueRappels ? 'bg-accent font-medium text-accent-foreground shadow-sm' : 'text-muted-foreground hover:bg-accent/10',
-              )}
-            >
-              {libelle}{cle === 'a_faire' && !feedQuery.isLoading && rouges > 0 ? ` (${rouges})` : ''}
-            </button>
-          ))}
-        </div>
-
-        {/* Toolbar: count, the hidden-cards toggle, then the type filter.
-            The toggle is legacy's "Afficher tout" checkbox, rendered as the
-            app's counter pill (mps_designer §41): it only exists when there
-            IS something hidden, and its count says how much. */}
+      <div className="flex h-full min-h-0">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+        {/* Toolbar, only when it has something: « Mes rappels » (the reminders to come too) and the
+            Superviseur's history. */}
+        {(rappelsOuverts > 0 || (suitSuperviseur && !isEditing)) && (
         <div className="flex flex-shrink-0 flex-wrap items-center gap-2">
-          <span className="text-xs text-muted-foreground">
-            {chargement
-              ? 'Chargement…'
-              : vueRappels
-                ? `${filtered.length} rappel${filtered.length > 1 ? 's' : ''} en cours`
-                : vue === 'a_faire'
-                  ? `${filtered.length} tâche${filtered.length > 1 ? 's' : ''}`
-                  : `${filtered.length} notification${filtered.length > 1 ? 's' : ''}`}
-          </span>
+          {vueRappels && (
+            <span className="text-xs text-muted-foreground">
+              {chargement ? 'Chargement…' : `${filtered.length} rappel${filtered.length > 1 ? 's' : ''} en cours`}
+            </span>
+          )}
           {rappelsOuverts > 0 && (
             <button
               type="button"
               onClick={() => setRappelsSeuls((v) => !v)}
               aria-pressed={vueRappels}
               title={vueRappels
-                ? 'Revenir aux notifications'
+                ? 'Revenir aux tâches'
                 : `Voir mes ${rappelsOuverts} rappel${rappelsOuverts > 1 ? 's' : ''} en cours, à venir compris`}
               className={cn(
                 'inline-flex h-6 flex-shrink-0 items-center gap-1 rounded-md border px-1.5',
@@ -291,26 +262,6 @@ export function NotificationsFeed({ vueInitiale = 'tout', isEditing = false, onO
               {rappelsOuverts}
             </button>
           )}
-          {hiddenCount > 0 && !vueRappels && (
-            <button
-              type="button"
-              onClick={() => setShowAll((v) => !v)}
-              aria-pressed={showAll}
-              title={showAll
-                ? 'Ne plus afficher les notifications masquées'
-                : `Afficher aussi les ${hiddenCount} notification${hiddenCount > 1 ? 's' : ''} masquée${hiddenCount > 1 ? 's' : ''}`}
-              className={cn(
-                'inline-flex h-6 flex-shrink-0 items-center gap-1 rounded-md border px-1.5',
-                'text-xs font-semibold tabular-nums transition-colors',
-                showAll
-                  ? 'border-accent bg-accent text-accent-foreground shadow-sm'
-                  : 'border-accent/30 bg-accent/10 text-amber-800 hover:bg-accent/20',
-              )}
-            >
-              <EyeOff className="h-3 w-3" />
-              {hiddenCount}
-            </button>
-          )}
           {suitSuperviseur && !isEditing && (
             <button
               type="button"
@@ -322,19 +273,8 @@ export function NotificationsFeed({ vueInitiale = 'tout', isEditing = false, onO
               Historique
             </button>
           )}
-          {typeOptions.length > 1 && !vueRappels && (
-            <div className="ml-auto">
-              <PopoverSelect
-                options={typeOptions}
-                value={filtreActif}
-                onChange={setTypeFilter}
-                emptyLabel={`Tous les types (${rows.length})`}
-                size="sm"
-                widthClass="w-[190px]"
-              />
-            </div>
-          )}
         </div>
+        )}
 
         {/* Feed */}
         <div className="flex-1 min-h-0 overflow-y-auto scrollbar-transparent space-y-2 p-1">
@@ -367,16 +307,16 @@ export function NotificationsFeed({ vueInitiale = 'tout', isEditing = false, onO
           {!vueRappels && !feedQuery.isLoading && !feedQuery.isError && subscribedCount > 0 && filtered.length === 0 && (
             <div className="flex flex-col items-center justify-center py-10 text-muted-foreground">
               <CheckCircle2 className="mb-3 h-12 w-12 opacity-40 text-success" />
-              <p className="text-sm">{vue === 'a_faire' ? 'Rien à faire pour l’instant' : 'Rien à signaler'}</p>
-              {vue === 'tout' && !showAll && hiddenCount > 0 && (
-                <p className="mt-1 text-xs">
-                  {hiddenCount} notification{hiddenCount > 1 ? 's' : ''} masquée{hiddenCount > 1 ? 's' : ''}.
-                </p>
-              )}
+              <p className="text-sm">Rien à faire pour l’instant</p>
             </div>
           )}
 
-          {shown.map((row) => row.superviseur ? (
+          {shown.map((row, i) => {
+            const entete = !vueRappels
+              && (i === 0 || shown[i - 1].abonnementId !== row.abonnementId)
+            const type = entete ? types.find((t) => t.id === row.abonnementId) : undefined
+            const TypeIcon = type ? iconFor(type.icone) : null
+            const carte = row.superviseur ? (
             <SuperviseurPointCard
               key={row.key}
               titre={row.titre}
@@ -400,13 +340,26 @@ export function NotificationsFeed({ vueInitiale = 'tout', isEditing = false, onO
               onToggleHidden={() => hideMut.mutate({ key: row.key, hidden: !row.hidden })}
               isPending={hideMut.isPending && hideMut.variables?.key === row.key}
             />
-          ))}
+          )
+            if (!type || !TypeIcon) return carte
+            return (
+              <Fragment key={row.key}>
+                <div className={cn('flex items-center gap-2 px-1 pb-0.5', i > 0 && 'pt-4')}>
+                  <TypeIcon className="h-4 w-4 text-primary/70" />
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-primary/80">{type.nom}</h3>
+                  <span className="text-xs tabular-nums text-muted-foreground">{type.count}</span>
+                  <div className="ml-1 h-px flex-1 bg-border/70" />
+                </div>
+                {carte}
+              </Fragment>
+            )
+          })}
 
           {hiddenTail > 0 && (
             // Never truncate silently: say what is not on screen and how to
             // get to it (the type filter narrows the list under the cap).
             <p className="pt-1 text-center text-xs italic text-muted-foreground">
-              … et {hiddenTail} autre{hiddenTail > 1 ? 's' : ''}, filtrez par type pour les voir.
+              … et {hiddenTail} autre{hiddenTail > 1 ? 's' : ''}.
             </p>
           )}
 
@@ -416,6 +369,7 @@ export function NotificationsFeed({ vueInitiale = 'tout', isEditing = false, onO
               {unimplemented.join(', ')}.
             </p>
           )}
+        </div>
         </div>
       </div>
 
@@ -637,11 +591,6 @@ export function AbonnementsDialog({
         </DialogHeader>
 
         <div className="mt-4 space-y-2">
-          <p className="text-xs text-muted-foreground">
-            Abonnez-vous aux listes dont vous avez la charge : chaque élément rouge y devient une tâche dans votre centre de notifications.
-            Une tâche restée rouge plus de 2 jours ouvrés est aussi signalée à la direction.
-          </p>
-
           {isLoading && (
             <div className="flex items-center justify-center py-8">
               <Loader2 className="h-6 w-6 animate-spin text-accent" />

@@ -39,8 +39,6 @@ import {
   setUserAbonnementIds,
   detectForUser,
   invalidateDetectionCache,
-  NOTIF_PERMISSIONS,
-  abonnementsPermis,
   fusionnerAbonnements,
   type Abonnement,
   type DetectedNotification,
@@ -95,13 +93,15 @@ interface Offre {
   detient: (key: PermissionKey) => boolean
 }
 
-async function offreDe(req: Request, userId: number, catalogLu?: Abonnement[]): Promise<Offre> {
+async function offreDe(req: Request, userId: number, _catalogLu?: Abonnement[]): Promise<Offre> {
   const admin = isEffectiveAdmin(req)
-  const [catalog, granted] = await Promise.all([catalogLu ?? getAbonnementCatalog(), getUserPermissions(userId)])
+  const granted = await getUserPermissions(userId)
   const held = new Set<string>(granted)
   const detient = (key: PermissionKey) => admin || held.has(key)
   return {
-    legacy: abonnementsPermis(catalog, detient),
+    // The legacy catalog (abonnement_notif: dossier qualité, stock fil, TM sans fil…) is no longer offered
+    // (Vincent 2026-11-30: the list keeps the red families only). Its stored rows stay, unread.
+    legacy: [],
     etm: ABONNEMENTS_ETM.filter((a) => detient(a.permission)),
     detient,
   }
@@ -116,7 +116,7 @@ async function abonnementsDe(userId: number, offre: Offre): Promise<number[]> {
   const [legacy, etm] = await Promise.all([getUserAbonnementIds(userId), getUserAbonnementsEtm(userId)])
   const visiblesEtm = new Set(offre.etm.map((a) => a.id))
   return [
-    ...legacy.filter((id) => NOTIF_PERMISSIONS[id] === undefined || offre.detient(NOTIF_PERMISSIONS[id])),
+    ...legacy.filter((id) => offre.legacy.some((a) => a.id === id)),
     ...etm.filter((id) => visiblesEtm.has(id)),
   ]
 }

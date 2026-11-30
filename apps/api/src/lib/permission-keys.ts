@@ -116,16 +116,17 @@ export const PERMISSION_KEYS = [
     parent: 'dashboard_notifications',
   },
   {
+    // The key kept its name when Tricotage joined it (2026-11-30): granted rights stay valid.
     key: 'dashboard_notif_ennoblissement',
-    label: 'Ennoblissement à traiter',
-    description: 'Propose l’abonnement « Ennoblissement à traiter » dans le centre de notifications : une tâche par commande rouge de Sous-traitants › Ennoblissement. Sous-droit de « Notifications ».',
+    label: 'Commandes sous-traitants à traiter',
+    description: 'Propose l’abonnement « Commandes sous-traitants à traiter » dans le centre de notifications : une tâche par commande rouge de Sous-traitants › Ennoblissement et › Tricotage. Sous-droit de « Notifications ».',
     category: 'Tableau de bord',
     parent: 'dashboard_notifications',
   },
   {
-    key: 'dashboard_notif_tricotage',
-    label: 'Tricotage à traiter',
-    description: 'Propose l’abonnement « Tricotage à traiter » dans le centre de notifications : une tâche par commande rouge de Sous-traitants › Tricotage. Sous-droit de « Notifications ».',
+    key: 'dashboard_notif_etudes_coloris',
+    label: 'Études coloris à traiter',
+    description: 'Propose l’abonnement « Études coloris à traiter » dans le centre de notifications : une tâche par étude rouge de Finis › Études coloris. Sous-droit de « Notifications ».',
     category: 'Tableau de bord',
     parent: 'dashboard_notifications',
   },

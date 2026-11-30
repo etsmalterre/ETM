@@ -15,6 +15,8 @@ import { ProfileModal, userPhotoUrl, type UserProfileMe } from '@/components/pro
 import { TicketModal } from '@/components/tickets/TicketModal'
 import { useTicketNotifications } from '@/components/tickets/useTicketNotifications'
 import { NotificationBell } from './NotificationBell'
+import { TacheBulle } from '@/components/notifications/TacheBulle'
+import { useTachesParEcran } from '@/components/notifications/taches-par-ecran'
 import { useSubmenuFilter } from '@/hooks/useSubmenuFilter'
 import { useDashboardTabs } from '@/components/dashboard/useDashboardLayout'
 import { dashboardHref } from '@/components/dashboard/types'
@@ -120,6 +122,8 @@ export function Header({ onMenuClick }: HeaderProps) {
   // they created). Same cache entry as the dashboard screen, so creating or
   // renaming one updates the tabs immediately.
   const { tabs: dashboards } = useDashboardTabs()
+  // The person's tasks per screen: a red bubble on the tab (taches-par-ecran.ts).
+  const taches = useTachesParEcran()
   const submenuTabs = useMemo(() => {
     if (!activeMenu) return []
     if (activeMenu.id === 'dashboard') {
@@ -196,7 +200,10 @@ export function Header({ onMenuClick }: HeaderProps) {
                 )
               }
             >
-              {tab.title}
+              <span className="inline-flex items-center gap-1.5">
+                {tab.title}
+                <TacheBulle count={taches.ecran(tab.href)} />
+              </span>
             </NavLink>
           ))}
         </nav>

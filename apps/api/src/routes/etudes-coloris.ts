@@ -373,6 +373,42 @@ const respondBody = z.object({
   sampleNumber: z.string().trim().min(1).max(20).optional(),
 })
 
+// ── The red études (notification centre) ─────────────────
+// The tasks of the family « Études coloris à traiter » (lib/taches/sources.ts): the running études
+// whose relance is due, by the list's own rule (urgenceEtude), never a second one.
+export interface EtudeRouge { id: number; libelle: string; client: string; raison: string }
+
+export async function etudesRouges(): Promise<EtudeRouge[]> {
+  const etudes = await query<any>(
+    `SELECT IDetude_col, IDclient, libelle FROM etude_col WHERE statut_col IN (1, 2) ORDER BY IDetude_col DESC`,
+  )
+  const etats = await etudesParId(etudes.map((e: any) => Number(e.IDetude_col)))
+  const today = aujourdhuiIso()
+  const rouges = etudes
+    .map((e: any) => {
+      const etat = etats.get(Number(e.IDetude_col))
+      return { e, u: etat ? urgenceEtude(etat, today) : null }
+    })
+    .filter((x) => x.u?.niveau === 'rouge')
+  if (rouges.length === 0) return []
+  const fixed = await fixEncoding(rouges.map((x) => x.e), 'etude_col', 'IDetude_col', ['libelle']) as any[]
+  const clientIds = [...new Set(fixed.map((e) => Number(e.IDclient)).filter((x) => x > 0))]
+  const clients = clientIds.length > 0
+    ? await fixEncoding(
+        await query<any>(`SELECT IDclient, nom FROM client WHERE IDclient IN (${clientIds.join(',')})`),
+        'client', 'IDclient', ['nom'],
+      ) as any[]
+    : []
+  const noms = new Map<number, string>(clients.map((c) => [Number(c.IDclient), String(c.nom ?? '').trim()]))
+  const raisons = new Map<number, string>(rouges.map((x) => [Number(x.e.IDetude_col), x.u!.raison]))
+  return fixed.map((e) => ({
+    id: Number(e.IDetude_col),
+    libelle: String(e.libelle ?? '').trim(),
+    client: noms.get(Number(e.IDclient)) ?? '',
+    raison: raisons.get(Number(e.IDetude_col)) ?? '',
+  }))
+}
+
 // ── List endpoint ────────────────────────────────────────
 
 etudesColorisRouter.get('/', async (req: Request, res: Response) => {

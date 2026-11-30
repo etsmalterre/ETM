@@ -1,6 +1,8 @@
 import { NavLink, useLocation } from 'react-router-dom'
 import { ChevronDown } from 'lucide-react'
 import { useState } from 'react'
+import { TacheBulle } from '@/components/notifications/TacheBulle'
+import { useTachesParEcran } from '@/components/notifications/taches-par-ecran'
 import { cn } from '@/lib/utils'
 import { dashboardItem, type MainMenuItem } from '@/config/navigation'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
@@ -84,6 +86,7 @@ function MobileNavItemSimple({ item, onNavigate }: MobileNavItemProps) {
 function MobileNavItem({ item, onNavigate }: MobileNavItemProps) {
   const location = useLocation()
   const [open, setOpen] = useState(false)
+  const taches = useTachesParEcran()
   const Icon = item.icon
   const isActive =
     location.pathname === item.href ||
@@ -104,6 +107,7 @@ function MobileNavItem({ item, onNavigate }: MobileNavItemProps) {
         )}
         <Icon className="h-5 w-5 shrink-0" />
         <span className="flex-1 text-left truncate">{item.title}</span>
+        <TacheBulle count={taches.menu(item.submenus.map((s) => s.href))} />
         <ChevronDown
           className={cn(
             'h-4 w-4 shrink-0 transition-transform',
@@ -127,6 +131,7 @@ function MobileNavItem({ item, onNavigate }: MobileNavItemProps) {
             }
           >
             <span className="truncate">{submenu.title}</span>
+            <TacheBulle count={taches.ecran(submenu.href)} className="ml-auto" />
           </NavLink>
         ))}
       </CollapsibleContent>

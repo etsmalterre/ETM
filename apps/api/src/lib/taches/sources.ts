@@ -13,13 +13,14 @@
 // entry here, one in ABONNEMENTS_ETM and its key in permission-keys.ts.
 
 import {
-  ABONNEMENT_COMMANDES_CLIENT, ABONNEMENT_COMMANDES_FIL, ABONNEMENT_ENNOBLISSEMENT, ABONNEMENT_FACTURES_SST,
-  ABONNEMENT_SUIVI_LOTS, ABONNEMENT_SUPERVISEUR, ABONNEMENT_TRICOTAGE,
+  ABONNEMENT_COMMANDES_CLIENT, ABONNEMENT_COMMANDES_FIL, ABONNEMENT_COMMANDES_SST, ABONNEMENT_ETUDES_COLORIS,
+  ABONNEMENT_FACTURES_SST, ABONNEMENT_SUIVI_LOTS, ABONNEMENT_SUPERVISEUR,
 } from '../abonnements-etm.js'
 import { pointsATraiter } from '../agents/superviseur/points.js'
 import { commandesRouges } from '../../routes/commandes-client.js'
 import { commandesFilRouges } from '../../routes/commandes-fil.js'
 import { commandesSstRouges } from '../../routes/commandes-sous-traitant.js'
+import { etudesRouges } from '../../routes/etudes-coloris.js'
 import { facturesATraiter } from '../../routes/factures-sst.js'
 import { lotsRouges } from '../../routes/suivi-lots.js'
 import type { TacheRelevee } from './registre.js'
@@ -49,7 +50,8 @@ export const SOURCES_ROUGES: readonly SourceRouge[] = [
     })),
   },
   {
-    id: ABONNEMENT_ENNOBLISSEMENT,
+    // Ennoblissement and Tricotage: two lists, one subscription (2026-11-30), each keeping its register key.
+    id: ABONNEMENT_COMMANDES_SST,
     cle: 'ennoblissement',
     cartes: true,
     relever: async () => (await commandesSstRouges('ennoblissement')).map((c) => ({
@@ -60,7 +62,7 @@ export const SOURCES_ROUGES: readonly SourceRouge[] = [
     })),
   },
   {
-    id: ABONNEMENT_TRICOTAGE,
+    id: ABONNEMENT_COMMANDES_SST,
     cle: 'tricotage',
     cartes: true,
     relever: async () => (await commandesSstRouges('tricotage')).map((c) => ({
@@ -68,6 +70,17 @@ export const SOURCES_ROUGES: readonly SourceRouge[] = [
       titre: [`Tricotage N° ${c.id}`, c.sousTraitant].filter(Boolean).join(' · '),
       raison: c.raison,
       lien: `/sous-traitants/tricotage?commande=${c.id}`,
+    })),
+  },
+  {
+    id: ABONNEMENT_ETUDES_COLORIS,
+    cle: 'etudes_coloris',
+    cartes: true,
+    relever: async () => (await etudesRouges()).map((e) => ({
+      cle: String(e.id),
+      titre: [`Étude coloris ${e.libelle || `N° ${e.id}`}`, e.client].filter(Boolean).join(' · '),
+      raison: e.raison,
+      lien: `/finis/etudes-coloris?etude=${e.id}&statut=en_cours`,
     })),
   },
   {

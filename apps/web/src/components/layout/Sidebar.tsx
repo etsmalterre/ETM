@@ -8,6 +8,8 @@ import { ContextMenu, type ContextMenuItem } from '@/components/ui/context-menu'
 import { useUser } from '@/contexts/UserContext'
 import { useVisibleMainNavigation } from '@/hooks/useSubmenuFilter'
 import { AppLogo } from './AppLogo'
+import { TacheBulle } from '@/components/notifications/TacheBulle'
+import { useTachesParEcran } from '@/components/notifications/taches-par-ecran'
 
 interface SidebarProps {
   collapsed: boolean
@@ -20,9 +22,11 @@ interface NavItemProps {
   collapsed: boolean
   pathname: string
   onNavigate: (href: string) => void
+  /** The person's tasks on this menu's screens (taches-par-ecran.ts). */
+  taches: number
 }
 
-function NavItem({ item, collapsed, pathname, onNavigate }: NavItemProps) {
+function NavItem({ item, collapsed, pathname, onNavigate, taches }: NavItemProps) {
   const Icon = item.icon
   const isActive =
     pathname === item.href || pathname.startsWith(item.href + '/')
@@ -52,6 +56,7 @@ function NavItem({ item, collapsed, pathname, onNavigate }: NavItemProps) {
         <div className="absolute left-0 top-2 bottom-2 w-0.5 rounded-full bg-accent" />
       )}
       <Icon className="h-5 w-5" />
+      <TacheBulle count={taches} point className="absolute right-2.5 top-2.5" />
     </NavLink>
   ) : (
     <NavLink
@@ -68,6 +73,7 @@ function NavItem({ item, collapsed, pathname, onNavigate }: NavItemProps) {
       )}
       <Icon className="h-5 w-5 shrink-0" />
       <span className="truncate">{item.title}</span>
+      <TacheBulle count={taches} className="ml-auto" />
     </NavLink>
   )
 
@@ -98,6 +104,7 @@ export function Sidebar({ collapsed, onToggle, className }: SidebarProps) {
   // target can't point at a forbidden route. Paramètres, Agents IA and RH live
   // in the Console Administration since 2026-10-27 (profile menu link).
   const visibleMain = useVisibleMainNavigation()
+  const taches = useTachesParEcran()
 
   return (
     <aside
@@ -120,6 +127,7 @@ export function Sidebar({ collapsed, onToggle, className }: SidebarProps) {
             collapsed={collapsed}
             pathname={location.pathname}
             onNavigate={handleNavigate}
+            taches={0}
           />
 
           {/* Separator */}
@@ -133,6 +141,7 @@ export function Sidebar({ collapsed, onToggle, className }: SidebarProps) {
               collapsed={collapsed}
               pathname={location.pathname}
               onNavigate={handleNavigate}
+              taches={taches.menu(item.submenus.map((s) => s.href))}
             />
           ))}
         </nav>

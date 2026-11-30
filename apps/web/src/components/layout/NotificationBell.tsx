@@ -1,5 +1,6 @@
 // ── The notification centre's bell ────────────────────────────
-// Top right of the header, left of the ticket button (Vincent 2026-11-18). The
+// Top right of the header, left of the ticket button (Vincent 2026-11-18); it opens a centred
+// window, the notifications grouped by type (2026-11-30). The
 // red bubble counts the TASKS of the person: what is red on the lists they
 // subscribed to, their reminders due, the Superviseur points and the invoices
 // they follow. A task = someone at Malterre must act now (mps_designer §41);
@@ -13,35 +14,19 @@
 
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useQuery } from '@tanstack/react-query'
 import { Bell, Loader2, RotateCw, Settings, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { useHasPermission } from '@/contexts/PermissionsContext'
-import {
-  AbonnementsDialog, CLE_TACHES, NotificationsFeed, chargerTaches, useAbonnements, useRafraichirNotifications,
-  type FeedResponse,
-} from '@/components/notifications/NotificationsFeed'
-
-/** The count follows the work: read again every 2 minutes and whenever the person comes back to the tab. */
-const SONDAGE_MS = 2 * 60_000
+import { AbonnementsDialog, NotificationsFeed, useAbonnements, useRafraichirNotifications } from '@/components/notifications/NotificationsFeed'
+import { useTaches } from '@/components/notifications/taches-par-ecran'
 
 const boutonBande = 'h-8 w-8 text-white/80 hover:bg-white/15 hover:text-white'
 
 export function NotificationBell() {
-  // The API refuses the feed without this right (it names client orders and stock levels).
-  const autorise = useHasPermission('dashboard_notifications')
+  // One query for the bell, its feed and the menus' bubbles (taches-par-ecran.ts).
+  const { autorise, query: taches } = useTaches()
   const [open, setOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
 
-  const taches = useQuery<FeedResponse>({
-    queryKey: CLE_TACHES,
-    queryFn: chargerTaches,
-    enabled: autorise,
-    staleTime: 30_000,
-    refetchInterval: SONDAGE_MS,
-    refetchOnWindowFocus: true,
-    retry: false,
-  })
   const catalogQuery = useAbonnements(autorise)
   const refreshMut = useRafraichirNotifications()
 
@@ -80,13 +65,15 @@ export function NotificationBell() {
           would slide under the screens' own drawers. */}
       {open && createPortal(
         <>
-          {/* A click anywhere else closes the panel. A dialog opened from a card is portalled after
-              this layer, so it stays above it and its own clicks never reach it. */}
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} aria-hidden />
+          {/* A centred window over a dimmed screen (Vincent 2026-11-30): a click on the veil closes it.
+              A dialog opened from a card is portalled after this layer, so it stays above it and its
+              own clicks never reach it. */}
+          <div className="fixed inset-0 z-40 bg-black/50 animate-in fade-in-0" onClick={() => setOpen(false)} aria-hidden />
           <div
-            role="region"
+            role="dialog"
+            aria-modal="true"
             aria-label="Centre de notifications"
-            className="fixed right-2 top-14 z-50 mt-1 flex h-[min(680px,calc(100dvh-4.5rem))] w-[440px] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg bg-primary shadow-xl"
+            className="fixed left-1/2 top-1/2 z-50 flex h-[min(760px,calc(100dvh-3rem))] w-[min(640px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg bg-primary shadow-xl"
           >
             {/* Header band: mps_designer §43 */}
             <div className="flex flex-shrink-0 items-center gap-2.5 rounded-t-lg border-b-2 border-gold bg-primary px-4 py-2.5">
@@ -113,7 +100,6 @@ export function NotificationBell() {
             </div>
             <div className="min-h-0 flex-1 rounded-b-lg bg-zinc-100 p-3">
               <NotificationsFeed
-                vueInitiale="a_faire"
                 onOuvrirAbonnements={() => setSettingsOpen(true)}
                 onNaviguer={() => setOpen(false)}
               />
