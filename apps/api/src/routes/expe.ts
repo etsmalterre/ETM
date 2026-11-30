@@ -26,8 +26,8 @@
 //
 // ⚠️ GET /transports and PUT /transports serve Expe 0.3.x only (the computed
 // grouping of the avis). Since 2026-11-30 a transport is MADE by a person, for
-// avis and bons alike: « À expédier » and the transports live in
-// routes/expe-transport.ts (GET /a-expedier, /envois…). Remove these two once
+// avis and bons alike: « À faire partir » and the transports live in
+// routes/expe-transport.ts (GET /a-faire-partir, /envois…). Remove these two once
 // Expe 0.4 is deployed.
 
 import { Router, type Request, type Response, type Router as RouterType } from 'express'

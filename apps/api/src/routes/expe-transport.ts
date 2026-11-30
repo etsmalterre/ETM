@@ -1,4 +1,4 @@
-// Expe: « À expédier » and the transports made of it (lib/expe-transport.ts),
+// Expe: « À faire partir » and the transports made of it (lib/expe-transport.ts),
 // mounted in routes/expe.ts behind exigerExpe(). Decided with Vincent
 // 2026-11-30.
 //
@@ -8,7 +8,7 @@
 // dated facts. Every write and every mail needs the key `edit_transports` of
 // Expe's own store.
 //
-//   GET    /a-expedier                     the documents no transport carries
+//   GET    /a-faire-partir                     the documents no transport carries
 //   GET    /envois?jours=30                the transports
 //   POST   /envois                         make a transport of the documents named
 //   PUT    /envois/:id                     racks, carrier, tracking number, dates
@@ -36,7 +36,7 @@ import { isEffectiveAdmin } from '../lib/auth.js'
 import { lireJours } from '../lib/expe-departs.js'
 import {
   RefusTransport, STATUT_REFUS, annulerFait, blocage, lireDocuments, aujourdHuiParis, creerTransport, declarerFait, defaireTransport, derniereDemande,
-  enregistrerMail, lireCreation, lireFait, lireModifTransport, lireTransport, listerAExpedier, listerTransports, modifierTransport,
+  enregistrerMail, lireCreation, lireFait, lireModifTransport, lireTransport, listerAFairePartir, listerTransports, modifierTransport,
   type DocumentTransporte, type Transport,
 } from '../lib/expe-transport.js'
 import { ajouterJoursOuvres } from '../lib/jours-ouvres.js'
@@ -133,9 +133,9 @@ async function chargerTransport(req: Request, res: Response): Promise<Transport 
 
 // ── The two lists ────────────────────────────────────────
 
-expeTransportRouter.get('/a-expedier', async (_req: Request, res: Response) => {
+expeTransportRouter.get('/a-faire-partir', async (_req: Request, res: Response) => {
   try {
-    res.json({ documents: await listerAExpedier() })
+    res.json({ documents: await listerAFairePartir() })
   } catch (err) {
     repondreErreur(res, err, 'listing Expe documents to ship')
   }
@@ -299,7 +299,7 @@ async function documentsPdf(docs: readonly Pick<DocumentTransporte, 'type' | 'id
 
 const nomDocuments = (t: Transport) => `transport-${t.idenvoi}-documents.pdf`
 
-// One document, printed from « À expédier ». An avis whose address is still
+// One document, printed from « À faire partir ». An avis whose address is still
 // « à définir » is not printed, as in ETM (the delivery block would be wrong).
 expeTransportRouter.get('/documents/:type/:id/pdf', async (req: Request, res: Response) => {
   try {

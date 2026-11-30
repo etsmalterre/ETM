@@ -1,7 +1,7 @@
 // Expe: what leaves, and the transports a person makes of it (repo expe).
 // Decided with Vincent 2026-11-30, in two screens:
 //
-//   « À expédier »  every avis d'expédition, avis divers and bon de transfert
+//   « À faire partir »  every avis d'expédition, avis divers and bon de transfert
 //                   (rolls) ETM made since TRANSPORTS_DEPUIS that no transport
 //                   carries yet. Laetitia ticks the ones that leave together
 //                   and makes a transport of them: they leave this list and
@@ -41,7 +41,7 @@ import type { Auteur } from './expe-envoi.js'
 
 /** Documents dated before this day are not offered: they left before Expe
  *  followed the transports. ⚠️ Set it to the day the feature goes live before
- *  deploying, else the documents already gone since then show « à expédier ». */
+ *  deploying, else the documents already gone since then show « à faire partir ». */
 export const TRANSPORTS_DEPUIS = '2026-11-23'
 
 /** An empty rack with its bars. Measured on the carrier requests for the
@@ -87,7 +87,7 @@ export interface DocumentTransporte {
 }
 
 /** A document no transport carries yet. */
-export interface DocumentAExpedier extends DocumentTransporte {
+export interface DocumentAFairePartir extends DocumentTransporte {
   lieu: LieuDepart
   /** Who receives it: the client of an avis, the sous-traitant of a bon. */
   destinataire: string
@@ -359,9 +359,9 @@ function pourEcran(d: DocLu): DocumentTransporte {
   }
 }
 
-/** « À expédier »: every document made since TRANSPORTS_DEPUIS that no
+/** « À faire partir »: every document made since TRANSPORTS_DEPUIS that no
  *  transport carries. A bon without a roll is still being filled in ETM. */
-export async function listerAExpedier(sql: Sql = mpsPg()): Promise<DocumentAExpedier[]> {
+export async function listerAFairePartir(sql: Sql = mpsPg()): Promise<DocumentAFairePartir[]> {
   const [avis, bons] = await Promise.all([
     lireAvis(
       sql`ed.idenvoi IS NULL AND e.date >= ${TRANSPORTS_DEPUIS}::date`,
