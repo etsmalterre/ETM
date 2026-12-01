@@ -316,6 +316,9 @@ interface CommandeDetail {
   IDsous_traitant: number
   /** Tricotage: the knitter holds the order past a délai — « Relancer le délai dépassé » is offered. */
   delai_depasse?: boolean
+  /** A passed délai the partner still holds: each working day since, chased or not, our latest relance
+   *  and the day one is due (API lib/relance-retard-sst.ts). Null while no délai is passed. */
+  relance_retard?: RelanceRetard | null
   /** Tricotage: working days this knitter gets to answer an urgency (API lib/urgence-sst.ts) */
   urgence_reponse_jours?: number
   date_commande: string | null
@@ -774,19 +777,20 @@ function deliveryUrgency(earliestHfsql: string | null, est_soldee: number | null
   return null
 }
 
-/** Whole days a YYYYMMDD delivery deadline is past today. Returns 0 when
- *  the deadline is today or in the future. */
-function deliveryOverdueDays(hfsql: string): number {
+/** Working days (Mon-Fri, holidays not counted) a YYYYMMDD deadline is past today, 0 when it is
+ *  today or ahead: the working day after the deadline is 1. */
+function joursOuvresDepasses(hfsql: string): number {
   if (!/^\d{8}$/.test(hfsql)) return 0
-  const y = Number(hfsql.slice(0, 4))
-  const m = Number(hfsql.slice(4, 6)) - 1
-  const d = Number(hfsql.slice(6, 8))
-  const target = new Date(y, m, d)
-  target.setHours(0, 0, 0, 0)
+  const d = new Date(Number(hfsql.slice(0, 4)), Number(hfsql.slice(4, 6)) - 1, Number(hfsql.slice(6, 8)))
   const today = new Date()
   today.setHours(0, 0, 0, 0)
-  const diff = Math.round((today.getTime() - target.getTime()) / 86_400_000)
-  return diff > 0 ? diff : 0
+  let n = 0
+  while (d < today) {
+    d.setDate(d.getDate() + 1)
+    const dow = d.getDay()
+    if (dow !== 0 && dow !== 6) n++
+  }
+  return n
 }
 
 /** A copy of `base` advanced by `n` working days (Sat/Sun skipped).
@@ -2311,6 +2315,7 @@ function LignesSection({
                   dateNotif={commande.date_notif}
                   cycleUrgence={commande.cycle ? commande.cycle.urgence : undefined}
                   traitement={commande.cycle?.traitement}
+                  relanceRetard={commande.relance_retard ?? null}
                   onEdit={() => startEditLine(l)}
                   onDelete={() => setDeleteLineConfirmId(l.IDligne_commande_sous_traitant)}
                   onOpenDrawer={onOpenPiecesDrawer}
@@ -2580,7 +2585,7 @@ function LignesSection({
 }
 
 function LineCard({
-  line, isEditing, linesLocked, isEnnoblisseur, linesEditable, isDrawerOpen, bonEnvoyeAt, dateNotif, cycleUrgence, traitement, onEdit, onDelete, onOpenDrawer,
+  line, isEditing, linesLocked, isEnnoblisseur, linesEditable, isDrawerOpen, bonEnvoyeAt, dateNotif, cycleUrgence, traitement, relanceRetard, onEdit, onDelete, onOpenDrawer,
 }: {
   line: LigneCommande
   /** Knitting order, view mode: opens the urgency dialog of the line (ask, chase, give up). Absent =
@@ -2600,6 +2605,8 @@ function LineCard({
   cycleUrgence?: 'late' | 'soon' | null
   /** The order's « en traitement » facts: applied to the line whose délai it follows. */
   traitement?: TraitementCycle
+  /** The order's passed délai already chased: the corner says so, neutral until it is due again. */
+  relanceRetard?: RelanceRetard | null
   /** True when the parent commande's sst supports inline line editing in
    *  ETM (ennoblisseur OR tricoteur). Drives the per-card edit/delete
    *  affordances regardless of which exact type. */
@@ -2685,8 +2692,15 @@ function LineCard({
     const suivi = traitement && !lineDone && traitement.delai.replace(/-/g, '') === dateLivRaw ? traitement : null
     const attente = suivi?.attente ?? null
     const attendu = suivi && suivi.resteClient > 0 ? suivi.sortie.replace(/-/g, '') : dateLivRaw
-    const urgency = attente ? null : deliveryUrgency(attendu, lineDone ? 1 : 0)
-    const overdue = urgency === 'late' ? deliveryOverdueDays(attendu) : 0
+    const urgencyBrute = attente ? null : deliveryUrgency(attendu, lineDone ? 1 : 0)
+    // Past it, in working days like « Prochaines étapes » (the API's count when the order's
+    // « en traitement » follows this line, weekdays otherwise).
+    const overdue = urgencyBrute === 'late'
+      ? (suivi && suivi.joursRestants < 0 ? -suivi.joursRestants : joursOuvresDepasses(attendu))
+      : 0
+    // Chased today (Vincent 2026-12-01): nothing to do before the next relance day, so neutral (§41).
+    const relance = overdue >= 1 && relanceRetard && retardRelance(relanceRetard) ? relanceRetard : null
+    const urgency = relance ? null : urgencyBrute
     const retardClient = Math.max(Number(line.retard_client_jours) || 0, suivi?.retardClient ?? 0)
     const jjmm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
     // A lot of the line is back at the dyer (LIVA #1377): the délai alerts like any
@@ -2714,8 +2728,12 @@ function LineCard({
                 cycleUrgence === 'late'
                   ? <span className="font-medium text-red-600">Relancer le client : coloris soumis le {jjmm(attente.depuis)}</span>
                   : <span className="inline-flex items-center gap-1 text-violet-700"><Send className="h-3 w-3" />Coloris chez le client depuis le {jjmm(attente.depuis)}</span>
+              ) : overdue >= 1 && relance ? (
+                <span className="text-muted-foreground">
+                  Dépassé de {overdue} j ouvré{overdue > 1 ? 's' : ''} · relancé le {quandRelance(relance.derniere!.le).slice(0, 5)}
+                </span>
               ) : overdue >= 1 ? (
-                <span className="font-medium text-red-600">Dépassé de {overdue} jour{overdue > 1 ? 's' : ''} : relancer</span>
+                <span className="font-medium text-red-600">Dépassé de {overdue} j ouvré{overdue > 1 ? 's' : ''} : relancer</span>
               ) : reprise ? (
                 <span className="inline-flex items-center gap-1 text-muted-foreground"><RotateCcw className="h-3 w-3" />{libelleReprise(reprise.lots)}</span>
               ) : null}
@@ -7476,6 +7494,72 @@ function MentionsQualiteCard({ commandeId }: { commandeId: number }) {
   )
 }
 
+interface RelanceRetard {
+  /** One entry per working day since our latest relance (its day included; since the day after the
+   *  délai while never chased), today last; `du` = a relance was due that day (red). */
+  jours: { jour: string; du: boolean }[]
+  /** Our latest relance of this passed délai, null when never chased since. */
+  derniere: { le: string; par: string | null } | null
+  /** 'YYYY-MM-DD': the working day a relance is due (today or past = red). */
+  prochaine: string
+}
+
+/** A local date as 'YYYY-MM-DD'. */
+function isoLocal(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** True while our latest relance of a passed délai calms it (the next chase day has not come). */
+function retardRelance(r: RelanceRetard | null | undefined): boolean {
+  return !!r?.derniere && r.prochaine > isoLocal(new Date())
+}
+
+/** When the relance left: « 01/12 à 08:09 ». */
+function quandRelance(le: string): string {
+  const d = new Date(le)
+  return `${d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })} à ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`
+}
+
+/** « Prochaines étapes », a passed délai the partner still holds (Vincent 2026-12-01, order 9120):
+ *  a process of its own under the main block, like an urgency awaited — a new délai is waited and
+ *  we chase it every working day. The bar starts on the day we relanced: grey while the relance
+ *  holds (the partner's time), red from the working day it is due again (time lost, §41). Under it one short line (Vincent: « Relancé le 01/12 » suffices),
+ *  the hour and the sender in its hover. */
+function RetardBloc({ retard }: { retard: RelanceRetard }) {
+  const now = new Date()
+  const today = isoLocal(now)
+  const due = retard.prochaine <= today
+  const n = retard.jours.length
+  const jjmm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
+  const derniere = retard.derniere
+  return (
+    <div className="mt-3 pt-3 border-t border-border/60">
+      <div className="flex items-center gap-2 text-sm">
+        <Hourglass className="h-3.5 w-3.5 text-muted-foreground" />
+        <span className="min-w-0 truncate font-medium">Nouveau délai attendu</span>
+      </div>
+      {n > 0 && (
+        <div className={cn('mt-1.5 flex', n > 40 ? 'gap-px' : 'gap-1')}>
+          {retard.jours.map((j) => (
+            <div
+              key={j.jour}
+              title={j.du ? `${jjmm(j.jour)} : relance à faire` : `${jjmm(j.jour)} : relancé, attente de la réponse`}
+              className={cn('h-1.5 flex-1 rounded-full', j.du ? 'bg-red-500' : 'bg-zinc-300')}
+            />
+          ))}
+        </div>
+      )}
+      {due ? (
+        <p className="mt-1 text-xs font-medium text-red-700">Relancer le délai dépassé</p>
+      ) : derniere && (
+        <p className="mt-1 text-xs text-muted-foreground" title={`${quandRelance(derniere.le)}${derniere.par ? ` par ${derniere.par}` : ''}`}>
+          Relancé le {quandRelance(derniere.le).slice(0, 5)}
+        </p>
+      )}
+    </div>
+  )
+}
+
 /** Ennoblissement « Prochaines étapes » (top of the Info tab since 2026-11-16, of the
  *  Journal tab before; drawn like the
  *  lot's card on Suivi lots, Vincent 2026-11-10): while the délai is asked, how
@@ -7510,7 +7594,8 @@ function CycleCard({ commande, cycle, isEditing }: {
           qui="l’ennoblisseur" deQui="de l’ennoblisseur" disabled={isEditing}
         />
       ))}
-      {traitement && <TraitementBloc traitement={traitement} niveau={niveau} solde={cycle.solde} mainClient={cycle.main === 'client'} />}
+      {traitement && <TraitementBloc traitement={traitement} niveau={niveau} solde={cycle.solde} mainClient={cycle.main === 'client'} retardAPart={!!commande.relance_retard} />}
+      {traitement && commande.relance_retard && <RetardBloc retard={commande.relance_retard} />}
       {cycle.lots.length > 0 && (
         <div className={cn('space-y-2.5', (attenteDelai || traitement) && 'mt-3 pt-3 border-t border-border/60')}>
           <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Lots en cours</p>
@@ -7659,8 +7744,10 @@ function LotEnCours({ lot: l }: { lot: LotCycle }) {
  *  Colour = the order's own (API urgenceCommande, the list card's); the délai
  *  stays each line's — later lines are only named. No Ml: the line cards carry
  *  what came back. */
-function TraitementBloc({ traitement, niveau, solde, mainClient }: {
+function TraitementBloc({ traitement, niveau, solde, mainClient, retardAPart }: {
   traitement: TraitementCycle
+  /** The passed délai has its own bar (RetardBloc): the dyer's days keep their colour, the red is there. */
+  retardAPart?: boolean
   niveau: 'rouge' | 'ambre' | null
   solde: boolean
   /** The order waits on the client (a coloris answer): the chase is the client's. */
@@ -7671,7 +7758,7 @@ function TraitementBloc({ traitement, niveau, solde, mainClient }: {
   const decale = resteClient > 0
   const teinte = niveau === 'rouge' ? 'red' : niveau === 'ambre' ? 'amber' : null
   // A dyer's alert tints the dyer's days; the client's days stay violet whoever is chased.
-  const sstClass = !mainClient && teinte === 'red' ? 'bg-red-500' : !mainClient && teinte === 'amber' ? 'bg-amber-500' : 'bg-sky-500'
+  const sstClass = retardAPart ? 'bg-sky-500' : !mainClient && teinte === 'red' ? 'bg-red-500' : !mainClient && teinte === 'amber' ? 'bg-amber-500' : 'bg-sky-500'
   const segClass = (j: TraitementCycle['jours'][number]) =>
     j === 'client' ? 'bg-violet-500' : j === 'client_prevu' ? 'bg-violet-200' : j === 'sst' ? sstClass : 'bg-zinc-200'
   const titreJour = (j: TraitementCycle['jours'][number]) =>
@@ -8181,7 +8268,8 @@ function TricotageCard({ commande, etape, isEditing }: { commande: CommandeDetai
 
   // The knitter's days, as on the dyer's « En traitement »: an alert tints the days behind us.
   const segments = enTricotage ? etape.joursTotal : 0
-  const jourClass = niveau === 'rouge' ? 'bg-red-500' : niveau === 'ambre' ? 'bg-amber-500' : 'bg-sky-500'
+  // A passed délai has its own bar (RetardBloc): the red lives there, the knitter's days stay sky.
+  const jourClass = commande.relance_retard ? 'bg-sky-500' : niveau === 'rouge' ? 'bg-red-500' : niveau === 'ambre' ? 'bg-amber-500' : 'bg-sky-500'
 
   const stades = [
     lignes.livrees > 0 && { texte: pl(lignes.livrees, 'livrée', 'livrées') },
@@ -8274,6 +8362,7 @@ function TricotageCard({ commande, etape, isEditing }: { commande: CommandeDetai
           )}
         </div>
       )}
+      {enTricotage && commande.relance_retard && <RetardBloc retard={commande.relance_retard} />}
       {/* Beside the knitting: the urgency asked, on its own clock. */}
       {urgencesEnCours}
     </div>

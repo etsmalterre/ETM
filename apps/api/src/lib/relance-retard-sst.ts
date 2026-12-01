@@ -34,6 +34,46 @@ export async function lireRelancesRetard(ids: readonly number[], sql: Sql = mpsP
   return out
 }
 
+/** What the order's detail tells of its passed délai (« Prochaines étapes », its own bar since
+ *  Vincent 2026-12-01, order 9120, and the line's délai corner). The bar is the wait since OUR
+ *  latest relance (Vincent: « elle commence le jour où on relance »): one entry per working day
+ *  from that relance (from the day after the délai while never chased) up to today; a day is
+ *  `due` from the working day the relance is due again — red, time lost — and grey before. */
+export interface RetardDetail {
+  /** Working days since the latest relance (its day included), oldest first, today last. */
+  jours: { jour: string; du: boolean }[]
+  /** Our latest relance of this passed délai, null when never chased since. */
+  derniere: { le: string; par: string | null } | null
+  /** 'YYYY-MM-DD': the working day a relance is due (today or past = red), retardCalme's rule. */
+  prochaine: string
+}
+
+/** Pure: the days of the bar and the next chase day. `echeance` = the day the partner was
+ *  expected; `relances` = our relance days, sorted 'YYYY-MM-DD'. */
+export function joursRetard(echeance: string, relances: readonly string[], today: string): Pick<RetardDetail, 'jours' | 'prochaine'> {
+  const derniere = relances.filter((r) => r >= echeance).at(-1)
+  const prochaine = derniere ? plusOuvres(derniere, 1) : echeance
+  const jours: RetardDetail['jours'] = []
+  for (let d = derniere ?? plusOuvres(echeance, 1); d <= today && jours.length < 120; d = plusOuvres(d, 1)) {
+    jours.push({ jour: d, du: d >= prochaine })
+  }
+  return { jours, prochaine }
+}
+
+export async function retardDetail(idcommande: number, echeance: string, today: string, sql: Sql = mpsPg()): Promise<RetardDetail> {
+  const rows = await sql<{ le: Date; jour: string; par: string | null }[]>`
+    SELECT relance_le AS le, to_char(relance_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour, relance_par AS par
+    FROM relance_retard_sst
+    WHERE idcommande_sous_traitant = ${idcommande}
+    ORDER BY relance_le`
+  const depuis = rows.filter((r) => r.jour >= echeance)
+  const last = depuis.at(-1)
+  return {
+    ...joursRetard(echeance, depuis.map((r) => r.jour), today),
+    derniere: last ? { le: new Date(last.le).toISOString(), par: last.par } : null,
+  }
+}
+
 /** The relance e-mail left: the fact the cycle reads (retardCalme). Append-only. */
 export async function enregistrerRelanceRetard(opts: {
   idcommande: number

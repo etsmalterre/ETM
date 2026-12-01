@@ -101,7 +101,7 @@ import { correctionsRouleau } from '../lib/agents/flux-ennoblisseur/reception-bl
 import { attendUnDelai, contexteMailRelanceDelai, DELAI_PREMIERE_DEMANDE_J, DelaiRefuse, mailRelanceDelai, noterDelaiRecu, noterRelance, ouvresEntre, plusOuvres, repousserEcheance } from '../lib/delai-sst.js'
 import { contexteMailUrgence, demanderUrgence, GESTES_MAIL, joursReponseUrgence, leverUrgence, noterMailUrgence, noterReponseUrgence, refuserUrgence, refusUrgenceNouvelleLigne, texteMailUrgence, urgenceEnAttente, UrgenceRefusee, urgencesLignes, type UrgenceLigne } from '../lib/urgence-sst.js'
 import { fermetures } from '../lib/delais-standards.js'
-import { enregistrerRelanceRetard, mailRelanceRetard } from '../lib/relance-retard-sst.js'
+import { enregistrerRelanceRetard, retardDetail, mailRelanceRetard } from '../lib/relance-retard-sst.js'
 import { retardDeLaCommande } from '../lib/relance-groupee-sst.js'
 import { dateDeReference, enregistrerReportDelai, estUnReportDelai, lireReport, noterAvanceDelai, refusAvanceDelai, reportsDelaiParLigne, retardClientReports, retardDelai } from '../lib/report-delai-sst.js'
 import { ecrireMlNonFactures, validerSaisie } from '../lib/ml-non-factures.js'
@@ -2236,6 +2236,11 @@ commandesSousTraitantRouter.get('/:id', async (req: Request, res: Response) => {
     const etatTric = famille === 'tricotage' ? (await etatsTricotage([id])).get(id) ?? null : null
     const etatEnn = famille === 'ennoblissement' ? (await etatsEnnoblissement([id])).get(id) ?? null : null
     const phase: SstPhase = etatTric?.phase ?? etatEnn?.etape ?? await computePhase(id, Number(header.est_soldee) || 0)
+    // A passed délai the partner still holds: our latest relance of it and the day it is due again
+    // (lib/relance-retard-sst.ts), for « Prochaines étapes » and the line's délai corner.
+    const echeanceRetard = etatTric?.delaiDepasse
+      ?? (etatEnn && delaiDepasse(etatEnn, todayIso()) ? etatEnn.relance : null)
+    const relanceRetard = echeanceRetard ? await retardDetail(id, echeanceRetard, todayIso()) : null
     // Urgencies asked of the knitter or the dyer on its lines, answered or not (lib/urgence-sst.ts).
     const urgencesParLigne: Map<number, UrgenceLigne> = await urgencesLignes(fixedLignes.map((l) => ({
       id: Number(l.IDligne_commande_sous_traitant) || 0,
@@ -2394,6 +2399,7 @@ commandesSousTraitantRouter.get('/:id', async (req: Request, res: Response) => {
         tricotage: etapeTricotage(etatTric.commande, etatTric.phase, etatTric.faits, fermSst),
       } : {}),
       ...(etatEnn ? { cycle: cycleFields(etatEnn) } : {}),
+      relance_retard: relanceRetard,
       /** working days this sous-traitant gets to answer an urgency (lib/urgence-sst.ts) */
       urgence_reponse_jours: joursReponseUrgence(Number(header.IDsous_traitant) || 0),
       bon_envoye_at: bonEnvoyeAt,
