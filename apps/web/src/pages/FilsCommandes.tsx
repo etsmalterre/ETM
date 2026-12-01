@@ -54,6 +54,7 @@ import { SendEmailDialog } from '@/components/email/SendEmailDialog'
 import { MailMenuButton, type MailChoix } from '@/components/email/MailMenuButton'
 import { UrgenceChoix, UrgenceMail, URGENCE_VIDE, jjmmIso, urgenceSaisieManque, useGesteUrgence, type MailUrgence, type UrgenceLigne, type UrgenceSaisie } from '@/components/sst/Urgence'
 import { UrgenceIcon } from '@/components/sst/UrgenceIcon'
+import { ProchainesEtapesFil, type DocumentsFil, type EtapeCommandeFil } from '@/components/fils/ProchainesEtapesFil'
 import { cn } from '@/lib/utils'
 import { formatHfsqlDate, hfsqlDateToInput, inputDateToHfsql } from '@/lib/dates'
 import { fmtNum } from '@/lib/format'
@@ -81,7 +82,8 @@ interface CommandeListRow {
   urgente?: boolean
 }
 
-type NiveauUrgence = 'rouge' | 'ambre'
+/** Red only (Vincent 2026-12-01): nothing else is coloured. */
+type NiveauUrgence = 'rouge'
 
 // The order's stage once its yarn is received (API lib/cycle-commande-fil.ts):
 // terminée only when its organic lots are GOTS-certified and an invoice is
@@ -225,6 +227,10 @@ interface CommandeDetail {
   adresse_livraison: AdresseLite | null
   lignes: LigneCommande[]
   cycle: CycleCommande | null
+  /** where the yarn stands while awaited, when the supplier is ours to chase (API lib/delai-fil.ts) */
+  etape?: EtapeCommandeFil | null
+  /** « Attente doc »: what the supplier still owes us, when to ask again (API lib/documents-fil.ts) */
+  documents?: DocumentsFil | null
   /** for whom its yarn is held (API reservationsDeCommandeFil): on its lines or on the lots born from them */
   reservations?: ReservationCommande[]
 }
@@ -366,9 +372,8 @@ function CommandeEtapeBadge({ cycle, etat, className }: { cycle: CycleResume | n
 
 // Returns a delivery-urgency flag based on the earliest line delivery date.
 // 'late'  = today >= delivery date, OR no delivery date specified (red left edge)
-// 'soon'  = delivery date is within the next 3 days (amber left edge)
-// null    = not urgent, or commande is terminée
-function deliveryUrgency(earliestHfsql: string | null, etat: number | null): 'late' | 'soon' | null {
+// null    = not urgent, or commande is terminée (never amber, 2026-12-01)
+function deliveryUrgency(earliestHfsql: string | null, etat: number | null): 'late' | null {
   if (etat === 1) return null
   if (!earliestHfsql || !/^\d{8}$/.test(earliestHfsql)) return 'late'
   const y = Number(earliestHfsql.slice(0, 4))
@@ -380,7 +385,6 @@ function deliveryUrgency(earliestHfsql: string | null, etat: number | null): 'la
   today.setHours(0, 0, 0, 0)
   const diffDays = Math.round((target.getTime() - today.getTime()) / 86_400_000)
   if (diffDays <= 0) return 'late'
-  if (diffDays <= 3) return 'soon'
   return null
 }
 
@@ -424,7 +428,7 @@ export function FilsCommandes() {
   const [selectedId, setSelectedId] = useState<number | null>(linkedCommandeId)
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('en_cours')
-  const [urgenceOn, setUrgenceOn] = useState<Record<NiveauUrgence, boolean>>({ rouge: false, ambre: false })
+  const [urgenceOn, setUrgenceOn] = useState<Record<NiveauUrgence, boolean>>({ rouge: false })
   const [activeTags, setActiveTags] = useState<string[]>([])
   useEffect(() => {
     if (searchParams.has('commande')) {
@@ -439,6 +443,8 @@ export function FilsCommandes() {
   const [stockDrawerLineId, setStockDrawerLineId] = useState<number | null>(null)
   const [emailModalOpen, setEmailModalOpen] = useState(false)
   const [relanceUrgenceMail, setRelanceUrgenceMail] = useState<MailUrgence | null>(null)
+  // « Relancer la demande de délai » / « Relancer le délai dépassé »: the mail IS the relance.
+  const [relanceFilMail, setRelanceFilMail] = useState<{ quoi: 'delai' | 'retard' | 'docs'; articles: string; t: number } | null>(null)
   // Set by CreateCommandeDialog's onCreated; watched by an effect that flips
   // the screen into edit mode once the detail for the new commande loads.
   const [autoEditForId, setAutoEditForId] = useState<number | null>(null)
@@ -635,16 +641,15 @@ export function FilsCommandes() {
     )
   }, [commandes, searchQuery])
 
-  // Counter pills (mps_designer §41): rouge = to do now, ambre = can be done
-  // now — counted over the loaded list; a toggle disarms when its bucket
-  // empties (the pill hides at 0, an armed empty filter would strand the user).
-  const urgenceCounts = { rouge: 0, ambre: 0 }
+  // Counter pill (mps_designer §41): rouge = to do now, the only colour — counted over the loaded
+  // list; the toggle disarms when its bucket empties (the pill hides at 0, an armed empty filter
+  // would strand the user).
+  const urgenceCounts: Record<NiveauUrgence, number> = { rouge: 0 }
   for (const r of filtered) if (r.urgence) urgenceCounts[r.urgence.niveau] += 1
   const urgenceActive: Record<NiveauUrgence, boolean> = {
     rouge: urgenceOn.rouge && urgenceCounts.rouge > 0,
-    ambre: urgenceOn.ambre && urgenceCounts.ambre > 0,
   }
-  const urgenceRows = urgenceActive.rouge || urgenceActive.ambre
+  const urgenceRows = urgenceActive.rouge
     ? filtered.filter((r) => r.urgence && urgenceActive[r.urgence.niveau])
     : filtered
   // Stage tags in the search bar, counted over the loaded list WITHOUT the
@@ -709,6 +714,7 @@ export function FilsCommandes() {
             }}
             mails={detail ? mailsCommandeFil(detail, {
               bon: () => setEmailModalOpen(true),
+              relance: (quoi, articles) => setRelanceFilMail({ quoi, articles, t: Date.now() }),
               urgence: (ligneId, article) => setRelanceUrgenceMail({ ligneId, geste: 'relance', article, t: Date.now() }),
             }) : []}
           />
@@ -828,7 +834,29 @@ export function FilsCommandes() {
           loadDefaults={() => apiFetch(`/commandes-fil/${selectedId}/email-defaults`)}
           pdfUrl={`${API_URL}/commandes-fil/${selectedId}/pdf`}
           pdfAttachmentLabel={`commande-fournisseur-${selectedId}.pdf`}
-          onSend={(p) => postEmail(`${API_URL}/commandes-fil/${selectedId}/email`, p, { includeAttachPdf: true })}
+          onSend={async (p) => {
+            await postEmail(`${API_URL}/commandes-fil/${selectedId}/email`, p, { includeAttachPdf: true })
+            // The bon starts the supplier's délai clock (API lib/delai-fil.ts).
+            invalidateAll()
+          }}
+        />
+      )}
+
+      {selectedId !== null && relanceFilMail && (
+        <SendEmailDialog
+          open
+          onClose={() => setRelanceFilMail(null)}
+          title={relanceFilMail.quoi === 'delai' ? 'Relancer la demande de délai' : relanceFilMail.quoi === 'retard' ? 'Relancer le délai dépassé' : detail?.documents?.derniereDemande ? 'Relancer les documents' : 'Demander les documents'}
+          contextLabel={detail?.fournisseur_nom ?? undefined}
+          queryKey={['commande-fil-relance-email', selectedId, relanceFilMail.quoi, relanceFilMail.t]}
+          loadDefaults={() => apiFetch(`/commandes-fil/${selectedId}/relance/${relanceFilMail.quoi}/email-defaults?articles=${encodeURIComponent(relanceFilMail.articles)}`)}
+          pdfUrl={`${API_URL}/commandes-fil/${selectedId}/pdf`}
+          pdfAttachmentLabel={`commande-fournisseur-${selectedId}.pdf`}
+          onSend={async (p) => {
+            await postEmail(`${API_URL}/commandes-fil/${selectedId}/relance/${relanceFilMail.quoi}/email`, p, { includeAttachPdf: true })
+            // Calm again until the next chase day, here and in the list.
+            invalidateAll()
+          }}
         />
       )}
     </>
@@ -845,26 +873,14 @@ const URGENCE_CARD: Record<NiveauUrgence, { lisere: string; selected: string; ho
     hover: 'border-border hover:border-red-500/50',
     text: 'text-red-600',
   },
-  ambre: {
-    lisere: 'shadow-[inset_4px_0_0_0_rgb(245_158_11)]',
-    selected: 'border-amber-500 ring-1 ring-amber-500',
-    hover: 'border-border hover:border-amber-500/50',
-    text: 'text-amber-700',
-  },
 }
 
 const URGENCE_PILLS: Array<{ niveau: NiveauUrgence; title: string; on: string; off: string }> = [
   {
     niveau: 'rouge',
-    title: 'Commandes avec quelque chose à faire maintenant (livraison en retard, facture ou certificat à relancer)',
+    title: 'Commandes avec quelque chose à faire maintenant (délai ou documents à relancer, répartition à vérifier)',
     on: 'bg-red-500 text-white border-red-500 shadow-sm',
     off: 'bg-red-500/10 text-red-700 border-red-500/30 hover:bg-red-500/20',
-  },
-  {
-    niveau: 'ambre',
-    title: 'Commandes où quelque chose peut déjà être fait, sans urgence',
-    on: 'bg-amber-500 text-white border-amber-500 shadow-sm',
-    off: 'bg-amber-500/10 text-amber-800 border-amber-500/30 hover:bg-amber-500/20',
   },
 ]
 
@@ -1005,7 +1021,7 @@ function CommandeList({
         ) : rows.map((row) => {
           const isSelected = selectedId === row.IDcommande_fil
           // Neutral by default (mps_designer §41): the liseré says there is
-          // something to do — rouge now, ambre possible now (API urgenceCommandeFil).
+          // something to do now (API urgenceCommandeFil, red only).
           const u = row.urgence ? URGENCE_CARD[row.urgence.niveau] : null
           return (
             <div
@@ -1452,7 +1468,7 @@ function LineCard({
             value={
               <span className="inline-flex items-center gap-1.5">
                 {sirene}
-                <span className={cn(SOULIGNE_INFO, lineUrgency === 'late' ? 'text-red-600' : lineUrgency === 'soon' ? 'text-amber-600' : undefined)}>
+                <span className={cn(SOULIGNE_INFO, lineUrgency === 'late' ? 'text-red-600' : undefined)}>
                   {formatHfsqlDate(line.date_livraison)}
                 </span>
               </span>
@@ -1811,22 +1827,56 @@ function StockLotRow({
 }
 
 /** Every e-mail a yarn order can send now, from its ONE header mail button (mps_designer §42): the bon
- *  de commande, always; « Relancer la demande d'urgence » for each line whose urgency awaits the
- *  supplier's answer (red once that answer is overdue — sending the mail IS the relance). */
+ *  de commande, always; « Relancer la demande de délai » while a line still to receive has no date;
+ *  « Relancer le délai dépassé » once the earliest date has passed with the yarn not in (every working
+ *  day until a new date comes); « Relancer la demande d'urgence » for each line whose urgency awaits the
+ *  supplier's answer. Red = the chase day has come (the API's step, API lib/delai-fil.ts) — sending the
+ *  mail IS the relance. */
 function mailsCommandeFil(commande: CommandeDetail, ouvrir: {
   bon: () => void
+  relance: (quoi: 'delai' | 'retard' | 'docs', articles: string) => void
   urgence: (ligneId: number, article: string) => void
 }): MailChoix[] {
   const mails: MailChoix[] = [{ key: 'bon', label: 'Envoyer le bon de commande', icon: FileText, onSelect: ouvrir.bon }]
+  const article = (l: LigneCommande) => [l.ref_fil, l.colori_reference].filter(Boolean).join(' - ')
+  const ouvertes = commande.lignes.filter((l) => l.etat !== 1)
+  const etape = commande.etat === 1 ? null : commande.etape
+  if (etape?.delai) {
+    const sansDate = ouvertes.filter((l) => !l.date_livraison && !(l.urgence && l.urgence.etat !== 'repondue'))
+    mails.push({
+      key: 'relance_delai', label: 'Relancer la demande de délai', icon: BellRing,
+      niveau: etape.delai.aRelancer ? 'rouge' : null,
+      onSelect: () => ouvrir.relance('delai', [...new Set(sansDate.map(article))].join(', ')),
+    })
+  }
+  if (etape?.livraison?.depassee) {
+    const jour = etape.livraison.date.replace(/-/g, '')
+    const enRetard = ouvertes.filter((l) => !!l.date_livraison && l.date_livraison.replace(/-/g, '').slice(0, 8) <= jour)
+    mails.push({
+      key: 'relance_retard', label: 'Relancer le délai dépassé', icon: BellRing,
+      // Chased today: calm, the mail stays offered.
+      niveau: etape.livraison.relanceeAujourdhui ? null : 'rouge',
+      onSelect: () => ouvrir.relance('retard', [...new Set(enRetard.map(article))].join(', ')),
+    })
+  }
+  // « Attente doc »: the GOTS certificates (and the invoice after 15 days) asked in one mail.
+  const docs = commande.documents
+  if (docs && (docs.certificats > 0 || docs.facture)) {
+    mails.push({
+      key: 'demande_docs', label: docs.derniereDemande ? 'Relancer les documents' : 'Demander les documents', icon: BellRing,
+      niveau: docs.aDemander ? 'rouge' : null,
+      onSelect: () => ouvrir.relance('docs', ''),
+    })
+  }
   const urgentes = commande.lignes.filter((l) => l.urgence && l.urgence.etat !== 'repondue')
   for (const l of urgentes) {
-    const article = [l.ref_fil, l.colori_reference].filter(Boolean).join(' - ')
+    const nom = article(l)
     mails.push({
       key: `relance_urgence_${l.IDref_fil_commande}`,
-      label: `Relancer la demande d’urgence${urgentes.length > 1 ? ` · ${article}` : ''}`,
+      label: `Relancer la demande d’urgence${urgentes.length > 1 ? ` · ${nom}` : ''}`,
       icon: BellRing,
       niveau: l.urgence?.etat === 'a_relancer' ? 'rouge' : null,
-      onSelect: () => ouvrir.urgence(l.IDref_fil_commande, article),
+      onSelect: () => ouvrir.urgence(l.IDref_fil_commande, nom),
     })
   }
   return mails
@@ -2840,7 +2890,9 @@ function InfoTab({
 }) {
   return (
     <div className="space-y-3">
-      {/* What the order still needs before it is terminée, first (Vincent 2026-12-01). */}
+      {/* Where the yarn stands while awaited, and when to chase the supplier (Vincent 2026-12-01). */}
+      <ProchainesEtapesFil etape={commande.etat !== 1 ? commande.etape : null} documents={commande.documents} />
+      {/* What the order still needs before it is terminée (Vincent 2026-12-01). */}
       {commande.cycle && <SuiviCard cycle={commande.cycle} etat={commande.etat} />}
       {/* Metadata card */}
       <div className={cn('p-3 rounded-lg border bg-card shadow-sm space-y-2', isEditing && editSectionClass)}>
@@ -3146,7 +3198,7 @@ function SuiviCard({ cycle, etat }: { cycle: CycleCommande; etat: number | null 
         <span className="flex items-center gap-1.5 text-sm">
           <ReceiptText className="h-3.5 w-3.5 text-muted-foreground" />Factures
         </span>
-        <span className={cn('text-xs', factureOk ? 'text-green-700' : etat === 1 ? 'text-amber-700 font-medium' : 'text-muted-foreground')}>
+        <span className={cn('text-xs', factureOk ? 'text-green-700' : 'text-muted-foreground')}>
           {factures}
         </span>
       </div>

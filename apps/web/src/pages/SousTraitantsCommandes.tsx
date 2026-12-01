@@ -771,7 +771,6 @@ function deliveryUrgency(earliestHfsql: string | null, est_soldee: number | null
   today.setHours(0, 0, 0, 0)
   const diffDays = Math.round((target.getTime() - today.getTime()) / 86_400_000)
   if (diffDays <= 0) return 'late'
-  if (diffDays <= 3) return 'soon'
   return null
 }
 
@@ -805,9 +804,8 @@ function addWorkingDays(base: Date, n: number): Date {
 }
 
 /** Urgency frame for commandes in `attente_delai`, anchored on the
- *  `date_notif` relance date: red on the relance day and after, amber on
- *  the last working day before it (so a Monday relance turns the card
- *  amber on Friday, not over the weekend), no frame earlier. When
+ *  `date_notif` relance date: red on the relance day and after, no frame
+ *  earlier (never amber, Vincent 2026-12-01). When
  *  `date_notif` is unset (legacy commandes), the relance date falls back
  *  to the bon de commande send date + 3 working days. Returns null when
  *  neither anchor is known.
@@ -838,7 +836,6 @@ function attenteDelaiUrgency(
   const today = new Date()
   today.setHours(0, 0, 0, 0)
   if (notif.getTime() <= today.getTime()) return 'late'
-  if (notif.getTime() <= addWorkingDays(today, 1).getTime()) return 'soon'
   return null
 }
 
@@ -944,8 +941,8 @@ export function SousTraitantsCommandes({ famille }: { famille: SstFamille }) {
   // `attente_delai`; the loaded rows are then further pruned client-side to
   // match the selected urgency bucket(s).
   const [urgencyLateOn, setUrgencyLateOn] = useState(false)
-  const [urgencySoonOn, setUrgencySoonOn] = useState(false)
-  const urgencyFilterActive = urgencyLateOn || urgencySoonOn
+  // Red only (Vincent 2026-12-01): one counter pill, no amber.
+  const urgencyFilterActive = urgencyLateOn
   // Search-bar tag (a phase, or a lot step on Ennoblissement): one at a time.
   const [activeTags, setActiveTags] = useState<string[]>([])
   const [isEditing, setIsEditing] = useState(false)
@@ -1009,7 +1006,7 @@ export function SousTraitantsCommandes({ famille }: { famille: SstFamille }) {
   // selected — `terminee` + urgency yields nothing, which the
   // pill/toggle-bar cross-clear UX prevents.
   const urgencyQuery = urgencyFilterActive
-    ? `&urgency_in=${[urgencyLateOn ? 'late' : '', urgencySoonOn ? 'soon' : ''].filter(Boolean).join(',')}`
+    ? '&urgency_in=late'
     : ''
   const {
     data: commandesPages,
@@ -1276,7 +1273,6 @@ export function SousTraitantsCommandes({ famille }: { famille: SstFamille }) {
       // délai bucket is by definition open work, so the two would conflict.
       if (s === 'terminee') {
         setUrgencyLateOn(false)
-        setUrgencySoonOn(false)
       }
     })
   }, [guard])
@@ -1287,10 +1283,6 @@ export function SousTraitantsCommandes({ famille }: { famille: SstFamille }) {
   const handleToggleUrgencyLate = useCallback(() => {
     if (statusFilter === 'terminee') setStatusFilter('open')
     setUrgencyLateOn((v) => !v)
-  }, [statusFilter])
-  const handleToggleUrgencySoon = useCallback(() => {
-    if (statusFilter === 'terminee') setStatusFilter('open')
-    setUrgencySoonOn((v) => !v)
   }, [statusFilter])
 
   // Server-side search now does the heavy lifting (debounced 200 ms, hits
@@ -1328,11 +1320,8 @@ export function SousTraitantsCommandes({ famille }: { famille: SstFamille }) {
             statusFilter={statusFilter}
             onStatusFilterChange={handleStatusFilterChange}
             attenteDelaiLate={urgencyCounts?.late ?? 0}
-            attenteDelaiSoon={urgencyCounts?.soon ?? 0}
             urgencyLateOn={urgencyLateOn}
-            urgencySoonOn={urgencySoonOn}
             onToggleUrgencyLate={handleToggleUrgencyLate}
-            onToggleUrgencySoon={handleToggleUrgencySoon}
             onNew={() => setCreateOpen(true)}
             isEditing={isEditing}
             hasNextPage={!!hasNextPage}
@@ -1517,9 +1506,9 @@ function CommandeList({
   searchQuery, onSearchChange,
   tags, activeTags, onActiveTagsChange,
   statusFilter, onStatusFilterChange,
-  attenteDelaiLate, attenteDelaiSoon,
-  urgencyLateOn, urgencySoonOn,
-  onToggleUrgencyLate, onToggleUrgencySoon,
+  attenteDelaiLate,
+  urgencyLateOn,
+  onToggleUrgencyLate,
   onNew, isEditing,
   hasNextPage, onLoadMore, isFetchingNextPage,
 }: {
@@ -1540,12 +1529,8 @@ function CommandeList({
   /** Count of open `attente_delai` commandes whose bon de commande was
    *  sent 3+ days ago — shown as the red pill in the header. 0 hides it. */
   attenteDelaiLate: number
-  /** Same but the 2-days-ago bucket — shown as the amber pill. */
-  attenteDelaiSoon: number
   urgencyLateOn: boolean
-  urgencySoonOn: boolean
   onToggleUrgencyLate: () => void
-  onToggleUrgencySoon: () => void
   onNew: () => void
   isEditing: boolean
   /** True while the backend has more rows behind the current cursor. */
@@ -1607,21 +1592,6 @@ function CommandeList({
               )}
             >
               {attenteDelaiLate}
-            </button>
-          )}
-          {attenteDelaiSoon > 0 && (
-            <button
-              type="button"
-              onClick={onToggleUrgencySoon}
-              aria-pressed={urgencySoonOn}
-              className={cn(
-                'h-7 min-w-[1.75rem] px-1.5 inline-flex items-center justify-center rounded-md text-xs font-semibold tabular-nums border transition-colors flex-shrink-0',
-                urgencySoonOn
-                  ? 'bg-amber-500 text-white border-amber-500 shadow-sm'
-                  : 'bg-amber-500/10 text-amber-800 border-amber-500/30 hover:bg-amber-500/20'
-              )}
-            >
-              {attenteDelaiSoon}
             </button>
           )}
         </div>
@@ -7606,14 +7576,14 @@ function AttenteDelaiBloc({ commandeId, delai, niveau, relance, qui, deQui, disa
 
 /** One open lot of the Prochaines étapes card: its step, and where it stands in the
  *  days the step gets — the Suivi lots card's segments and thresholds (« en contrôle »
- *  = 5 working days from the reception; red once used up, amber on the last one),
+ *  = 5 working days from the reception; red once used up — never amber here, 2026-12-01),
  *  so the lot reads the same here and where it is handled. No clock (en reprise,
  *  reteinture) = the pill alone. */
 function LotEnCours({ lot: l }: { lot: LotCycle }) {
   const jours = l.jours ?? null
   const delai = l.delai ?? null
   const mesure = jours !== null && delai !== null && delai > 0
-  const niveau = !mesure ? null : jours >= delai ? 'rouge' : jours >= delai - 1 ? 'ambre' : null
+  const niveau = mesure && jours >= delai ? 'rouge' : null
   const retard = mesure ? jours - delai : 0
   const qui = l.main === 'nous' ? null : l.main === 'client' ? 'le client' : 'l’ennoblisseur'
   return (
@@ -7629,7 +7599,7 @@ function LotEnCours({ lot: l }: { lot: LotCycle }) {
         <EtapeLotPill etape={l.etape} />
         {mesure && (
           <span className="ml-auto flex-shrink-0 text-xs tabular-nums text-muted-foreground">
-            <span className={cn('text-sm font-bold', niveau === 'rouge' ? 'text-red-600' : niveau === 'ambre' ? 'text-amber-600' : 'text-foreground')}>{jours} j</span>
+            <span className={cn('text-sm font-bold', niveau === 'rouge' ? 'text-red-600' : 'text-foreground')}>{jours} j</span>
             {' '}sur {delai}
           </span>
         )}
@@ -7640,16 +7610,14 @@ function LotEnCours({ lot: l }: { lot: LotCycle }) {
             {Array.from({ length: delai }, (_, i) => (
               <div key={i} className={cn(
                 'h-1.5 flex-1 rounded-full',
-                i >= jours ? 'bg-zinc-200' : niveau === 'rouge' ? 'bg-red-500' : niveau === 'ambre' ? 'bg-amber-500'
+                i >= jours ? 'bg-zinc-200' : niveau === 'rouge' ? 'bg-red-500'
                   : l.main === 'client' ? 'bg-violet-500' : 'bg-sky-500',
               )} />
             ))}
           </div>
           {niveau && (
-            <p className={cn('mt-1 text-xs font-medium', niveau === 'rouge' ? 'text-red-700' : 'text-amber-700')}>
-              {niveau === 'ambre'
-                ? `Dernier jour demain : ${qui ? `relancer ${qui}` : 'à traiter'}`
-                : `${qui ? `Relancer ${qui}` : 'À traiter'}${retard > 0 ? ` : ${retard} j de retard` : ' aujourd’hui'}`}
+            <p className="mt-1 text-xs font-medium text-red-700">
+              {`${qui ? `Relancer ${qui}` : 'À traiter'}${retard > 0 ? ` : ${retard} j de retard` : ' aujourd’hui'}`}
             </p>
           )}
         </>

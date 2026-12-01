@@ -14,7 +14,11 @@ import { userCanOpenScreen, userHasPermission } from '../lib/permissions.js'
 import { isEffectiveAdmin } from '../lib/auth.js'
 import { nomUtilisateur } from '../lib/stock-fini-mesures.js'
 import { aujourdhuiParis, clotureForceeActive, cyclesCommandesFil, journaliserCloture, TYPE_DOC_CERTIFICAT_GOTS, urgenceCommandeFil, type CycleCommandeFil } from '../lib/cycle-commande-fil.js'
-import { GESTES_MAIL, UrgenceRefusee, urgenceDemandee, type UrgenceLigne } from '../lib/urgence-sst.js'
+import { GESTES_MAIL, UrgenceRefusee, enAttenteDeReponse, urgenceDemandee, type UrgenceLigne } from '../lib/urgence-sst.js'
+import { etapeCommandeFil, lireMailsCommandesFil, noterMailCommandeFil, type EtapeCommandeFil, type FaitsMailFil } from '../lib/delai-fil.js'
+import { documentsCommandeFil, mailDemandeDocuments } from '../lib/documents-fil.js'
+import { mailRelanceDelai } from '../lib/delai-sst.js'
+import { mailRelanceRetard } from '../lib/relance-retard-sst.js'
 import {
   cloreUrgenceFil, contexteMailUrgenceFil, demanderUrgenceFil, noterMailUrgenceFil, noterReponseUrgenceFil,
   texteMailUrgenceFil, urgenceFilEnAttente, urgencesLignesFil,
@@ -264,6 +268,38 @@ function resumeCycle(c: CycleCommandeFil) {
   return { ...rest, lots_bio: lots_bio.length }
 }
 
+/** 'YYYYMMDD' / 'YYYY-MM-DD' → 'YYYY-MM-DD', '' / null → null. */
+function isoDate(v: unknown): string | null {
+  const d = dateStr(v)
+  return d ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}` : null
+}
+
+/** Where each order whose yarn is awaited stands, and when its supplier is ours to chase
+ *  (lib/delai-fil.ts): ONE builder for the list's colour and the detail's « Prochaines étapes ».
+ *  An order received (etat 1) has no step. */
+async function etapesCommandes(
+  commandes: ReadonlyArray<{ id: number; etat: number; date_commande: unknown }>,
+  lignes: ReadonlyArray<{ id: number; cmd: number; date_livraison: unknown; etat: number }>,
+  urgences: Map<number, UrgenceLigne>, today: string,
+  /** The orders' mails, when the caller read them already. */
+  mails?: Map<number, FaitsMailFil>,
+): Promise<Map<number, EtapeCommandeFil | null>> {
+  const ouvertes = commandes.filter((c) => c.etat !== 1)
+  const faits = mails ?? await lireMailsCommandesFil(ouvertes.map((c) => c.id))
+  const parCommande = new Map<number, Array<{ delai: string | null; urgenceEnAttente: boolean }>>()
+  for (const l of lignes) {
+    if (l.etat === 1) continue
+    const arr = parCommande.get(l.cmd) ?? []
+    arr.push({ delai: isoDate(l.date_livraison), urgenceEnAttente: enAttenteDeReponse(urgences.get(l.id) ?? null) })
+    parCommande.set(l.cmd, arr)
+  }
+  const out = new Map<number, EtapeCommandeFil | null>()
+  for (const c of ouvertes) {
+    out.set(c.id, etapeCommandeFil({ dateCommande: isoDate(c.date_commande), faits: faits.get(c.id)!, lignes: parCommande.get(c.id) ?? [] }, today))
+  }
+  return out
+}
+
 /** Every yarn order with its stage and what there is to do (`urgence`): ONE reader for the list and for
  *  the red tasks of the notification centre (commandesFilRouges). `fournisseur` narrows to one supplier. */
 async function commandesFilAvecUrgence(fournisseurFilter: number = NaN) {
@@ -298,6 +334,8 @@ async function commandesFilAvecUrgence(fournisseurFilter: number = NaN) {
     const totalsMap = new Map<number, { total_kg: number; total_eur: number; nb_lignes: number; earliest_delivery: string | null }>()
     // The urgencies asked of the supplier on the lines still to receive (lib/urgence-fil.ts).
     const urgencesParCommande = new Map<number, UrgenceLigne[]>()
+    let toutesLignes: any[] = []
+    let urgencesLignes = new Map<number, UrgenceLigne>()
     if (ids.length > 0) {
       const lignes = await query<any>(
         `SELECT IDref_fil_commande, IDcommande_fil, quantite, prix_unitaire, date_livraison, etat FROM ref_fil_commande WHERE IDcommande_fil IN (${ids.join(',')})`
@@ -305,6 +343,8 @@ async function commandesFilAvecUrgence(fournisseurFilter: number = NaN) {
       const urgences = await urgencesLignesFil(lignes
         .filter((l: any) => Number(l.etat) !== 1)
         .map((l: any) => ({ id: Number(l.IDref_fil_commande) || 0, delai: typeof l.date_livraison === 'string' ? l.date_livraison : null })))
+      toutesLignes = lignes
+      urgencesLignes = urgences
       for (const l of lignes) {
         const u = urgences.get(Number(l.IDref_fil_commande))
         if (u) urgencesParCommande.set(Number(l.IDcommande_fil), [...(urgencesParCommande.get(Number(l.IDcommande_fil)) ?? []), u])
@@ -333,6 +373,12 @@ async function commandesFilAvecUrgence(fournisseurFilter: number = NaN) {
     // Stage + what is missing (certificat GOTS, facture) per commande.
     const cycles = await cyclesCommandesFil(ids.map(Number))
     const today = aujourdhuiParis()
+    const mails = await lireMailsCommandesFil(ids.map(Number))
+    const etapes = await etapesCommandes(
+      fixedWithFournisseurNom.map((c: any) => ({ id: Number(c.IDcommande_fil), etat: Number(c.etat) || 0, date_commande: c.date_commande })),
+      toutesLignes.map((l: any) => ({ id: Number(l.IDref_fil_commande) || 0, cmd: Number(l.IDcommande_fil), date_livraison: l.date_livraison, etat: Number(l.etat) || 0 })),
+      urgencesLignes, today, mails,
+    )
 
     return fixedWithFournisseurNom
       .map((c: any) => {
@@ -343,8 +389,9 @@ async function commandesFilAvecUrgence(fournisseurFilter: number = NaN) {
         return {
           ...c, ...totals,
           cycle: cycle ? resumeCycle(cycle) : null,
-          // rouge = to do now, ambre = can be done now (lib/cycle-commande-fil.ts)
-          urgence: cycle ? urgenceCommandeFil(cycle, totals.earliest_delivery, today, urgenceDemandee(urgences, today)) : null,
+          // rouge = to do now, nothing else coloured (lib/cycle-commande-fil.ts)
+          urgence: cycle ? urgenceCommandeFil(cycle, today, urgenceDemandee(urgences, today), etapes.get(Number(c.IDcommande_fil)) ?? null,
+            mails.get(Number(c.IDcommande_fil))?.demandesDocs ?? []) : null,
           /** a line still to receive was asked « en urgence » (answered or not): the card's siren */
           urgente: urgences.length > 0,
         }
@@ -467,6 +514,9 @@ commandesFilRouter.get('/:id', async (req: Request, res: Response) => {
       urgencesLignesFil((fixedLignes as any[]).map((l) => ({ id: Number(l.IDref_fil_commande) || 0, delai: typeof l.date_livraison === 'string' ? l.date_livraison : null }))),
     ])
     const today = aujourdhuiParis().replace(/-/g, '')
+    const [cycle, mailsDetail] = await Promise.all([
+      cyclesCommandesFil([id]).then((m) => m.get(id) ?? null), lireMailsCommandesFil([id]),
+    ])
     const lignesWithLinked = (fixedLignes as any[]).map((l) => {
       const lid = Number(l.IDref_fil_commande)
       const agg = linkedMap.get(lid) ?? { nb_lots_lies: 0, total_kg_lie: 0 }
@@ -494,7 +544,15 @@ commandesFilRouter.get('/:id', async (req: Request, res: Response) => {
       adresse_facturation: fixedAdresseFact[0] ?? null,
       adresse_livraison: fixedAdresseLiv[0] ?? null,
       lignes: lignesWithLinked,
-      cycle: (await cyclesCommandesFil([id])).get(id) ?? null,
+      cycle,
+      // What « Attente doc » asks of the supplier, and when to chase it (lib/documents-fil.ts).
+      documents: cycle ? documentsCommandeFil(cycle, mailsDetail.get(id)?.demandesDocs ?? [], aujourdhuiParis()) : null,
+      // Where the yarn stands, when the supplier is ours to chase (lib/delai-fil.ts): « Prochaines étapes ».
+      etape: (await etapesCommandes(
+        [{ id, etat: Number(header.etat) || 0, date_commande: header.date_commande }],
+        (fixedLignes as any[]).map((l) => ({ id: Number(l.IDref_fil_commande) || 0, cmd: id, date_livraison: l.date_livraison, etat: Number(l.etat) || 0 })),
+        urgences, aujourdhuiParis(), mailsDetail,
+      )).get(id) ?? null,
       // For whom its yarn is held: on its lines (to receive) and on the lots born from them.
       reservations: await reservationsAvecArticle(lineIds),
     })
@@ -852,6 +910,11 @@ commandesFilRouter.post('/:id/email', async (req: Request, res: Response) => {
       body: parsed.data.body,
       attachments: attachments.length > 0 ? attachments : undefined,
     })
+    // The bon left: the supplier's délai is asked from its first send (lib/delai-fil.ts).
+    await noterMailCommandeFil({
+      idcommande: id, type: 'bon', destinataires: [...parsed.data.to, ...(parsed.data.cc ?? [])],
+      par: { id: req.userId, nom: await nomUtilisateur(req.userId) },
+    })
 
     res.json({ ok: true, messageId })
   } catch (err) {
@@ -1158,6 +1221,124 @@ commandesFilRouter.put('/lignes/:lineId', async (req: Request, res: Response) =>
   } catch (err) {
     console.error('Error updating ref_fil_commande:', err)
     res.status(500).json({ error: 'Internal server error' })
+  }
+})
+
+// ── Relances of the supplier (lib/delai-fil.ts, Vincent 2026-12-01) ──
+//
+// The relance IS its mail, sent from the order's header mail button (as on Sous-traitants):
+//   GET  /:id/relance/:quoi/email-defaults?articles=…   quoi = delai | retard
+//   POST /:id/relance/:quoi/email
+// « delai »: a line still to receive has no date (the supplier owes it). « retard »: the earliest
+// date has passed with the yarn not in — may leave every working day until a new date comes.
+// Both are checked BEFORE the mail leaves: an answer come meanwhile needs no relance.
+const QUOI_RELANCE = z.enum(['delai', 'retard', 'docs'])
+const MESSAGE_RELANCE: Record<z.infer<typeof QUOI_RELANCE>, string> = {
+  delai: 'Cette commande n’attend plus de délai.',
+  retard: 'Cette commande n’a pas de date de livraison dépassée.',
+  docs: 'Cette commande n’attend aucun document du fournisseur.',
+}
+const TYPE_MAIL_RELANCE = { delai: 'relance_delai', retard: 'relance_retard', docs: 'demande_docs' } as const
+
+/** The order's step today, null when unknown or received. */
+async function etapeDeLaCommande(id: number): Promise<{ etape: EtapeCommandeFil | null; dateCommande: string | null; documents: ReturnType<typeof documentsCommandeFil> } | null> {
+  const [h] = await query<any>(`SELECT IDcommande_fil, date_commande, etat FROM commande_fil WHERE IDcommande_fil = ${id}`)
+  if (!h) return null
+  const lignes = await query<any>(`SELECT IDref_fil_commande, date_livraison, etat FROM ref_fil_commande WHERE IDcommande_fil = ${id}`)
+  const urgences = await urgencesLignesFil(lignes.map((l: any) => ({ id: Number(l.IDref_fil_commande) || 0, delai: typeof l.date_livraison === 'string' ? l.date_livraison : null })))
+  const etapes = await etapesCommandes(
+    [{ id, etat: Number(h.etat) || 0, date_commande: h.date_commande }],
+    lignes.map((l: any) => ({ id: Number(l.IDref_fil_commande) || 0, cmd: id, date_livraison: l.date_livraison, etat: Number(l.etat) || 0 })),
+    urgences, aujourdhuiParis(),
+  )
+  const cycle = (await cyclesCommandesFil([id])).get(id) ?? null
+  const mails = await lireMailsCommandesFil([id])
+  const documents = cycle ? documentsCommandeFil(cycle, mails.get(id)?.demandesDocs ?? [], aujourdhuiParis()) : null
+  return { etape: etapes.get(id) ?? null, dateCommande: isoDate(h.date_commande), documents }
+}
+
+function relanceOuverte(quoi: z.infer<typeof QUOI_RELANCE>, ctx: { etape: EtapeCommandeFil | null; documents: ReturnType<typeof documentsCommandeFil> }): boolean {
+  if (quoi === 'docs') return !!ctx.documents && (ctx.documents.certificats > 0 || ctx.documents.facture)
+  return quoi === 'delai' ? !!ctx.etape?.delai : !!ctx.etape?.livraison?.depassee
+}
+
+/** The lots without a certificate, by the supplier's own number when known (what it can look up). */
+async function lotsSansCertificat(id: number): Promise<string[]> {
+  const cycle = (await cyclesCommandesFil([id])).get(id)
+  const ids = (cycle?.lots_bio ?? []).filter((l) => !l.certifie).map((l) => l.IDstock_fil)
+  if (ids.length === 0) return []
+  const rows = await query<any>(`SELECT IDstock_fil, lot, lot_frs FROM stock_fil WHERE IDstock_fil IN (${ids.join(',')})`)
+  return rows.map((r: any) => String(r.lot_frs ?? '').trim() || String(r.lot ?? '').trim()).filter(Boolean).sort()
+}
+
+commandesFilRouter.get('/:id/relance/:quoi/email-defaults', async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params.id, 10)
+    const quoi = QUOI_RELANCE.safeParse(req.params.quoi)
+    if (isNaN(id) || !quoi.success) { res.status(400).json({ error: 'Invalid request' }); return }
+    const [defaults, ctx] = await Promise.all([buildEmailDefaults(id), etapeDeLaCommande(id)])
+    if (!defaults || !ctx) { res.status(404).json({ error: 'Commande not found' }); return }
+    if (!relanceOuverte(quoi.data, ctx)) { res.status(409).json({ error: 'pas_a_relancer', message: MESSAGE_RELANCE[quoi.data] }); return }
+    const articles = typeof req.query.articles === 'string' ? req.query.articles.trim().slice(0, 400) || null : null
+    const recuLe = (await cyclesCommandesFil([id])).get(id)?.premiere_reception?.slice(0, 10) ?? null
+    const texte = quoi.data === 'docs'
+      ? mailDemandeDocuments({
+        numero: id, commandeLe: ctx.dateCommande, recuLe, lots: ctx.documents!.certificats > 0 ? await lotsSansCertificat(id) : [],
+        facture: ctx.documents!.facture, derniereDemande: ctx.documents!.derniereDemande,
+      })
+      : quoi.data === 'delai'
+      ? mailRelanceDelai({ numero: id, articles, commandeLe: ctx.dateCommande, derniereRelance: ctx.etape!.delai!.derniereRelance })
+      : mailRelanceRetard({ numero: id, articles, delai: ctx.etape!.livraison!.date, derniereRelance: ctx.etape!.livraison!.derniereRelance })
+    res.json({ recipients: defaults.recipients, fournisseurNom: defaults.fournisseurNom, numero: defaults.numero, ...texte })
+  } catch (err) {
+    console.error('Error building yarn relance email defaults:', err)
+    res.status(500).json({ error: 'Internal server error' })
+  }
+})
+
+commandesFilRouter.post('/:id/relance/:quoi/email', async (req: Request, res: Response) => {
+  try {
+    if (req.userId === undefined) { res.status(401).json({ error: 'not authenticated' }); return }
+    const id = parseInt(req.params.id, 10)
+    const quoi = QUOI_RELANCE.safeParse(req.params.quoi)
+    if (isNaN(id) || !quoi.success) { res.status(400).json({ error: 'Invalid request' }); return }
+    const parsed = emailBody.extend({ dev_skip_send: z.boolean().optional() }).safeParse(req.body)
+    if (!parsed.success) { res.status(400).json({ error: 'Validation failed', details: parsed.error.issues }); return }
+    const ctx = await etapeDeLaCommande(id)
+    if (!ctx) { res.status(404).json({ error: 'Commande not found' }); return }
+    if (!relanceOuverte(quoi.data, ctx)) { res.status(409).json({ error: 'pas_a_relancer', message: MESSAGE_RELANCE[quoi.data] }); return }
+
+    // Dev-only fake send: everything but Gmail.
+    if (parsed.data.dev_skip_send === true && ALLOW_DEV_SKIP_SEND) {
+      console.log(`[dev-skip-send] relance ${quoi.data} commande_fil #${id} — fake send to ${parsed.data.to.join(', ')}`)
+    } else {
+      const exp = await expediteurDe(req.userId)
+      if (!exp) { res.status(400).json({ error: 'no_sender_email', message: MESSAGE_SANS_ADRESSE }); return }
+      const attachments: Array<{ filename: string; content: Buffer; contentType: string }> = []
+      if (parsed.data.attach_pdf !== false) {
+        const data = await buildCommandePdfData(id)
+        if (!data) { res.status(404).json({ error: 'Commande not found' }); return }
+        attachments.push({ filename: `commande-fournisseur-${data.numero}.pdf`, content: await renderCommandePdfBuffer(data), contentType: 'application/pdf' })
+      }
+      for (const a of parsed.data.extra_attachments ?? []) {
+        attachments.push({ filename: a.filename, content: Buffer.from(a.content_base64, 'base64'), contentType: a.content_type })
+      }
+      await sendMail({
+        ...exp, to: parsed.data.to, cc: parsed.data.cc, bcc: parsed.data.bcc,
+        subject: parsed.data.subject, body: parsed.data.body,
+        attachments: attachments.length > 0 ? attachments : undefined,
+      })
+    }
+    // The mail left: it is the relance the step reads.
+    await noterMailCommandeFil({
+      idcommande: id, type: TYPE_MAIL_RELANCE[quoi.data],
+      destinataires: [...parsed.data.to, ...(parsed.data.cc ?? [])],
+      par: { id: req.userId, nom: await nomUtilisateur(req.userId) },
+    })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('Error sending yarn relance:', err)
+    res.status(500).json({ error: 'send_failed', message: err instanceof Error ? err.message : 'Erreur d’envoi' })
   }
 })
 

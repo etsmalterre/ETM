@@ -87,56 +87,37 @@ describe('lotCertifie', () => {
   })
 })
 
-describe('urgenceCommandeFil', () => {
+describe('urgenceCommandeFil — red only (2026-12-01)', () => {
   const today = '2026-10-13'
-  const lot = (date: string, certifie = false) => ({ IDstock_fil: 1, lot: 'A', certifie, date_entree: date })
+  const enCours = cycleCommandeFil({ ...recue, etat: 0 })
+  const livraison = (date: string, relancee = false) => ({
+    delai: null, lignesPressees: 0,
+    livraison: { date, joursTotal: 5, joursEcoules: 5, joursRestants: 0, depassee: date <= today, relanceeAujourdhui: relancee, derniereRelance: null, lignes: 1 },
+  })
 
   it('a terminée order is neutral', () => {
-    expect(urgenceCommandeFil(cycleCommandeFil(recue), null, today)).toBeNull()
+    expect(urgenceCommandeFil(cycleCommandeFil(recue), today, null, null, [])).toBeNull()
   })
 
-  it('yarn awaited: late or undated = rouge, within 3 days = ambre, later = neutral', () => {
-    const c = cycleCommandeFil({ ...recue, etat: 0 })
-    expect(urgenceCommandeFil(c, null, today)?.niveau).toBe('rouge')
-    expect(urgenceCommandeFil(c, '20261013', today)).toEqual({ niveau: 'rouge', raison: 'Livraison en retard · 13/10' })
-    expect(urgenceCommandeFil(c, '20261016', today)?.niveau).toBe('ambre')
-    expect(urgenceCommandeFil(c, '20261017', today)).toBeNull()
+  it('yarn awaited: red once the date has passed and nobody chased today, never amber before', () => {
+    expect(urgenceCommandeFil(enCours, today, null, livraison('2026-10-13'), [])?.niveau).toBe('rouge')
+    expect(urgenceCommandeFil(enCours, today, null, livraison('2026-10-13', true), [])).toBeNull()
+    expect(urgenceCommandeFil(enCours, today, null, livraison('2026-10-15'), [])).toBeNull()
   })
 
-  it('an urgency asked of the supplier: neutral while its answer is awaited, rouge once it is overdue', () => {
-    const c = cycleCommandeFil({ ...recue, etat: 0 })
-    expect(urgenceCommandeFil(c, '20261030', today, 'attente')).toBeNull()
-    expect(urgenceCommandeFil(c, '20261030', today, 'a_relancer')).toEqual({ niveau: 'rouge', raison: 'Urgence demandée : relancer le fournisseur' })
-    // no date yet, asked through the urgency: waiting for the answer is nothing to do
-    expect(urgenceCommandeFil(c, null, today, 'attente')).toBeNull()
-    expect(urgenceCommandeFil(c, null, today, 'a_relancer')?.raison).toBe('Urgence demandée : relancer le fournisseur')
-    // yarn late on its own date is said first
-    expect(urgenceCommandeFil(c, '20261013', today, 'a_relancer')?.raison).toBe('Livraison en retard · 13/10')
+  it('an urgency whose answer is overdue is red', () => {
+    expect(urgenceCommandeFil(enCours, today, 'attente', livraison('2026-10-30'), [])).toBeNull()
+    expect(urgenceCommandeFil(enCours, today, 'a_relancer', livraison('2026-10-30'), [])?.raison).toBe('Urgence demandée : relancer le fournisseur')
   })
 
-  it('certificate: neutral under 35 d, ambre from 35 d, rouge from 75 d — counted from the oldest uncovered lot', () => {
-    const at = (date: string) => urgenceCommandeFil(cycleCommandeFil({ ...recue, lotsBio: [lot(date)] }), null, today)
-    expect(at('2026-09-09')).toBeNull()                       // 34 d
-    expect(at('2026-09-08')?.niveau).toBe('ambre')            // 35 d
-    expect(at('2026-07-31')).toEqual({ niveau: 'ambre', raison: 'Certificat GOTS · reçu il y a 74 j' })
-    expect(at('2026-07-30')).toEqual({ niveau: 'rouge', raison: 'Certificat GOTS · reçu il y a 75 j' })
+  it('received: an invoice still to attach is neutral, the request of the documents red once due', () => {
+    const sansFacture = cycleCommandeFil({ ...recue, nbFactures: 0, premiereReception: '2026-10-10' })
+    expect(urgenceCommandeFil(sansFacture, today, null, null, [])).toBeNull()
+    expect(urgenceCommandeFil(sansFacture, '2026-10-26', null, null, [])?.raison).toBe('Facture : demander au fournisseur')
   })
 
-  it('a covered lot does not count', () => {
-    const c = cycleCommandeFil({ ...recue, lotsBio: [lot('2026-01-01', true), lot('2026-10-01')] })
-    expect(urgenceCommandeFil(c, null, today)).toBeNull()
-  })
-
-  it('missing invoice: ambre once the yarn is in, rouge from 15 d', () => {
-    const at = (date: string) => urgenceCommandeFil(cycleCommandeFil({ ...recue, nbFactures: 0, premiereReception: date }), null, today)
-    expect(at('2026-10-13')?.niveau).toBe('ambre')
-    expect(at('2026-09-29')?.niveau).toBe('ambre')            // 14 d
-    expect(at('2026-09-28')).toEqual({ niveau: 'rouge', raison: 'Facture à joindre · reçu il y a 15 j' })
-  })
-
-  it('the most urgent gap wins', () => {
-    const c = cycleCommandeFil({ ...recue, nbFactures: 0, premiereReception: '2026-10-10', lotsBio: [lot('2026-07-01')] })
-    expect(urgenceCommandeFil(c, null, today)?.niveau).toBe('rouge')
-    expect(urgenceCommandeFil(c, null, today)?.raison).toMatch(/^Certificat GOTS/)
+  it('a split to check is red: nobody else does it, the order cannot close before', () => {
+    const c = cycleCommandeFil({ ...recue, lignesAArbitrer: 1 })
+    expect(urgenceCommandeFil(c, today, null, null, [])).toEqual({ niveau: 'rouge', raison: 'Répartition du fil reçu à vérifier' })
   })
 })

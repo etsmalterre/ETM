@@ -22,6 +22,8 @@
 
 import { mpsPg } from './mps-pg.js'
 import { etatsArbitrage } from './arbitrage-fil.js'
+import { rougeEtapeFil, type EtapeCommandeFil } from './delai-fil.js'
+import { documentsCommandeFil, quoiDocuments } from './documents-fil.js'
 
 export const TYPE_DOC_FACTURE_FIL = 1
 export const TYPE_DOC_CERTIFICAT_GOTS = 5
@@ -123,92 +125,52 @@ export function lotCertifie(
   return certificats.some((c) => c.lots.length === 0 || c.lots.includes(idStockFil))
 }
 
-// ── What there is to do, and when (the list's liseré + red / amber counters) ──
+// ── What there is to do now (the list's liseré + red counter) ──
 //
-// rouge = to do now, ambre = can be done now, not yet imperative (doctrine of
-// Clients › Commandes, mps_designer §41). Thresholds measured on prod
-// 2023-01 → 2026-10 (13/10/2026, the PDFs' own CreationDate against the stock
-// entry of the order's lots — `ged` keeps no date):
-//   - certificat GOTS: 76 certificates, issued p50 34 d / p80 72 d / p90 119 d
-//     after the first lot came in → ambre from 35 d, rouge from 75 d ;
-//   - facture: 244 invoices, dated p50 6 d BEFORE the first lot, p90 the day
-//     it came in — it travels with the yarn → ambre as soon as the yarn is in,
-//     rouge from 15 d ;
-//   - yarn awaited: the screen's long-standing delivery rule — rouge = earliest
-//     open line late or without a date, ambre = within 3 days.
-//   - an urgency asked of the supplier (lib/urgence-fil.ts, Vincent 2026-11-30):
-//     neutral while its answer is awaited — an order without a date whose date
-//     is asked that way waits for it too — rouge once the answer is overdue.
-export const SEUILS_URGENCE_FIL = {
-  certificatAmbreJours: 35,
-  certificatRougeJours: 75,
-  factureRougeJours: 15,
-  livraisonAmbreJours: 3,
-} as const
-
-export type NiveauUrgenceFil = 'rouge' | 'ambre'
+// RED ONLY (Vincent 2026-12-01: « l'ambre n'apporte pas de valeur », Fils › Commandes first):
+// red = something Malterre must do now, nothing else is coloured.
+//   - yarn awaited (lib/delai-fil.ts): a line without a date whose délai is due a relance
+//     (3 working days after the bon, 2 after each relance), or the earliest date passed and
+//     not chased today;
+//   - an urgency asked of the supplier (lib/urgence-fil.ts): neutral while its answer is
+//     awaited, red once it is overdue;
+//   - « Attente doc » (lib/documents-fil.ts): the documents' request is due — the GOTS
+//     certificate from the reception, the invoice from 15 days, 10 working days after each
+//     request;
+//   - a line received short of what several client lines reserved: its split to check is red
+//     (lib/arbitrage-fil.ts): nobody else does it and the order cannot close before.
+// Was amber until then, now neutral: delivery within 3 days, an invoice to attach in its
+// first 15 days (170 of 178 orders received since 2025 had theirs: a filing that happens anyway).
+export type NiveauUrgenceFil = 'rouge'
 export interface UrgenceCommandeFil {
   niveau: NiveauUrgenceFil
   raison: string
 }
 
-const jourIso = (iso: string): number => Date.parse(`${iso.slice(0, 10)}T00:00:00Z`) / 86_400_000
-const ddmm = (iso: string): string => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
-
 /**
- * @param earliestDelivery earliest `date_livraison` (YYYYMMDD) of the open lines
- * @param today ISO date (Europe/Paris)
  * @param urgenceDemandee an urgency asked of the supplier on an open line: its answer is awaited,
  *                        or overdue (lib/urgence-sst.ts urgenceDemandee)
+ * @param etape where the yarn stands (lib/delai-fil.ts), null once received
+ * @param demandesDocs our requests of the missing documents, sorted 'YYYY-MM-DD'
  */
 export function urgenceCommandeFil(
   c: CycleCommandeFil,
-  earliestDelivery: string | null,
   today: string,
-  urgenceDemandee: 'attente' | 'a_relancer' | null = null,
+  urgenceDemandee: 'attente' | 'a_relancer' | null,
+  etape: EtapeCommandeFil | null,
+  demandesDocs: readonly string[],
 ): UrgenceCommandeFil | null {
-  const t = jourIso(today)
-  const S = SEUILS_URGENCE_FIL
-
   if (c.etape === 'terminee') return null
-  // A short reception to check: amber, the default split is sound, checking it gets us ahead.
-  const arbitrage: UrgenceCommandeFil | null = c.lignes_a_arbitrer > 0
-    ? { niveau: 'ambre', raison: 'Répartition du fil reçu à vérifier' } : null
+  const rouge = (raison: string): UrgenceCommandeFil => ({ niveau: 'rouge', raison })
   if (c.etape === 'en_cours') {
-    const relancer: UrgenceCommandeFil | null = urgenceDemandee === 'a_relancer'
-      ? { niveau: 'rouge', raison: 'Urgence demandée : relancer le fournisseur' } : null
-    if (!earliestDelivery || !/^\d{8}$/.test(earliestDelivery)) {
-      // The date is asked through the urgency: waiting for the answer is nothing to do.
-      return relancer ?? (urgenceDemandee === 'attente' ? arbitrage : { niveau: 'rouge', raison: 'Sans date de livraison' })
-    }
-    const iso = `${earliestDelivery.slice(0, 4)}-${earliestDelivery.slice(4, 6)}-${earliestDelivery.slice(6, 8)}`
-    const d = jourIso(iso) - t
-    if (d <= 0) return { niveau: 'rouge', raison: `Livraison en retard · ${ddmm(iso)}` }
-    if (relancer) return relancer
-    if (d <= S.livraisonAmbreJours) return { niveau: 'ambre', raison: `Livraison le ${ddmm(iso)}` }
-    return arbitrage
+    const r = rougeEtapeFil(etape)
+    if (r) return rouge(r)
+    if (urgenceDemandee === 'a_relancer') return rouge('Urgence demandée : relancer le fournisseur')
+  } else {
+    const d = documentsCommandeFil(c, demandesDocs, today)
+    if (d?.aDemander) return rouge(`${quoiDocuments(d)} : ${d.derniereDemande ? 'relancer le fournisseur' : 'demander au fournisseur'}`)
   }
-
-  // attente: each missing document on its own clock, the most urgent wins.
-  const found: UrgenceCommandeFil[] = []
-  const recu = c.premiere_reception
-  for (const a of c.attentes) {
-    if (a === 'arbitrage') { if (arbitrage) found.push(arbitrage); continue }
-    if (a === 'certificat') {
-      const dates = c.lots_bio.filter((l) => !l.certifie && l.date_entree).map((l) => jourIso(l.date_entree!))
-      if (dates.length === 0) { found.push({ niveau: 'ambre', raison: 'Certificat GOTS manquant' }); continue }
-      const j = t - Math.min(...dates)
-      if (j >= S.certificatRougeJours) found.push({ niveau: 'rouge', raison: `Certificat GOTS · reçu il y a ${j} j` })
-      else if (j >= S.certificatAmbreJours) found.push({ niveau: 'ambre', raison: `Certificat GOTS · reçu il y a ${j} j` })
-    } else {
-      const j = recu ? t - jourIso(recu) : 0
-      found.push({
-        niveau: j >= S.factureRougeJours ? 'rouge' : 'ambre',
-        raison: recu ? `Facture à joindre · reçu il y a ${j} j` : 'Facture à joindre',
-      })
-    }
-  }
-  return found.find((u) => u.niveau === 'rouge') ?? found[0] ?? null
+  return c.lignes_a_arbitrer > 0 ? rouge('Répartition du fil reçu à vérifier') : null
 }
 
 /** Today in Europe/Paris, ISO. */

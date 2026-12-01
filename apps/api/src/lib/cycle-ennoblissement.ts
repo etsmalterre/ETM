@@ -675,12 +675,13 @@ function etatSansUrgence(c: CommandeFait): EtatCommande {
   return { etape: 'a_cloturer', main: 'nous', relance: null, lots: ouverts, solde }
 }
 
-/** Red when the chase date is today or past, amber on the last working day before.
+/** Red when the chase date is today or past; never amber (Vincent 2026-12-01: red only — an amber
+ *  « relance demain » only announced the red to come).
  *  An urgency asked of the dyer (lib/urgence-sst.ts) reads like the knitter's: its answer overdue is
  *  red whatever the rest says (« relancer l'ennoblisseur »); and while it is awaited on every line
  *  still without a délai, « Attente délai » has nothing to chase — the dyer was asked again through
  *  the urgency, waiting is never red. */
-export function urgenceCommande(e: EtatCommande, today: string): 'late' | 'soon' | null {
+export function urgenceCommande(e: EtatCommande, today: string): 'late' | null {
   if (e.etape === 'terminee') return null
   const demandee = urgenceDemandeeDe(e, today)
   if (demandee === 'a_relancer') return 'late'
@@ -688,9 +689,6 @@ export function urgenceCommande(e: EtatCommande, today: string): 'late' | 'soon'
   if (!e.relance) return null
   // A passed délai chased by mail is calm until the next working day (lib/relance-retard-sst.ts).
   if (e.relance <= today) return retardChasse(e, today) ? null : 'late'
-  // Waiting for the délai: nothing to get ahead on (2026-11-02; the dyer gives it in the espace partenaire).
-  if (e.etape === 'attente_delai') return null
-  if (e.relance <= plusJoursOuvres(today, 1)) return 'soon'
   return null
 }
 

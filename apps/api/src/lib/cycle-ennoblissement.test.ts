@@ -356,7 +356,7 @@ describe('etatCommande', () => {
     const cal = calendrierTraitement(e.traitement!, '2026-10-14')
     expect(cal.jours).toEqual(['sst', 'sst', 'sst', 'sst', 'sst', 'client', 'client', 'client_prevu', 'client_prevu', 'client_prevu', 'avenir'])
     expect(cal).toMatchObject({ attente: { depuis: '2026-10-12', jours: 2 }, retardClient: 0, sortie: '2026-10-20' })
-    expect(urgenceCommande(e, '2026-10-16')).toBe('soon')
+    expect(urgenceCommande(e, '2026-10-16')).toBeNull()
     expect(urgenceCommande(e, '2026-10-19')).toBe('late')
     // Still no answer Wed 21/10: 7 working days = 2 beyond the 5, the sortie slides by 2 — the client’s delay.
     expect(calendrierTraitement(e.traitement!, '2026-10-21')).toMatchObject({ retardClient: 2, sortie: '2026-10-22' })
@@ -485,10 +485,10 @@ describe('helpers', () => {
     expect(plusJoursOuvres('2026-10-09', 1)).toBe('2026-10-12')
     expect(plusJoursOuvres('2026-10-07', 3)).toBe('2026-10-12')
   })
-  it('urgency: red on the chase day, amber the working day before', () => {
+  it('urgency: red on the chase day, never amber before (2026-12-01)', () => {
     const e = etatCommande(commande()) // en traitement, délai 20/10
     expect(urgenceCommande(e, '2026-10-20')).toBe('late')
-    expect(urgenceCommande(e, '2026-10-19')).toBe('soon')
+    expect(urgenceCommande(e, '2026-10-19')).toBeNull()
     expect(urgenceCommande(e, '2026-10-16')).toBeNull()
   })
   it('waiting for the délai: neutral on the échéance, red the next working day, never amber (2026-11-02)', () => {

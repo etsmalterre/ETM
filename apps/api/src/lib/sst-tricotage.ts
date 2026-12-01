@@ -127,15 +127,15 @@ export function ligneLivree(l: LigneTricotage): boolean {
   return l.quantite > 0 && l.kg_livre >= l.quantite * SEUIL_EXPEDIE
 }
 
-export type Urgence = 'late' | 'soon' | null
+/** Red only (Vincent 2026-12-01): no amber « délai dans 3 j » — the partner works in time. */
+export type Urgence = 'late' | null
 
 function dayOf(yyyymmdd: string): Date | null {
   if (!/^\d{8}$/.test(yyyymmdd)) return null
   return new Date(Number(yyyymmdd.slice(0, 4)), Number(yyyymmdd.slice(4, 6)) - 1, Number(yyyymmdd.slice(6, 8)))
 }
 
-/** Red when a line not yet delivered is due today or earlier, amber within 3
- *  days. Attente délai is the dyers' rule (lib/delai-sst.ts `relanceDue`,
+/** Red when a line not yet delivered is due today or earlier, never amber. Attente délai is the dyers' rule (lib/delai-sst.ts `relanceDue`,
  *  `relance` = that chase day, 'YYYY-MM-DD'): red once it has come and nobody
  *  chased, never amber — nothing to get ahead on. Soldée par TRM is never late:
  *  the goods are in, what is left is ETM's check. A passed délai chased by mail
@@ -161,7 +161,6 @@ export function urgenceTricotage(
   if (!earliest) return null
   const diff = Math.round((earliest.getTime() - t.getTime()) / 86_400_000)
   if (diff <= 0) return phase === 'en_tricotage' && retardCalme(relancesRetard, isoDe(ymdOf(earliest)), isoDe(ymdOf(t))) ? null : 'late'
-  if (diff <= 3) return 'soon'
   return null
 }
 

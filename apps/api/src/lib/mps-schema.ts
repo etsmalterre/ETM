@@ -2530,6 +2530,39 @@ ${grantApi('USAGE, SELECT', 'SEQUENCE envoi_journal_id_seq')}
 ALTER TABLE adresse ADD COLUMN consigne_livraison text NOT NULL DEFAULT '';
 `,
   },
+  {
+    // The mails a yarn order sends its supplier (Vincent 2026-12-01, lib/delai-fil.ts):
+    // 'bon' = the bon de commande (the délai is asked from its first send), 'relance_delai'
+    // = « Relancer la demande de délai », 'relance_retard' = « Relancer le délai dépassé ».
+    // Sending IS the fact; the « Prochaines étapes » card and the list's colour read them.
+    // Append-only: the API role may SELECT / INSERT.
+    name: '0097_mail_commande_fil',
+    sql: `
+CREATE TABLE mail_commande_fil (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idcommande_fil bigint NOT NULL,
+  type text NOT NULL CHECK (type IN ('bon', 'relance_delai', 'relance_retard')),
+  le timestamptz NOT NULL DEFAULT now(),
+  destinataires text,
+  par_id bigint NOT NULL DEFAULT 0,
+  par text
+);
+CREATE INDEX mail_commande_fil_commande ON mail_commande_fil (idcommande_fil, le);
+${grantApi('SELECT, INSERT', 'mail_commande_fil')}
+${grantApi('USAGE, SELECT', 'SEQUENCE mail_commande_fil_id_seq')}
+`,
+  },
+  {
+    // « Demander les documents » of a yarn order in « Attente doc » (Vincent 2026-12-01, order
+    // 728, lib/documents-fil.ts): the GOTS certificates and, from 15 days, the invoice, asked of
+    // the supplier in one mail; sending it IS the request, chased every 10 working days.
+    name: '0098_mail_commande_fil_documents',
+    sql: `
+ALTER TABLE mail_commande_fil DROP CONSTRAINT mail_commande_fil_type_check;
+ALTER TABLE mail_commande_fil ADD CONSTRAINT mail_commande_fil_type_check
+  CHECK (type IN ('bon', 'relance_delai', 'relance_retard', 'demande_docs'));
+`,
+  },
 ]
 
 export interface MigrationStatus {

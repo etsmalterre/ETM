@@ -151,7 +151,7 @@ describe('urgence sur la carte de la commande de tricotage', () => {
 
   it('an urgency to chase is red whatever the délai rule says', () => {
     expect(urgenceAvecDemande(null, 'en_tricotage', 'a_relancer', false)).toBe('late')
-    expect(urgenceAvecDemande('soon', 'attente_delai', 'a_relancer', true)).toBe('late')
+    expect(urgenceAvecDemande(null, 'attente_delai', 'a_relancer', true)).toBe('late')
   })
 
   it('« Attente délai » is not red while the urgency asked on every line without a délai awaits its answer', () => {
