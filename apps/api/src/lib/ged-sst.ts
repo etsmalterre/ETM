@@ -4,8 +4,9 @@
 // legacy and the WebDev service wrote: IDreference = the order id,
 // IDcommande_client = 0, IDdossier = 0.
 
-import { query, queryRaw } from './hfsql-auto.js'
+import { query } from './hfsql-auto.js'
 import { esc } from './sst-shared.js'
+import { ecrireFichierOuAnnuler } from './fichier-binaire.js'
 
 /** Insert a ged row on sst order `commandeId` and store `fichier` in it.
  *  Returns the new IDged. No RETURNING on HFSQL: the newest matching row is read back. */
@@ -32,7 +33,7 @@ export async function insertGedSst(opts: {
   if (rows.length === 0) throw new Error('ged insert lookup failed')
   const newId = Number(rows[0].IDged)
   if (opts.fichier && opts.fichier.length > 0) {
-    await queryRaw(`UPDATE ged SET fichier = x'${opts.fichier.toString('hex')}' WHERE IDged = ${newId}`)
+    await ecrireFichierOuAnnuler('ged', newId, opts.fichier)
   }
   return newId
 }

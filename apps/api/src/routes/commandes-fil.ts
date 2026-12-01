@@ -141,6 +141,7 @@ import {
   reportsFilParLigne, retardFil, type EcritureDelaiFil, type ReportFil,
 } from '../lib/report-delai-fil.js'
 import { mpsPg } from '../lib/mps-pg.js'
+import { ecrireFichier, ecrireFichierOuAnnuler } from '../lib/fichier-binaire.js'
 
 const STOCK_LOT_SELECT = IS_WINDOWS
   ? `sf.IDstock_fil, sf.IDfournisseur, sf.IDref_fil, sf.IDcolori_fil, sf.IDref_fil_commande, sf.stock, sf.stock_initial, sf.lot, sf.lot_frs, sf.emplacement, sf.date_entree, sf.niveau, sf.terminé AS termine, sf.controlé AS controle, rf.reference AS ref_fil, rf.bio, cf.reference AS colori_reference, f.nom AS fournisseur_nom`
@@ -1836,8 +1837,7 @@ commandesFilRouter.post('/:id/documents', upload.single('fichier'), async (req: 
     const newId = newRows[0].IDged
 
     if (req.file && req.file.buffer.length > 0) {
-      const hexStr = req.file.buffer.toString('hex')
-      await queryRaw(`UPDATE ged SET fichier = x'${hexStr}' WHERE IDged = ${newId}`)
+      await ecrireFichierOuAnnuler('ged', newId, req.file.buffer)
     }
 
     // A GOTS certificate is tied to the lots it covers (lib/cycle-commande-fil.ts):
@@ -1896,8 +1896,7 @@ commandesFilRouter.put('/:id/documents/:idged', upload.single('fichier'), async 
     }
 
     if (req.file && req.file.buffer.length > 0) {
-      const hexStr = req.file.buffer.toString('hex')
-      await queryRaw(`UPDATE ged SET fichier = x'${hexStr}' WHERE IDged = ${idged}`)
+      await ecrireFichier('ged', idged, req.file.buffer)
     } else if (req.body.remove_fichier === '1') {
       await query(`UPDATE ged SET fichier = NULL WHERE IDged = ${idged}`)
     }

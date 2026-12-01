@@ -98,6 +98,7 @@ import { aujourdhuiYmd, dateSouhaiteeUrgence, delaiAuPlusTot, ennoblissementApre
 import { demanderUrgence, enAttenteDeReponse, refusUrgenceNouvelleLigne, URGENCE_ENNOBLISSEUR_MIN_J, UrgenceRefusee, urgencesLignes } from '../lib/urgence-sst.js'
 import { urgencesLignesFil } from '../lib/urgence-fil.js'
 import { ajouterJoursOuvres, joursOuvresEntre } from '../lib/jours-ouvres.js'
+import { ecrireFichier, ecrireFichierOuAnnuler } from '../lib/fichier-binaire.js'
 
 const upload = multer({ storage: multer.memoryStorage() })
 export const commandesClientRouter: RouterType = Router()
@@ -8146,7 +8147,7 @@ commandesClientRouter.post('/:id/documents', upload.single('fichier'), async (re
     if (newRows.length === 0) { res.status(500).json({ error: 'Insert lookup failed' }); return }
     const newId = newRows[0].IDged
     if (req.file && req.file.buffer.length > 0) {
-      await queryRaw(`UPDATE ged SET fichier = x'${req.file.buffer.toString('hex')}' WHERE IDged = ${newId}`)
+      await ecrireFichierOuAnnuler('ged', newId, req.file.buffer)
     }
     res.status(201).json({ IDged: newId })
   } catch (err) {
@@ -8168,7 +8169,7 @@ commandesClientRouter.put('/:id/documents/:idged', upload.single('fichier'), asy
     if (req.body.IDtype_doc !== undefined) sets.push(`IDtype_doc = ${parseInt(req.body.IDtype_doc, 10) || 0}`)
     if (sets.length > 0) await query(`UPDATE ged SET ${sets.join(', ')} WHERE IDged = ${idged}`)
     if (req.file && req.file.buffer.length > 0) {
-      await queryRaw(`UPDATE ged SET fichier = x'${req.file.buffer.toString('hex')}' WHERE IDged = ${idged}`)
+      await ecrireFichier('ged', idged, req.file.buffer)
     } else if (req.body.remove_fichier === '1') {
       await query(`UPDATE ged SET fichier = NULL WHERE IDged = ${idged}`)
     }

@@ -2,6 +2,7 @@ import { Router, type Request, type Response, type Router as RouterType } from '
 import { z } from 'zod'
 import multer from 'multer'
 import { query, queryRaw, fixEncoding } from '../lib/hfsql-auto.js'
+import { ecrireFichier, ecrireFichierOuAnnuler } from '../lib/fichier-binaire.js'
 
 const upload = multer({ storage: multer.memoryStorage() })
 
@@ -129,11 +130,9 @@ fournisseursRouter.put('/certificats/:certId', upload.single('fichier'), async (
       await query(`UPDATE certificat SET ${sets.join(', ')} WHERE IDcertificat = ${certId}`)
     }
 
-    // Handle fichier update — HFSQL ODBC doesn't support parameterized queries,
-    // so we write the binary blob via a hex literal
-    if (req.file) {
-      const hexStr = req.file.buffer.toString('hex')
-      await queryRaw(`UPDATE certificat SET fichier = x'${hexStr}' WHERE IDcertificat = ${certId}`)
+    // The file as a bound bytea, never a hex literal (lib/fichier-binaire.ts, #1416).
+    if (req.file && req.file.buffer.length > 0) {
+      await ecrireFichier('certificat', certId, req.file.buffer)
     } else if (remove_fichier === '1') {
       await query(`UPDATE certificat SET fichier = NULL WHERE IDcertificat = ${certId}`)
     }
@@ -174,13 +173,12 @@ fournisseursRouter.post('/:fid/certificats', upload.single('fichier'), async (re
       `INSERT INTO certificat (IDfournisseur, nom, numero_ref, debut_validite, date_expiration, IDtype_doc) VALUES (${fid}, '${esc(nom ?? '')}', '${esc(numero_ref ?? '')}', '${esc(debut_validite ?? '')}', '${esc(date_expiration ?? '')}', ${parseInt(IDtype_doc, 10) || 0})`
     )
 
-    // If file uploaded, update the blob on the newly created cert via hex literal
-    if (req.file) {
+    // If file uploaded, store it on the newly created cert (lib/fichier-binaire.ts, #1416)
+    if (req.file && req.file.buffer.length > 0) {
       const newRows = await query(`SELECT IDcertificat FROM certificat WHERE IDfournisseur = ${fid} ORDER BY IDcertificat DESC`)
       if (newRows.length > 0) {
         const newId = (newRows[0] as any).IDcertificat
-        const hexStr = req.file.buffer.toString('hex')
-        await queryRaw(`UPDATE certificat SET fichier = x'${hexStr}' WHERE IDcertificat = ${newId}`)
+        await ecrireFichierOuAnnuler('certificat', Number(newId), req.file.buffer)
       }
     }
 

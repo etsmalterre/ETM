@@ -115,6 +115,7 @@ import { mpsPg } from '../lib/mps-pg.js'
 import { valeurStab } from '../lib/stabilites.js'
 import { jourDe, ligneLivreeLe } from '../lib/ligne-sst-livree.js'
 import { freinteTricotage, filPourEcru, ecruPourFil } from '../lib/freinte-tricotage.js'
+import { ecrireFichier } from '../lib/fichier-binaire.js'
 import {
   couvertureLigne, ecrireAffectation, filsALancer, lotsLibres, messageFilNonCouvert, nomsFils, planLancement, rendreFilDesLignes, type PlanLancement,
 } from '../lib/lancement-tricotage.js'
@@ -8375,8 +8376,7 @@ commandesSousTraitantRouter.put(
         await query(`UPDATE ged SET ${sets.join(', ')} WHERE IDged = ${idged}`)
       }
       if (req.file && req.file.buffer.length > 0) {
-        const hexStr = req.file.buffer.toString('hex')
-        await queryRaw(`UPDATE ged SET fichier = x'${hexStr}' WHERE IDged = ${idged}`)
+        await ecrireFichier('ged', idged, req.file.buffer)
       } else if (req.body.remove_fichier === '1') {
         await query(`UPDATE ged SET fichier = NULL WHERE IDged = ${idged}`)
       }

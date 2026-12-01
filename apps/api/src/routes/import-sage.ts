@@ -45,6 +45,7 @@ import {
   type VerdictSociete,
 } from '../lib/import-sage.js'
 import { NUMERO_VARIATION_STOCK } from '../lib/variation-stock.js'
+import { ecrireFichier } from '../lib/fichier-binaire.js'
 
 // ── Scope ────────────────────────────────────────────────────────────────
 
@@ -293,7 +294,7 @@ async function importer(
   )
   const id = n(created[0]?.id)
   if (id > 0) {
-    await queryRaw(`UPDATE upload_compta SET fichier = x'${fichier.toString('hex')}' WHERE IDupload_compta = ${id}`)
+    await ecrireFichier('upload_compta', id, fichier)
   }
   return id
 }

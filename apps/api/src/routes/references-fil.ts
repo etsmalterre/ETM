@@ -25,6 +25,7 @@ const upload = multer({ storage: multer.memoryStorage() })
 // post-processor so HTTP payloads only ever contain ASCII keys.
 import { IS_WINDOWS, canNameAccented } from '../lib/sst-shared.js'
 import { readCol } from '../lib/accented-keys.js'
+import { ecrireFichier, ecrireFichierOuAnnuler } from '../lib/fichier-binaire.js'
 
 /** Escape a string for use in SQL (single quotes doubled) */
 function esc(value: string): string {
@@ -1477,7 +1478,7 @@ referencesFilRouter.post('/:id/documents', upload.single('fichier'), async (req:
     const newId = Number(newRows[0].IDged)
 
     if (req.file && req.file.buffer.length > 0) {
-      await queryRaw(`UPDATE ged SET fichier = x'${req.file.buffer.toString('hex')}' WHERE IDged = ${newId}`)
+      await ecrireFichierOuAnnuler('ged', newId, req.file.buffer)
     }
     res.status(201).json({ IDged: newId })
   } catch (err) {
@@ -1506,7 +1507,7 @@ referencesFilRouter.put('/:id/documents/:idged', upload.single('fichier'), async
     if (sets.length > 0) await query(`UPDATE ged SET ${sets.join(', ')} WHERE IDged = ${idged}`)
 
     if (req.file && req.file.buffer.length > 0) {
-      await queryRaw(`UPDATE ged SET fichier = x'${req.file.buffer.toString('hex')}' WHERE IDged = ${idged}`)
+      await ecrireFichier('ged', idged, req.file.buffer)
     } else if (req.body.remove_fichier === '1') {
       await query(`UPDATE ged SET fichier = NULL WHERE IDged = ${idged}`)
     }
