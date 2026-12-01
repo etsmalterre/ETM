@@ -17,13 +17,15 @@ import { createPortal } from 'react-dom'
 import { Bell, Loader2, RotateCw, Settings, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { AbonnementsDialog, NotificationsFeed, useAbonnements, useRafraichirNotifications } from '@/components/notifications/NotificationsFeed'
-import { useTaches } from '@/components/notifications/taches-par-ecran'
+import { useRecompterApresEcriture, useTaches } from '@/components/notifications/taches-par-ecran'
 
 const boutonBande = 'h-8 w-8 text-white/80 hover:bg-white/15 hover:text-white'
 
 export function NotificationBell() {
   // One query for the bell, its feed and the menus' bubbles (taches-par-ecran.ts).
   const { autorise, query: taches } = useTaches()
+  // Every save recounts them (#1412): the bell is mounted once, in the header.
+  useRecompterApresEcriture()
   const [open, setOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
 

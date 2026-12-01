@@ -76,6 +76,7 @@ import { rhRouter } from './routes/rh.js'
 import { webserviceSiteRouter } from './routes/webservice-site.js'
 import { demarrerAgents, enregistrerTaches } from './lib/agents/scheduler.js'
 import { journaliserActivite } from './lib/journal-activite.js'
+import { oublierApresEcriture } from './lib/taches/releve.js'
 import { createAutomatesRouter } from './routes/automates.js'
 import { AGENTS_IA_ETM, AGENTS_IA_EXPE, AGENTS_IA_TRM } from './lib/agents/app-scope.js'
 import { tachesAutomates } from './lib/automates/execution.js'
@@ -117,6 +118,8 @@ app.use(attachUser())
 // Who did what: every write of an identified account + every 5xx
 // (lib/journal-activite.ts).
 app.use(journaliserActivite())
+// A write may turn a red task neutral: the bell's memo is forgotten (lib/taches/releve.ts, #1412).
+app.use(oublierApresEcriture())
 
 // Liveness by default. `?db=1` upgrades it to a readiness probe that actually
 // touches HFSQL — the process can answer the plain form perfectly while every

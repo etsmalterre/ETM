@@ -31,6 +31,8 @@ Decided with Vincent on 2026-11-18, from client order 3891 (LEMAHIEU: matter kep
 
 **A row is a TASK or a plain notification.** `niveau: 'rouge'` = someone at Malterre must act now (mps_designer §41). The bell's bubble counts the tasks ONLY (`GET /api/abonnements/notifications?rouge=1`, polled every 2 minutes and on window focus; that call never runs the legacy detectors). The legacy detectors (ids 1 to 8: stock at its minimum, pieces without an order, about 1 000 rows) are states: listed under « Tout », `niveau: null`, never counted. Do not count them: the bubble would read 40 for ever and mean nothing.
 
+⚠️ **Every save recounts the tasks** (LIVA #1412, 2026-12-01: Isabelle handled a red order, it turned neutral, and the bell and the menus kept their bubble until Ctrl+R — the feed was only polled every 2 min, behind the API's 60 s memo per family). Two halves, never one without the other: `apiFetch` tells `surEcriture()` listeners of each successful POST / PUT / PATCH / DELETE and the bell (`useRecompterApresEcriture`, mounted ONCE) invalidates the feed 400 ms after the last one; the API forgets the memo on every successful write BEFORE the response leaves (`oublierApresEcriture()` in `lib/taches/releve.ts`, a generation counter so a relevé started before the write is neither joined nor taken as fresh). Which family a write touches is not guessed (a shipment, a reservation, a lot move client orders too); only writes that move no task are skipped (feed, layout, tickets, auth, TRS recorder). A write through a raw `fetch` (file upload) is not seen: the 2-minute poll catches it.
+
 **The red families** (`lib/taches/sources.ts`, each an ETM-only subscription with its own sub-permission):
 
 | Id | Subscription | Its red comes from |

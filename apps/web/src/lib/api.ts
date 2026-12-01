@@ -4,6 +4,18 @@
 
 export const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3002/api'
 
+// Who wants to know that a write succeeded (path without the API prefix). The bell and the menus'
+// red bubbles recount the person's tasks after every save — handling a red order turns it neutral,
+// and they used to keep it until a reload (LIVA #1412). One place, so no screen has to remember it.
+type EcouteurEcriture = (path: string) => void
+const ecouteursEcriture = new Set<EcouteurEcriture>()
+
+/** Subscribe to successful writes (POST / PUT / PATCH / DELETE through `apiFetch`). Returns the unsubscribe. */
+export function surEcriture(cb: EcouteurEcriture): () => void {
+  ecouteursEcriture.add(cb)
+  return () => { ecouteursEcriture.delete(cb) }
+}
+
 // Default return type is `any` so existing call sites that rely on implicit
 // typing (from the previous per-page apiFetch) keep working. Call with an
 // explicit type parameter (`apiFetch<Foo>(...)`) when you want proper typing.
@@ -29,6 +41,12 @@ export async function apiFetch<T = any>(
     err.status = res.status
     try { err.body = await res.json() } catch { /* not JSON — leave body undefined */ }
     throw err
+  }
+  const methode = (options?.method ?? 'GET').toUpperCase()
+  if (methode !== 'GET' && methode !== 'HEAD') {
+    for (const cb of ecouteursEcriture) {
+      try { cb(path) } catch { /* a listener never fails the write */ }
+    }
   }
   // Some endpoints (logout) return 204 No Content, which has no body.
   if (res.status === 204) return undefined as T

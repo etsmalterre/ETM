@@ -6,7 +6,9 @@
 //     (« Tâches en retard », the direction's view: it carries `chez`) stay in the bell only.
 // So the menus' bubbles never add up to more than the bell's.
 
-import { useQuery } from '@tanstack/react-query'
+import { useEffect } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { surEcriture } from '@/lib/api'
 import { useHasPermission } from '@/contexts/PermissionsContext'
 import { CLE_TACHES, chargerTaches, type FeedResponse, type NotificationRow } from './NotificationsFeed'
 
@@ -27,6 +29,27 @@ export function useTaches() {
     retry: false,
   })
   return { autorise, query }
+}
+
+/** Writes that move no task: the feed itself, the dashboard layout, tickets, the session. */
+const SANS_EFFET = [/^\/abonnements/, /^\/user-profiles/, /^\/tickets/, /^\/auth\//, /^\/rappels/]
+/** A save is often several writes in a row (header, then lines): one recount after the last. */
+const REGROUPEMENT_MS = 400
+
+/** Recount the person's tasks after every successful write (LIVA #1412: an order handled stayed red
+ *  in the bell and the menus until a reload). The API forgets its memo on the same write
+ *  (lib/taches/releve.ts), so the recount reads the lists as they are now. Mount ONCE (the bell). */
+export function useRecompterApresEcriture(): void {
+  const queryClient = useQueryClient()
+  useEffect(() => {
+    let minuterie: ReturnType<typeof setTimeout> | undefined
+    const desabonner = surEcriture((path) => {
+      if (SANS_EFFET.some((r) => r.test(path))) return
+      clearTimeout(minuterie)
+      minuterie = setTimeout(() => { queryClient.invalidateQueries({ queryKey: CLE_TACHES }) }, REGROUPEMENT_MS)
+    })
+    return () => { clearTimeout(minuterie); desabonner() }
+  }, [queryClient])
 }
 
 /** Screen path (no query string) → how many of the person's tasks it holds. */
