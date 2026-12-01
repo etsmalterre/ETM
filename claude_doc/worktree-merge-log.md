@@ -1,4 +1,7 @@
 # Worktree merge log
+## 2026-12-01 · feat/vt-plastic
+**VT PLASTICS' cut pieces become a divers reference (decision Vincent, no code).** Coupe VT Plastic is an internal workshop like the Cirque: 007A rolls leave as a donation, Nico makes the pieces, Malterre sells them as ONE divers ref « E7 molleton polyester tubulaire » (Ml, variations :10…:40 × « 20 Ml », price per combination), stock entered by hand. 128/13 stays an écru line in Ml cut with « Couper ». A fini switch « Fabriqué par Coupe VT Plastic » was built and rolled back the same day (migration 0100 never landed; dropped from mps_dev).
+**Landed**: `screen_notes.md` § 9 only. **Data**: the divers ref created in prod by hand the same day; no deploy needed.
 ## 2026-12-01 · feat/chamatex-1421
 **A knitter's écru roll number is received once per line (LIVA #1421).** Isabelle created roll 6844143 twice in the Chamatex 9155 reception (line 9144); the free twin (stock_ecru 58909, no reservation / transfer / fini) was deleted in prod on 2026-12-01 with a readback. **API** `POST /commandes-sous-traitant/:id/lignes/:ligneId/pieces-fil/rolls` refuses a numero (trimmed) already on the line: 409 `piece_deja_recue`, same rule and message as the dyer's fini reception. **Web** « Créer des rouleaux écru » refuses the same numero twice in one batch, and on an error mid-batch keeps only the rolls not yet created, so « Créer » again never resends them.
 **Verified**: api + web tsc clean; on the dev API a test roll was created, the same numero with spaces answered 409, the test row deleted.
