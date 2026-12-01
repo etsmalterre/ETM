@@ -11,10 +11,13 @@
 //   GET    /a-faire-partir                     the documents no transport carries
 //   GET    /envois?jours=30                the transports
 //   POST   /envois                         make a transport of the documents named
-//   PUT    /envois/:id                     racks, carrier, tracking number, dates
+//   PUT    /envois/:id                     racks, carrier, tracking number, dates,
+//                                          weighed load (each change journaled)
 //   DELETE /envois/:id                     undo it (no pickup asked yet)
 //   POST   /envois/:id/faits               declare « parti » or « livré » on a day
 //   DELETE /envois/:id/faits/:idfait       cancel one of those, declared by mistake
+//   GET    /envois/:id/fichiers, POST (multipart `fichier`), GET|DELETE /fichiers/:idf
+//                                          files dropped on it (signed CMR, photo)
 //   GET    /envois/:id/proposition         the carrier and the pickup day to offer
 //   GET    /envois/:id/documents/pdf       every document of the transport, one PDF
 //   GET    /envois/:id/demande/pdf | /demande/email-defaults, POST /demande/email
@@ -30,13 +33,15 @@
 import { Router, type Request, type Response, type Router as RouterType } from 'express'
 import React from 'react'
 import { renderToBuffer } from '@react-pdf/renderer'
+import multer from 'multer'
 import { PDFDocument } from 'pdf-lib'
 import { z } from 'zod'
 import { isEffectiveAdmin } from '../lib/auth.js'
 import { lireJours } from '../lib/expe-departs.js'
 import {
-  RefusTransport, STATUT_REFUS, annulerFait, blocage, lireDocuments, aujourdHuiParis, creerTransport, declarerFait, defaireTransport, derniereDemande,
-  enregistrerMail, lireCreation, lireFait, lireModifTransport, lireTransport, listerAFairePartir, listerTransports, modifierTransport,
+  RefusTransport, STATUT_REFUS, TAILLE_MAX_FICHIER, ajouterFichier, annulerFait, blocage, lireDocuments, aujourdHuiParis, creerTransport, declarerFait,
+  defaireTransport, derniereDemande, enregistrerMail, lireCreation, lireFait, lireFichier, lireModifTransport, lireTransport, listerAFairePartir,
+  listerFichiers, listerTransports, modifierTransport, supprimerFichier,
   type DocumentTransporte, type Transport,
 } from '../lib/expe-transport.js'
 import { ajouterJoursOuvres } from '../lib/jours-ouvres.js'
@@ -44,6 +49,7 @@ import { destinatairesDemande, lireFiche } from '../lib/expe-transporteurs.js'
 import { sendMail } from '../lib/gmail.js'
 import { mpsPg } from '../lib/mps-pg.js'
 import { DemandeEnlevementPdf, type DemandeEnlevementPdfData } from '../lib/pdf/DemandeEnlevementPdf.js'
+import { corpsAvecConsigne } from '../lib/consigne-livraison.js'
 import { expeUserHasPermission } from '../lib/permissions-expe.js'
 import { nomUtilisateur } from '../lib/stock-fini-mesures.js'
 import { getUserEmail } from '../lib/user-emails.js'
@@ -215,6 +221,77 @@ expeTransportRouter.delete('/envois/:id/faits/:idfait', async (req: Request, res
   }
 })
 
+// ── Files dropped on a transport (tab « Documents ») ─────
+
+const televersement = multer({ storage: multer.memoryStorage(), limits: { fileSize: TAILLE_MAX_FICHIER, files: 1 } })
+
+/** multer decodes the multipart filename as Latin-1; browsers send UTF-8. */
+const nomTeleverse = (f: Express.Multer.File) => Buffer.from(f.originalname ?? '', 'latin1').toString('utf8').trim()
+
+expeTransportRouter.get('/envois/:id/fichiers', async (req: Request, res: Response) => {
+  try {
+    const id = idDe(req.params.id)
+    if (!id) { res.status(400).json({ error: 'validation' }); return }
+    res.json({ fichiers: await listerFichiers(id) })
+  } catch (err) {
+    repondreErreur(res, err, 'listing Expe transport files')
+  }
+})
+
+expeTransportRouter.post('/envois/:id/fichiers', async (req: Request, res: Response) => {
+  try {
+    if (!(await peutModifier(req, res))) return
+    const id = idDe(req.params.id)
+    if (!id) { res.status(400).json({ error: 'validation' }); return }
+    // multer runs after the guard: a caller without the right never streams a file in.
+    try {
+      await new Promise<void>((resolve, reject) => televersement.single('fichier')(req, res, (err: unknown) => (err ? reject(err) : resolve())))
+    } catch (err) {
+      if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+        res.status(413).json({ error: 'fichier_trop_gros', message: 'Le fichier dépasse 25 Mo.' })
+        return
+      }
+      throw err
+    }
+    if (!req.file || req.file.buffer.length === 0) { res.status(400).json({ error: 'fichier_manquant', message: 'Le fichier est vide.' }); return }
+    const fichier = await ajouterFichier(id, { nom: nomTeleverse(req.file), type_mime: req.file.mimetype, contenu: req.file.buffer }, await auteur(req))
+    res.status(201).json(fichier)
+  } catch (err) {
+    repondreErreur(res, err, 'adding Expe transport file')
+  }
+})
+
+expeTransportRouter.get('/envois/:id/fichiers/:idfichier', async (req: Request, res: Response) => {
+  try {
+    const id = idDe(req.params.id)
+    const idfichier = idDe(req.params.idfichier)
+    const f = id && idfichier ? await lireFichier(id, idfichier) : null
+    if (!f) { res.status(404).json({ error: 'fichier_introuvable', message: 'Ce document n’existe plus.' }); return }
+    res.setHeader('Content-Type', f.type_mime || 'application/octet-stream')
+    res.setHeader('Content-Disposition', `${req.query.telecharger ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(f.nom)}`)
+    // Shown in the dialog's iframe, as every /pdf route.
+    res.removeHeader('X-Frame-Options')
+    res.removeHeader('Content-Security-Policy')
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin')
+    res.end(f.contenu)
+  } catch (err) {
+    repondreErreur(res, err, 'reading Expe transport file')
+  }
+})
+
+expeTransportRouter.delete('/envois/:id/fichiers/:idfichier', async (req: Request, res: Response) => {
+  try {
+    if (!(await peutModifier(req, res))) return
+    const id = idDe(req.params.id)
+    const idfichier = idDe(req.params.idfichier)
+    if (!id || !idfichier) { res.status(400).json({ error: 'validation' }); return }
+    await supprimerFichier(id, idfichier, await auteur(req))
+    res.json({ ok: true })
+  } catch (err) {
+    repondreErreur(res, err, 'removing Expe transport file')
+  }
+})
+
 // What to offer when the pickup is about to be asked: the carrier of the last
 // request to this address, and the next working day.
 expeTransportRouter.get('/envois/:id/proposition', async (req: Request, res: Response) => {
@@ -338,7 +415,8 @@ function donneesDemande(t: Transport, expediteur: string): DemandeEnlevementPdfD
     dateLong: dateLongue(aujourdHuiParis()),
     expediteur: `${expediteur} - Ets Malterre`,
     transporteurNom: t.transporteur || null,
-    poidsBrut: t.poids_brut,
+    // The weighed load when typed, else the estimate (goods + empty racks).
+    poidsBrut: t.poids_pese ?? t.poids_brut,
     nbRacks: t.nb_racks,
     placesSol: t.places_sol,
     contenu: libelleContenu(t),
@@ -347,6 +425,7 @@ function donneesDemande(t: Transport, expediteur: string): DemandeEnlevementPdfD
     horaires: t.lieu.id === 0 ? HORAIRES_USINE : '',
     enlevementSouhaite: dateCourte(t.enlevement_prevu),
     livraison: t.destination && !t.destination.a_definir ? t.destination : null,
+    consigneLivraison: t.consigne_livraison,
   }
 }
 
@@ -386,13 +465,17 @@ expeTransportRouter.get('/envois/:id/demande/email-defaults', async (req: Reques
       ? destinatairesDemande(fiche)
       : { selected: [] as Destinataire[], suggestions: [] as Destinataire[] }
     const ou = [t.destination?.nom || t.destinataire, t.destination?.ville ? `(${t.destination.ville})` : ''].filter(Boolean).join(' ')
-    const body =
-      `Bonjour,\n\n` +
-      `Veuillez trouver ci-joint notre demande d'enlèvement : ${kg(t.poids_brut ?? t.poids)} kg en ${pluriel(t.nb_racks, 'rack')}` +
-      `${t.nb_racks > 1 ? ' gerbés' : ''} (${pluriel(t.places_sol ?? 1, 'place')} au sol), à enlever chez ${t.enlevement?.nom ?? 'ETS Malterre'}` +
-      `${t.enlevement_prevu ? ` le ${dateCourte(t.enlevement_prevu)}` : ''}, pour livraison chez ${ou}.\n\n` +
-      `Merci de nous confirmer par retour la date d'enlèvement et la date de livraison.\n\n` +
-      `Cordialement,`
+    // Plain text as always; a rich body with the instruction in bold red when
+    // the delivery address has one (lib/consigne-livraison.ts).
+    const body = corpsAvecConsigne([
+      `Bonjour,`,
+      `Veuillez trouver ci-joint notre demande d'enlèvement : ${kg(t.poids_pese ?? t.poids_brut ?? t.poids)} kg en ${pluriel(t.nb_racks, 'rack')}` +
+        `${t.nb_racks > 1 ? ' gerbés' : ''} (${pluriel(t.places_sol ?? 1, 'place')} au sol), à enlever chez ${t.enlevement?.nom ?? 'ETS Malterre'}` +
+        `${t.enlevement_prevu ? ` le ${dateCourte(t.enlevement_prevu)}` : ''}, pour livraison chez ${ou}.`,
+    ], t.consigne_livraison, [
+      `Merci de nous confirmer par retour la date d'enlèvement et la date de livraison.`,
+      `Cordialement,`,
+    ])
     res.json({
       recipients: { selected, suggestions },
       cc: (await derniereDemande(t.idadresse)).cc,
@@ -479,8 +562,8 @@ expeTransportRouter.post('/envois/:id/demande/email', async (req: Request, res: 
     await enregistrerMail(t.idenvoi, 'enlevement_demande', {
       to: parsed.data.to, cc: parsed.data.cc ?? [], message_id: messageId, idadresse: t.idadresse,
       idtransporteur: t.idtransporteur, transporteur: t.transporteur,
-      nb_racks: t.nb_racks, places_sol: t.places_sol, poids_brut: t.poids_brut, poids: t.poids,
-      enlevement_souhaite: t.enlevement_prevu, documents: t.documents.map((d) => ({ type: d.type, id: d.id })),
+      nb_racks: t.nb_racks, places_sol: t.places_sol, poids_brut: t.poids_brut, poids_pese: t.poids_pese, poids: t.poids,
+      enlevement_souhaite: t.enlevement_prevu, consigne_livraison: t.consigne_livraison, documents: t.documents.map((d) => ({ type: d.type, id: d.id })),
     }, await auteur(req))
     res.json({ ok: true, messageId })
   } catch (err) {

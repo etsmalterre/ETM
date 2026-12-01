@@ -45,6 +45,9 @@ export interface DemandeEnlevementPdfData {
   /** 'dd/mm/yyyy', '' when no day is asked. */
   enlevementSouhaite: string
   livraison: EnlevementAdresse | null
+  /** What the carrier must do at the delivery address (adresse.consigne_livraison):
+   *  appointment, hours, tail lift… '' or absent when none. */
+  consigneLivraison?: string
 }
 
 function addressLines(a: EnlevementAdresse | null): string[] {
@@ -57,9 +60,12 @@ function addressLines(a: EnlevementAdresse | null): string[] {
 
 const kg = (n: number) => Math.round(n).toLocaleString('fr-FR').replace(/ | /g, ' ')
 
+const CONSIGNE_FOND = '#FFF1D6'
+const CONSIGNE_LIBELLE = '#B26A00'
+
 const styles = StyleSheet.create({
-  heading: { fontSize: sizes.fontLg, color: colors.primary, fontWeight: 900, letterSpacing: 1, textAlign: 'center', marginBottom: 4 },
-  headingRule: { alignSelf: 'center', width: 220, height: 2, backgroundColor: colors.gold, marginBottom: 18 },
+  heading: { fontSize: sizes.fontLg, color: colors.primary, fontWeight: 900, letterSpacing: 1, textAlign: 'center', marginBottom: 3 },
+  headingRule: { alignSelf: 'center', width: 220, height: 2, backgroundColor: colors.gold, marginBottom: 10 },
   payloadBox: {
     alignItems: 'center',
     backgroundColor: colors.bgCream,
@@ -70,22 +76,23 @@ const styles = StyleSheet.create({
     borderLeftColor: colors.gold,
     borderLeftStyle: 'solid',
     borderRadius: 6,
-    paddingVertical: 10,
+    paddingVertical: 7,
     paddingHorizontal: 12,
-    marginBottom: 8,
+    marginBottom: 5,
   },
-  payloadLabel: { fontSize: sizes.fontBase, color: colors.muted, fontWeight: 700, lineHeight: 1.25, marginBottom: 3 },
+  payloadLabel: { fontSize: sizes.fontBase, color: colors.muted, fontWeight: 700, lineHeight: 1.25, marginBottom: 2 },
   payloadValue: { fontSize: sizes.fontLg, color: colors.primary, fontWeight: 900, lineHeight: 1.3, textAlign: 'center' },
-  recap: { fontSize: sizes.fontBase, color: colors.muted, textAlign: 'center', lineHeight: 1.35, marginBottom: 16 },
-  cardsRow: { flexDirection: 'row', gap: 14, alignItems: 'stretch', marginBottom: 14 },
+  recap: { fontSize: sizes.fontBase, color: colors.muted, textAlign: 'center', lineHeight: 1.35, marginBottom: 10 },
+  cardsRow: { flexDirection: 'row', gap: 14, alignItems: 'stretch', marginBottom: 10 },
   cardsSlot: { flex: 1, flexDirection: 'column' },
-  fillRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginBottom: 8 },
+  fillRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginBottom: 5 },
   fillLabel: { fontSize: sizes.fontBase, color: colors.text, fontWeight: 700, lineHeight: 1.25 },
   fillValue: { fontSize: sizes.fontBase, color: colors.primary, fontWeight: 900, lineHeight: 1.25 },
   fillRule: { flexGrow: 1, borderBottomWidth: 0.75, borderBottomColor: colors.borderStrong, borderBottomStyle: 'dashed', height: 10 },
   callout: {
-    marginTop: 6,
-    padding: 12,
+    marginTop: 4,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
     backgroundColor: colors.bgTotal,
     borderWidth: 0.75,
     borderColor: colors.borderStrong,
@@ -95,9 +102,27 @@ const styles = StyleSheet.create({
     borderLeftStyle: 'solid',
     borderRadius: 6,
   },
-  calloutText: { fontSize: sizes.fontBase, color: colors.text, fontWeight: 700, lineHeight: 1.45, marginBottom: 10 },
-  closing: { marginTop: 18, fontSize: sizes.fontBase, color: colors.text, lineHeight: 1.5 },
-  signature: { marginTop: 10, fontSize: sizes.fontBase, color: colors.text, fontWeight: 900, lineHeight: 1.25 },
+  calloutText: { fontSize: sizes.fontBase, color: colors.text, fontWeight: 700, lineHeight: 1.4, marginBottom: 6 },
+  // The carrier's instruction must catch the eye (Vincent 2026-12-01): gold
+  // frame, thick gold edge, warm tint, dark orange label. No glyph: the PDF
+  // font may not have one.
+  consigne: {
+    marginBottom: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    backgroundColor: CONSIGNE_FOND,
+    borderWidth: 1.5,
+    borderColor: colors.gold,
+    borderStyle: 'solid',
+    borderLeftWidth: 5,
+    borderLeftColor: colors.gold,
+    borderLeftStyle: 'solid',
+    borderRadius: 6,
+  },
+  consigneLabel: { fontSize: sizes.fontLg, color: CONSIGNE_LIBELLE, fontWeight: 900, letterSpacing: 1, lineHeight: 1.2, marginBottom: 5 },
+  consigneText: { fontSize: sizes.fontMd, color: colors.text, fontWeight: 700, lineHeight: 1.4 },
+  closing: { marginTop: 10, fontSize: sizes.fontBase, color: colors.text, lineHeight: 1.5 },
+  signature: { marginTop: 6, fontSize: sizes.fontBase, color: colors.text, fontWeight: 900, lineHeight: 1.25 },
 })
 
 /** Label + either a filled value or a dashed rule to write on. */
@@ -134,6 +159,7 @@ export function DemandeEnlevementPdf({ data }: { data: DemandeEnlevementPdfData 
     lines: addressLines(data.livraison),
     icon: 'truck',
   }
+  const consigne = (data.consigneLivraison ?? '').trim()
   const racks = data.nbRacks > 1 ? `${data.nbRacks} racks gerbés` : '1 rack'
   const places = `${data.placesSol} place${data.placesSol > 1 ? 's' : ''} au sol`
 
@@ -157,10 +183,19 @@ export function DemandeEnlevementPdf({ data }: { data: DemandeEnlevementPdfData 
         {data.contenu} · {data.documents}
       </Text>
 
+      {/* Right after the quantity: the carrier reads what, then how. */}
+      {consigne ? (
+        <View style={styles.consigne} wrap={false}>
+          <Text style={styles.consigneLabel}>CONSIGNE DE LIVRAISON</Text>
+          <Text style={styles.consigneText}>{consigne}</Text>
+        </View>
+      ) : null}
+
       <View style={styles.cardsRow}>
         <View style={styles.cardsSlot}><AddressCard data={enlevementCard} stretch /></View>
         <View style={styles.cardsSlot}><AddressCard data={livraisonCard} stretch /></View>
       </View>
+
 
       <FillRow label="Date d'enlèvement souhaitée :" value={data.enlevementSouhaite} />
       <FillRow label="Date de livraison demandée :" value="dès que possible" />
@@ -174,11 +209,14 @@ export function DemandeEnlevementPdf({ data }: { data: DemandeEnlevementPdfData 
         <FillRow label="Livraison estimée le :" />
       </View>
 
-      <Text style={styles.closing}>
-        Avec mes remerciements.{'\n'}
-        Sincères salutations.
-      </Text>
-      <Text style={styles.signature}>{data.expediteur}</Text>
+      {/* The closing and the signature never split across pages. */}
+      <View wrap={false}>
+        <Text style={styles.closing}>
+          Avec mes remerciements.{'\n'}
+          Sincères salutations.
+        </Text>
+        <Text style={styles.signature}>{data.expediteur}</Text>
+      </View>
     </MalterreDocument>
   )
 }

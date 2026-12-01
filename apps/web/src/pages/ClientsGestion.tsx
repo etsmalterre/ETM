@@ -42,6 +42,8 @@ import {
   Barcode,
   Globe,
   BarChart3,
+  ClipboardList,
+  MessageSquare,
 } from 'lucide-react'
 import { CodesSpTab, EtiquettesSwitch, useEtiquetteClients } from '@/components/etiquettes/CodesSpTab'
 import { foldSearchText } from '@/components/stock/SmartSearchInput'
@@ -125,6 +127,9 @@ interface Adresse {
   ville: string | null
   pays: string | null
   commentaire: string | null
+  /** What the carrier must do there (adresse.consigne_livraison), printed on
+   *  Expe's pickup request. Never the commentaire, an internal note. */
+  consigne_livraison?: string | null
   est_defaut: boolean
   est_defaut_facturation: boolean
   est_defaut_livraison: boolean
@@ -1663,7 +1668,7 @@ function AdressesTab({ adresses, isEditing, clientId, onMutationSuccess, onDirty
   adresses: Adresse[]; isEditing: boolean; clientId: number; onMutationSuccess: () => void; onDirtyChange: (dirty: boolean) => void
 }) {
   const [editingId, setEditingId] = useState<number | null>(null)
-  const [form, setForm] = useState({ nom: '', adresse1: '', adresse2: '', adresse3: '', cp: '', ville: '', pays: '', commentaire: '', est_defaut_facturation: false, est_defaut_livraison: false })
+  const [form, setForm] = useState({ nom: '', adresse1: '', adresse2: '', adresse3: '', cp: '', ville: '', pays: '', commentaire: '', consigne_livraison: '', est_defaut_facturation: false, est_defaut_livraison: false })
   const [showForm, setShowForm] = useState(false)
 
   const onDirtyChangeRef = useRef(onDirtyChange)
@@ -1675,10 +1680,10 @@ function AdressesTab({ adresses, isEditing, clientId, onMutationSuccess, onDirty
   const updateMut = useMutation({ mutationFn: (aid: number) => apiFetch(`/clients/${clientId}/adresses/${aid}`, { method: 'PUT', body: JSON.stringify(form) }), onSuccess: () => { onMutationSuccess(); setEditingId(null) } })
   const deleteMut = useMutation({ mutationFn: (aid: number) => apiFetch(`/clients/${clientId}/adresses/${aid}`, { method: 'DELETE' }), onSuccess: onMutationSuccess })
 
-  const resetForm = () => { setForm({ nom: '', adresse1: '', adresse2: '', adresse3: '', cp: '', ville: '', pays: '', commentaire: '', est_defaut_facturation: false, est_defaut_livraison: false }); setShowForm(false) }
+  const resetForm = () => { setForm({ nom: '', adresse1: '', adresse2: '', adresse3: '', cp: '', ville: '', pays: '', commentaire: '', consigne_livraison: '', est_defaut_facturation: false, est_defaut_livraison: false }); setShowForm(false) }
   const startEditAddr = (a: Adresse) => {
     setEditingId(a.IDadresse)
-    setForm({ nom: a.nom ?? '', adresse1: a.adresse1 ?? '', adresse2: a.adresse2 ?? '', adresse3: a.adresse3 ?? '', cp: a.cp ?? '', ville: a.ville ?? '', pays: a.pays ?? '', commentaire: a.commentaire ?? '', est_defaut_facturation: !!a.est_defaut_facturation, est_defaut_livraison: !!a.est_defaut_livraison })
+    setForm({ nom: a.nom ?? '', adresse1: a.adresse1 ?? '', adresse2: a.adresse2 ?? '', adresse3: a.adresse3 ?? '', cp: a.cp ?? '', ville: a.ville ?? '', pays: a.pays ?? '', commentaire: a.commentaire ?? '', consigne_livraison: a.consigne_livraison ?? '', est_defaut_facturation: !!a.est_defaut_facturation, est_defaut_livraison: !!a.est_defaut_livraison })
   }
 
   const adresseForm = (
@@ -1692,6 +1697,17 @@ function AdressesTab({ adresses, isEditing, clientId, onMutationSuccess, onDirty
         <div className="col-span-2"><LabeledInput label="Ville" value={form.ville} onChange={(v) => setForm({ ...form, ville: v })} /></div>
       </div>
       <LabeledInput label="Pays" value={form.pays} onChange={(v) => setForm({ ...form, pays: v })} />
+      <div className="space-y-1">
+        <label className="text-xs font-medium text-muted-foreground">Commentaire (interne)</label>
+        <textarea value={form.commentaire} onChange={(e) => setForm({ ...form, commentaire: e.target.value })} rows={2}
+          className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring resize-y" />
+      </div>
+      <div className="space-y-1">
+        <label className="text-xs font-medium text-muted-foreground">Consigne de livraison</label>
+        <textarea value={form.consigne_livraison} onChange={(e) => setForm({ ...form, consigne_livraison: e.target.value })} rows={2}
+          placeholder="RDV à prendre, horaires de réception, hayon…"
+          className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring resize-y" />
+      </div>
       <div className="space-y-1">
         <label className="text-xs font-medium text-muted-foreground">Type d'adresse</label>
         <div className="flex gap-4">
@@ -1753,6 +1769,18 @@ function AdressesTab({ adresses, isEditing, clientId, onMutationSuccess, onDirty
                   {(a.cp || a.ville) && <p className="font-medium text-foreground/75">{[a.cp, a.ville].filter(Boolean).join(' ')}</p>}
                   {a.pays && <p>{a.pays}</p>}
                 </div>
+                {a.consigne_livraison?.trim() && (
+                  <div className="flex items-start gap-1.5 mt-2" title="Consigne de livraison (imprimée sur la demande d'enlèvement)">
+                    <ClipboardList className="h-3 w-3 text-teal-600 flex-shrink-0 mt-0.5" />
+                    <p className="text-[11px] text-foreground/80 whitespace-pre-line">{a.consigne_livraison.trim()}</p>
+                  </div>
+                )}
+                {a.commentaire?.trim() && (
+                  <div className="flex items-start gap-1.5 mt-1.5">
+                    <MessageSquare className="h-3 w-3 text-muted-foreground/50 flex-shrink-0 mt-0.5" />
+                    <p className="text-[11px] text-muted-foreground italic whitespace-pre-line">{a.commentaire.trim()}</p>
+                  </div>
+                )}
               </div>
               {isEditing && (
                 <div className="flex gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">

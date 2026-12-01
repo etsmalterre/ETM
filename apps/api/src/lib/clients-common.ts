@@ -23,6 +23,7 @@ import type { PermissionKey } from './permission-keys.js'
 import { trmUserHasPermission } from './permissions-trm.js'
 import type { TrmPermissionKey } from './permission-keys-trm.js'
 import { isEffectiveAdmin } from './auth.js'
+import { consigneLivraison } from './consigne-livraison.js'
 
 // ── Small SQL/format helpers ───────────────────────────
 
@@ -409,8 +410,8 @@ export function registerContactAdresseRoutes(router: RouterType, scope: Permissi
       if (isNaN(id) || id <= 0) { res.status(400).json({ error: 'Invalid ID' }); return }
       const { nom, adresse1, adresse2, adresse3, cp, ville, pays, commentaire, est_defaut_facturation, est_defaut_livraison } = req.body
       await query(
-        `INSERT INTO adresse (IDclient, nom, adresse1, adresse2, adresse3, cp, ville, pays, commentaire, est_defaut, est_defaut_facturation, est_defaut_livraison, est_visible) ` +
-          `VALUES (${id}, ${sqlText(nom)}, ${sqlText(adresse1)}, ${sqlText(adresse2)}, ${sqlText(adresse3)}, ${sqlText(cp)}, ${sqlText(ville)}, ${sqlText(pays)}, ${sqlText(commentaire)}, 0, ${flag(est_defaut_facturation)}, ${flag(est_defaut_livraison)}, 1)`,
+        `INSERT INTO adresse (IDclient, nom, adresse1, adresse2, adresse3, cp, ville, pays, commentaire, consigne_livraison, est_defaut, est_defaut_facturation, est_defaut_livraison, est_visible) ` +
+          `VALUES (${id}, ${sqlText(nom)}, ${sqlText(adresse1)}, ${sqlText(adresse2)}, ${sqlText(adresse3)}, ${sqlText(cp)}, ${sqlText(ville)}, ${sqlText(pays)}, ${sqlText(commentaire)}, ${sqlText(consigneLivraison(req.body.consigne_livraison) ?? '')}, 0, ${flag(est_defaut_facturation)}, ${flag(est_defaut_livraison)}, 1)`,
       )
       res.status(201).json({ ok: true })
     } catch (err) {
@@ -425,9 +426,12 @@ export function registerContactAdresseRoutes(router: RouterType, scope: Permissi
       const aid = parseInt(req.params.aid, 10)
       if (isNaN(aid)) { res.status(400).json({ error: 'Invalid ID' }); return }
       const { nom, adresse1, adresse2, adresse3, cp, ville, pays, commentaire, est_defaut_facturation, est_defaut_livraison } = req.body
+      const consigne = consigneLivraison(req.body.consigne_livraison)
       await query(
         `UPDATE adresse SET nom = ${sqlText(nom)}, adresse1 = ${sqlText(adresse1)}, adresse2 = ${sqlText(adresse2)}, adresse3 = ${sqlText(adresse3)}, ` +
           `cp = ${sqlText(cp)}, ville = ${sqlText(ville)}, pays = ${sqlText(pays)}, commentaire = ${sqlText(commentaire)}, ` +
+          // Only when sent: a caller that does not know the field never blanks it.
+          (consigne !== undefined ? `consigne_livraison = ${sqlText(consigne)}, ` : '') +
           `est_defaut_facturation = ${flag(est_defaut_facturation)}, est_defaut_livraison = ${flag(est_defaut_livraison)} ` +
           `WHERE IDadresse = ${aid}`,
       )

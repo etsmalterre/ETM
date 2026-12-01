@@ -133,6 +133,9 @@ export interface Transport {
   destination: Destination | null
   /** The delivery address (adresse.idadresse), 0 when unknown. */
   idadresse: number
+  /** What the carrier must do at that address (adresse.consigne_livraison,
+   *  migration 0096): printed on the pickup request; '' when none. */
+  consigne_livraison: string
   /** The carrier when every document names the same one, 0 / '' otherwise. */
   idtransporteur: number
   transporteur: string
@@ -144,6 +147,9 @@ export interface Transport {
   places_sol: number | null
   /** The goods plus the empty racks; null while the racks are not counted. */
   poids_brut: number | null
+  /** What the loaded racks weighed, typed by a person after the weighing;
+   *  null until then. The pickup request reads it before the estimate. */
+  poids_pese: number | null
   /** 'YYYY-MM-DD': the pickup day asked, then the one the carrier confirmed. */
   enlevement_prevu: string | null
   /** 'YYYY-MM-DD': the latest delivery day the carrier announced. */
@@ -153,9 +159,42 @@ export interface Transport {
   nb_cartons: number
   poids: number
   faits: Fait[]
+  /** Everything that happened to it, newest first (tab « Journal »). */
+  journal: EntreeJournal[]
+  /** Files dropped on it (tab « Documents »). */
+  nb_fichiers: number
   /** A pickup was asked: the transport can no longer be undone. */
   engage: boolean
 }
+
+/** One line of the journal of a transport: its creation, a fact (or its
+ *  cancellation), a modification, a file added or removed. Computed from
+ *  envoi, envoi_evenement and envoi_journal; nothing is written for it. */
+export interface EntreeJournal {
+  cle: string
+  /** 'YYYY-MM-DD HH:MM:SS' (Europe/Paris). */
+  quand: string
+  par: string
+  titre: string
+  details: string[]
+  /** A fact later cancelled: drawn struck through. */
+  annule: boolean
+  /** A departure or a delivery that can still be cancelled (edit mode). */
+  idfait: number | null
+}
+
+/** What a person can change on a transport, as the journal names it. */
+export interface EtatModifiable {
+  transporteur: string
+  nb_racks: number | null
+  numero_suivi: string
+  enlevement_prevu: string | null
+  livraison_prevue: string | null
+  poids_pese: number | null
+}
+
+/** One field a modification changed, as written in the journal. */
+export interface Changement { champ: string; avant: string; apres: string }
 
 // ── Rules (pure) ─────────────────────────────────────────
 
@@ -431,9 +470,12 @@ interface EnvoiBrut {
   enlevement_prevu: string | null
   livraison_prevue: string | null
   cree_le: string
+  cree_par?: string | null
+  poids_pese?: number | null
 }
 
-interface FaitBrut {
+/** A row of envoi_evenement, cancelled ones included (the journal shows them). */
+export interface FaitBrut {
   id: number
   idenvoi: number
   type: TypeFait
@@ -441,6 +483,96 @@ interface FaitBrut {
   cree_le: string
   par: string | null
   detail: { to?: unknown; cc?: unknown } | null
+  annule_le?: string | null
+  annule_par?: string | null
+}
+
+/** A row of envoi_journal. */
+export interface LigneJournalBrut {
+  id: number
+  idenvoi: number
+  action: 'modifie' | 'fichier_ajoute' | 'fichier_supprime'
+  detail: { changements?: unknown; nom?: unknown } | null
+  cree_le: string
+  par: string | null
+}
+
+const TITRE_FAIT: Record<TypeFait, string> = {
+  enlevement_demande: 'Enlèvement demandé',
+  destinataire_prevenu: 'Destinataire prévenu',
+  parti: 'Déclaré parti',
+  livre: 'Déclaré livré',
+}
+
+/** '2026-11-30' → « 30/11/2026 ». */
+export const dateFr = (ymd: string | null | undefined): string => (ymd ? `${ymd.slice(8, 10)}/${ymd.slice(5, 7)}/${ymd.slice(0, 4)}` : '')
+
+const changementsDe = (v: unknown): Changement[] => (Array.isArray(v)
+  ? v.map((c) => ({ champ: txt(c?.champ), avant: txt(c?.avant), apres: txt(c?.apres) })).filter((c) => c.champ !== '')
+  : [])
+
+/** The journal of a transport, newest first. Pure. */
+export function journalDe(
+  e: Pick<EnvoiBrut, 'cree_le' | 'cree_par'>, faits: readonly FaitBrut[], lignes: readonly LigneJournalBrut[],
+): EntreeJournal[] {
+  const out: EntreeJournal[] = [{ cle: 'cree', quand: e.cree_le, par: txt(e.cree_par), titre: 'Transport créé', details: [], annule: false, idfait: null }]
+  for (const f of faits) {
+    const jourFait = f.type === 'parti' || f.type === 'livre'
+    const a = [...adresses(f.detail?.to), ...adresses(f.detail?.cc)]
+    out.push({
+      cle: `fait-${f.id}`,
+      quand: f.cree_le,
+      par: txt(f.par),
+      titre: jourFait ? `${TITRE_FAIT[f.type]} le ${dateFr(f.date)}` : TITRE_FAIT[f.type],
+      details: a.length > 0 ? [`À ${a.join(', ')}`] : [],
+      annule: !!f.annule_le,
+      idfait: jourFait && !f.annule_le ? Number(f.id) : null,
+    })
+    if (f.annule_le) {
+      out.push({
+        cle: `annule-${f.id}`,
+        quand: f.annule_le,
+        par: txt(f.annule_par),
+        titre: f.type === 'parti' ? 'Départ annulé' : f.type === 'livre' ? 'Livraison annulée' : 'Fait annulé',
+        details: [`${TITRE_FAIT[f.type]} le ${dateFr(f.date)} par erreur`],
+        annule: false,
+        idfait: null,
+      })
+    }
+  }
+  for (const l of lignes) {
+    const nom = txt(l.detail?.nom)
+    out.push({
+      cle: `journal-${l.id}`,
+      quand: l.cree_le,
+      par: txt(l.par),
+      titre: l.action === 'modifie' ? 'Modifié' : l.action === 'fichier_ajoute' ? 'Document ajouté' : 'Document supprimé',
+      details: l.action === 'modifie'
+        ? changementsDe(l.detail?.changements).map((c) => `${c.champ} : ${c.avant || '-'} → ${c.apres || '-'}`)
+        : nom ? [nom] : [],
+      annule: false,
+      idfait: null,
+    })
+  }
+  // Newest first; at the same second, the one written last first.
+  return out.map((x, i) => ({ x, i })).sort((a, b) => b.x.quand.localeCompare(a.x.quand) || b.i - a.i).map(({ x }) => x)
+}
+
+const kgJournal = (n: number | null) => (n == null ? '' : `${String(Math.round(n * 10) / 10).replace('.', ',')} kg`)
+
+/** The fields that differ between two states, in the order of the screen. Pure. */
+export function changementsTransport(avant: EtatModifiable, apres: EtatModifiable): Changement[] {
+  const champs: [string, (s: EtatModifiable) => string][] = [
+    ['Transporteur', (s) => s.transporteur],
+    ['N° de suivi', (s) => s.numero_suivi],
+    ['Enlèvement prévu', (s) => dateFr(s.enlevement_prevu)],
+    ['Livraison au plus tard', (s) => dateFr(s.livraison_prevue)],
+    ['Racks', (s) => (s.nb_racks == null ? '' : String(s.nb_racks))],
+    ['Poids pesé', (s) => kgJournal(s.poids_pese)],
+  ]
+  return champs
+    .map(([champ, lire]) => ({ champ, avant: lire(avant), apres: lire(apres) }))
+    .filter((c) => c.avant !== c.apres)
 }
 
 const adresses = (v: unknown): string[] => (Array.isArray(v) ? v.map((x) => txt(x)).filter(Boolean) : [])
@@ -453,9 +585,13 @@ function faitDe(f: FaitBrut): Fait {
 }
 
 /** One transport from its rows. Pure. */
-export function transportDe(e: EnvoiBrut, docs: readonly DocLu[], faits: readonly FaitBrut[], aujourdHui: string): Transport {
+export function transportDe(
+  e: EnvoiBrut, docs: readonly DocLu[], tousFaits: readonly FaitBrut[], aujourdHui: string,
+  lignesJournal: readonly LigneJournalBrut[] = [], nbFichiers = 0,
+): Transport {
   const premier = docs.find((d) => d.type === 'bon_transfert') ?? docs[0]
-  const lesFaits = faits.map(faitDe)
+  // Cancelled facts are only for the journal: a status never reads them.
+  const lesFaits = tousFaits.filter((f) => !f.annule_le).map(faitDe)
   const nbRacks = e.nb_racks != null && num(e.nb_racks) > 0 ? num(e.nb_racks) : null
   const idsTransporteur = new Set(docs.map((d) => d.idtransporteur))
   const unSeul = idsTransporteur.size === 1 && premier.idtransporteur > 0
@@ -472,6 +608,7 @@ export function transportDe(e: EnvoiBrut, docs: readonly DocLu[], faits: readonl
     iddestinataire_sst: docs.find((d) => d.iddestinataire_sst > 0)?.iddestinataire_sst ?? 0,
     destination: premier.destination,
     idadresse: premier.idadresse,
+    consigne_livraison: '',
     idtransporteur: unSeul ? premier.idtransporteur : 0,
     transporteur: unSeul ? premier.transporteur : '',
     transporteur_mail: unSeul ? premier.transporteur_mail : '',
@@ -479,6 +616,7 @@ export function transportDe(e: EnvoiBrut, docs: readonly DocLu[], faits: readonl
     nb_racks: nbRacks,
     places_sol: nbRacks ? placesAuSol(nbRacks) : null,
     poids_brut: nbRacks ? poidsBrut(poids, nbRacks) : null,
+    poids_pese: e.poids_pese != null && num(e.poids_pese) > 0 ? num(e.poids_pese) : null,
     enlevement_prevu: e.enlevement_prevu,
     livraison_prevue: e.livraison_prevue,
     documents: [...docs].sort((a, b) => a.type.localeCompare(b.type) || a.id - b.id).map(pourEcran),
@@ -486,6 +624,8 @@ export function transportDe(e: EnvoiBrut, docs: readonly DocLu[], faits: readonl
     nb_cartons: docs.reduce((n, d) => n + d.nb_cartons, 0),
     poids,
     faits: lesFaits,
+    journal: journalDe(e, tousFaits, lignesJournal),
+    nb_fichiers: nbFichiers,
     engage: lesFaits.some((f) => f.type === 'enlevement_demande' || f.type === 'parti' || f.type === 'livre'),
   }
   t.action = actionTransport(t, aujourdHui)
@@ -507,24 +647,52 @@ async function documentsDesEnvois(sql: Sql, ids: number[]): Promise<DocLu[]> {
 async function lireTransports(sql: Sql, envois: EnvoiBrut[], aujourdHui: string): Promise<Transport[]> {
   if (envois.length === 0) return []
   const ids = envois.map((e) => Number(e.id))
-  const [docs, faits] = await Promise.all([
+  const [docs, faits, lignes, fichiers] = await Promise.all([
     documentsDesEnvois(sql, ids),
     sql<FaitBrut[]>`
       SELECT id, idenvoi, type, date_fait::text AS date,
-             to_char(cree_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD HH24:MI:SS') AS cree_le, cree_par AS par, detail
+             to_char(cree_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD HH24:MI:SS') AS cree_le, cree_par AS par, detail,
+             to_char(annule_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD HH24:MI:SS') AS annule_le, annule_par
         FROM envoi_evenement
-       WHERE idenvoi IN ${sql(ids)} AND annule_le IS NULL
+       WHERE idenvoi IN ${sql(ids)}
        ORDER BY cree_le, id`,
+    sql<LigneJournalBrut[]>`
+      SELECT id, idenvoi, action, detail,
+             to_char(cree_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD HH24:MI:SS') AS cree_le, cree_par AS par
+        FROM envoi_journal
+       WHERE idenvoi IN ${sql(ids)}
+       ORDER BY cree_le, id`,
+    sql<{ idenvoi: number; n: number }[]>`
+      SELECT idenvoi, count(*)::int AS n FROM envoi_fichier
+       WHERE idenvoi IN ${sql(ids)} AND supprime_le IS NULL
+       GROUP BY idenvoi`,
   ])
-  return envois
-    .map((e) => ({ e, sesDocs: docs.filter((d) => d.idenvoi === Number(e.id)) }))
+  const de = <T extends { idenvoi: number | null }>(rows: readonly T[], id: number) => rows.filter((r) => Number(r.idenvoi) === id)
+  const transports = envois
+    .map((e) => ({ e, sesDocs: de(docs, Number(e.id)) }))
     // A transport whose every document was deleted in ETM carries nothing.
     .filter(({ sesDocs }) => sesDocs.length > 0)
-    .map(({ e, sesDocs }) => transportDe(e, sesDocs, faits.filter((f) => Number(f.idenvoi) === Number(e.id)), aujourdHui))
+    .map(({ e, sesDocs }) => transportDe(
+      e, sesDocs, de(faits, Number(e.id)), aujourdHui, de(lignes, Number(e.id)), de(fichiers, Number(e.id))[0]?.n ?? 0,
+    ))
+  const consignes = await consignesLivraison(sql, transports.map((t) => t.idadresse))
+  for (const t of transports) t.consigne_livraison = consignes.get(t.idadresse) ?? ''
+  return transports
+}
+
+/** The delivery instruction of each address (one query), '' left out. */
+async function consignesLivraison(sql: Sql, idsAdresse: number[]): Promise<Map<number, string>> {
+  const ids = Array.from(new Set(idsAdresse.filter((a) => a > 0)))
+  if (ids.length === 0) return new Map()
+  const rows = await sql<{ idadresse: number; consigne: string }[]>`
+    SELECT idadresse::int AS idadresse, consigne_livraison AS consigne FROM adresse
+     WHERE idadresse IN ${sql(ids)} AND consigne_livraison <> ''`
+  return new Map(rows.map((r) => [Number(r.idadresse), r.consigne.trim()]))
 }
 
 const ENVOI_COLONNES = (sql: Sql) => sql`
   e.id, e.numero_suivi, e.nb_racks, e.enlevement_prevu::text AS enlevement_prevu, e.livraison_prevue::text AS livraison_prevue,
+  e.poids_pese::float8 AS poids_pese, e.cree_par,
   to_char(e.cree_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD HH24:MI:SS') AS cree_le`
 
 /** « Transports »: the transports still open, and those made within `jours` days. */
@@ -549,7 +717,7 @@ export async function lireTransport(idenvoi: number, sql: Sql = mpsPg()): Promis
 
 export type CodeRefus =
   | 'transport_introuvable' | 'document_introuvable' | 'document_bloque' | 'bon_vide' | 'trajets_differents' | 'deja_dans_transport'
-  | 'transport_engage' | 'transporteur_introuvable' | 'deja_declare' | 'date_invalide' | 'fait_introuvable'
+  | 'transport_engage' | 'transporteur_introuvable' | 'deja_declare' | 'date_invalide' | 'fait_introuvable' | 'fichier_introuvable'
 
 /** A refusal the route turns into an HTTP status and a French message. */
 export class RefusTransport extends Error {
@@ -560,6 +728,7 @@ export const STATUT_REFUS: Record<CodeRefus, number> = {
   transport_introuvable: 404,
   document_introuvable: 404,
   fait_introuvable: 404,
+  fichier_introuvable: 404,
   transporteur_introuvable: 404,
   document_bloque: 409,
   bon_vide: 409,
@@ -692,6 +861,8 @@ export interface ModifTransport {
   numero_suivi?: string
   enlevement_prevu?: string | null
   livraison_prevue?: string | null
+  /** kg, the loaded racks weighed; null = not weighed (yet). */
+  poids_pese?: number | null
 }
 
 const corpsModif = z.object({
@@ -700,6 +871,7 @@ const corpsModif = z.object({
   numero_suivi: z.string().max(400).optional(),
   enlevement_prevu: jour.nullable().optional(),
   livraison_prevue: jour.nullable().optional(),
+  poids_pese: z.number().positive().max(100_000).nullable().optional(),
 })
 
 /** The body of PUT /api/expe/envois/:id, or null. A body that names no field
@@ -724,10 +896,22 @@ export async function modifierTransport(idenvoi: number, m: ModifTransport, par:
   await sql.begin(async (t) => {
     const tx = t as unknown as Sql
     const docs = await documentsDe(tx, idenvoi)
+    const avant = await etatModifiable(tx, idenvoi, docs)
+    const apres: EtatModifiable = {
+      ...avant,
+      ...(m.nb_racks !== undefined && { nb_racks: m.nb_racks }),
+      ...(m.numero_suivi !== undefined && { numero_suivi: m.numero_suivi }),
+      ...(m.enlevement_prevu !== undefined && { enlevement_prevu: m.enlevement_prevu }),
+      ...(m.livraison_prevue !== undefined && { livraison_prevue: m.livraison_prevue }),
+      ...(m.poids_pese !== undefined && { poids_pese: m.poids_pese == null ? null : Math.round(m.poids_pese * 10) / 10 }),
+    }
     if (m.idtransporteur !== undefined) {
       if (m.idtransporteur > 0) {
-        const connu = await tx`SELECT 1 FROM transporteur WHERE idtransporteur = ${m.idtransporteur}`
-        if (connu.length === 0) throw new RefusTransport('transporteur_introuvable', 'Ce transporteur n’existe plus.')
+        const [connu] = await tx<{ nom: string | null }[]>`SELECT nom::text AS nom FROM transporteur WHERE idtransporteur = ${m.idtransporteur}`
+        if (!connu) throw new RefusTransport('transporteur_introuvable', 'Ce transporteur n’existe plus.')
+        apres.transporteur = txt(connu.nom)
+      } else {
+        apres.transporteur = ''
       }
       const avis = idsDe(docs, 'avis')
       const divers = idsDe(docs, 'avis_divers')
@@ -740,7 +924,115 @@ export async function modifierTransport(idenvoi: number, m: ModifTransport, par:
     if (m.numero_suivi !== undefined) await tx`UPDATE envoi SET numero_suivi = ${m.numero_suivi} WHERE id = ${idenvoi}`
     if (m.enlevement_prevu !== undefined) await tx`UPDATE envoi SET enlevement_prevu = ${m.enlevement_prevu}::date WHERE id = ${idenvoi}`
     if (m.livraison_prevue !== undefined) await tx`UPDATE envoi SET livraison_prevue = ${m.livraison_prevue}::date WHERE id = ${idenvoi}`
+    if (m.poids_pese !== undefined) await tx`UPDATE envoi SET poids_pese = ${apres.poids_pese} WHERE id = ${idenvoi}`
     await tx`UPDATE envoi SET modifie_le = now(), modifie_par_id = ${par.id}, modifie_par = ${par.nom} WHERE id = ${idenvoi}`
+    // The journal keeps what changed, field by field (tab « Journal »).
+    const changements = changementsTransport(avant, apres)
+    if (changements.length > 0) await journaliser(tx, idenvoi, 'modifie', { changements }, par)
+  })
+}
+
+/** What the journal compares a modification against: the envoi's own fields
+ *  and the carrier its documents name (« plusieurs » when they differ). */
+async function etatModifiable(tx: Sql, idenvoi: number, docs: readonly RefDocument[]): Promise<EtatModifiable> {
+  const [e] = await tx<{ nb_racks: number | null; numero_suivi: string | null; enlevement_prevu: string | null; livraison_prevue: string | null; poids_pese: number | null }[]>`
+    SELECT nb_racks, numero_suivi, enlevement_prevu::text AS enlevement_prevu, livraison_prevue::text AS livraison_prevue,
+           poids_pese::float8 AS poids_pese
+      FROM envoi WHERE id = ${idenvoi}`
+  const avis = idsDe(docs, 'avis')
+  const divers = idsDe(docs, 'avis_divers')
+  const bons = idsDe(docs, 'bon_transfert')
+  const ids = new Set<number>()
+  const lire = async (rows: Promise<{ id: number | null }[]>) => { for (const r of await rows) ids.add(num(r.id)) }
+  if (avis.length) await lire(tx`SELECT idtransporteur AS id FROM expedition WHERE idsociete = 1 AND idexpedition IN ${tx(avis)}`)
+  if (divers.length) await lire(tx`SELECT idtransporteur AS id FROM expedition_divers WHERE idexpedition_divers IN ${tx(divers)}`)
+  if (bons.length) await lire(tx`SELECT idtransporteur AS id FROM bon_transfert WHERE idbon_transfert IN ${tx(bons)}`)
+  let transporteur = ''
+  if (ids.size > 1) transporteur = 'plusieurs'
+  else if (ids.size === 1 && [...ids][0] > 0) {
+    const [r] = await tx<{ nom: string | null }[]>`SELECT nom::text AS nom FROM transporteur WHERE idtransporteur = ${[...ids][0]}`
+    transporteur = txt(r?.nom)
+  }
+  return {
+    transporteur,
+    nb_racks: e?.nb_racks != null && num(e.nb_racks) > 0 ? num(e.nb_racks) : null,
+    numero_suivi: txt(e?.numero_suivi),
+    enlevement_prevu: e?.enlevement_prevu ?? null,
+    livraison_prevue: e?.livraison_prevue ?? null,
+    poids_pese: e?.poids_pese != null ? num(e.poids_pese) : null,
+  }
+}
+
+async function journaliser(tx: Sql, idenvoi: number, action: LigneJournalBrut['action'], detail: Record<string, unknown>, par: Auteur): Promise<void> {
+  await tx`
+    INSERT INTO envoi_journal (idenvoi, action, detail, cree_par_id, cree_par)
+    VALUES (${idenvoi}, ${action}, ${tx.json(detail as Parameters<Sql['json']>[0])}, ${par.id}, ${par.nom})`
+}
+
+// ── Files (tab « Documents ») ────────────────────────────
+
+/** A file dropped on a transport, without its bytes. */
+export interface FichierTransport {
+  id: number
+  nom: string
+  type_mime: string
+  taille: number
+  /** 'YYYY-MM-DD HH:MM:SS' (Europe/Paris). */
+  cree_le: string
+  par: string
+}
+
+/** 25 MB: a scanned CMR or a phone photo, never a video. */
+export const TAILLE_MAX_FICHIER = 25 * 1024 * 1024
+
+export async function listerFichiers(idenvoi: number, sql: Sql = mpsPg()): Promise<FichierTransport[]> {
+  const rows = await sql<(FichierTransport & { par: string | null })[]>`
+    SELECT id, nom, type_mime, taille,
+           to_char(cree_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD HH24:MI:SS') AS cree_le, cree_par AS par
+      FROM envoi_fichier
+     WHERE idenvoi = ${idenvoi} AND supprime_le IS NULL
+     ORDER BY cree_le DESC, id DESC`
+  return rows.map((r) => ({ ...r, id: Number(r.id), taille: num(r.taille), par: txt(r.par) }))
+}
+
+/** Add a file to a transport, at any step: a signed CMR comes back after the
+ *  delivery. The journal says so. */
+export async function ajouterFichier(
+  idenvoi: number, f: { nom: string; type_mime: string; contenu: Buffer }, par: Auteur, sql: Sql = mpsPg(),
+): Promise<FichierTransport> {
+  return await sql.begin(async (t) => {
+    const tx = t as unknown as Sql
+    await documentsDe(tx, idenvoi)
+    const nom = f.nom.replace(/\s+/g, ' ').trim().slice(0, 250) || 'Document'
+    const [row] = await tx<{ id: number; cree_le: string }[]>`
+      INSERT INTO envoi_fichier (idenvoi, nom, type_mime, taille, contenu, cree_par_id, cree_par)
+      VALUES (${idenvoi}, ${nom}, ${f.type_mime || 'application/octet-stream'}, ${f.contenu.length}, ${f.contenu}, ${par.id}, ${par.nom})
+      RETURNING id, to_char(cree_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD HH24:MI:SS') AS cree_le`
+    await journaliser(tx, idenvoi, 'fichier_ajoute', { nom, idfichier: Number(row.id) }, par)
+    return { id: Number(row.id), nom, type_mime: f.type_mime, taille: f.contenu.length, cree_le: row.cree_le, par: par.nom }
+  }) as FichierTransport
+}
+
+/** The bytes of one file, or null. */
+export async function lireFichier(
+  idenvoi: number, idfichier: number, sql: Sql = mpsPg(),
+): Promise<{ nom: string; type_mime: string; contenu: Buffer } | null> {
+  const [row] = await sql<{ nom: string; type_mime: string; contenu: Buffer }[]>`
+    SELECT nom, type_mime, contenu FROM envoi_fichier
+     WHERE id = ${idfichier} AND idenvoi = ${idenvoi} AND supprime_le IS NULL`
+  return row ?? null
+}
+
+/** Remove a file from a transport. The row stays (supprime_le). */
+export async function supprimerFichier(idenvoi: number, idfichier: number, par: Auteur, sql: Sql = mpsPg()): Promise<void> {
+  await sql.begin(async (t) => {
+    const tx = t as unknown as Sql
+    const [row] = await tx<{ nom: string }[]>`
+      UPDATE envoi_fichier SET supprime_le = now(), supprime_par_id = ${par.id}, supprime_par = ${par.nom}
+       WHERE id = ${idfichier} AND idenvoi = ${idenvoi} AND supprime_le IS NULL
+       RETURNING nom`
+    if (!row) throw new RefusTransport('fichier_introuvable', 'Ce document n’existe plus. Actualisez la liste.')
+    await journaliser(tx, idenvoi, 'fichier_supprime', { nom: row.nom, idfichier }, par)
   })
 }
 

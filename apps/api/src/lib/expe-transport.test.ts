@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   POIDS_RACK_VIDE_KG, actionTransport, blocage, cleTrajet, lireCreation, lireFait, lireModifTransport, placesAuSol, poidsBrut,
-  statutTransport, transportDe, type DocLu, type Fait, type TypeFait,
+  changementsTransport, journalDe, statutTransport, transportDe, type DocLu, type EtatModifiable, type Fait, type TypeFait,
 } from './expe-transport.js'
 
 const fait = (type: TypeFait, date = '2026-11-26'): Pick<Fait, 'type' | 'date'> => ({ type, date })
@@ -180,5 +180,63 @@ describe('bodies', () => {
     expect(lireFait({ type: 'parti', date: '2026-11-27' })).toEqual({ type: 'parti', date: '2026-11-27' })
     expect(lireFait({ type: 'enlevement_demande', date: '2026-11-27' })).toBeNull()
     expect(lireFait({ type: 'livre', date: 'demain' })).toBeNull()
+  })
+})
+
+describe('the weighed load', () => {
+  it('is read from the envoi, and accepted by a modification', () => {
+    const envoi = { id: 5, numero_suivi: '', nb_racks: 4, enlevement_prevu: null, livraison_prevue: null, cree_le: '2026-11-26 10:00:00' }
+    expect(transportDe({ ...envoi, poids_pese: 951 }, [doc()], [], '2026-11-26').poids_pese).toBe(951)
+    expect(transportDe(envoi, [doc()], [], '2026-11-26').poids_pese).toBeNull()
+    expect(lireModifTransport({ poids_pese: 951.5 })).toEqual({ poids_pese: 951.5 })
+    expect(lireModifTransport({ poids_pese: null })).toEqual({ poids_pese: null })
+    expect(lireModifTransport({ poids_pese: 0 })).toBeNull()
+  })
+})
+
+describe('changementsTransport', () => {
+  const avant: EtatModifiable = {
+    transporteur: 'LACHAL 59', nb_racks: 3, numero_suivi: '', enlevement_prevu: null, livraison_prevue: null, poids_pese: null,
+  }
+  it('names each field that changed, before and after', () => {
+    expect(changementsTransport(avant, { ...avant, nb_racks: 4, poids_pese: 932, enlevement_prevu: '2026-12-02' })).toEqual([
+      { champ: 'Enlèvement prévu', avant: '', apres: '02/12/2026' },
+      { champ: 'Racks', avant: '3', apres: '4' },
+      { champ: 'Poids pesé', avant: '', apres: '932 kg' },
+    ])
+  })
+  it('is empty when nothing changed', () => {
+    expect(changementsTransport(avant, { ...avant })).toEqual([])
+  })
+})
+
+describe('journalDe', () => {
+  const envoi = { cree_le: '2026-11-30 09:00:00', cree_par: 'Laetitia' }
+  const brut = (o: Partial<Parameters<typeof journalDe>[1][number]>) => ({
+    id: 1, idenvoi: 5, type: 'parti' as const, date: '2026-11-30', cree_le: '2026-11-30 15:00:00', par: 'Laetitia', detail: null, ...o,
+  })
+  it('lists creation, facts, cancellations and changes, newest first', () => {
+    const j = journalDe(envoi, [
+      brut({ id: 7, type: 'enlevement_demande', cree_le: '2026-11-30 10:00:00', detail: { to: ['exploit@lachal.fr'] } }),
+      brut({ id: 8, annule_le: '2026-11-30 16:00:00', annule_par: 'Vincent' }),
+    ], [
+      { id: 3, idenvoi: 5, action: 'modifie', detail: { changements: [{ champ: 'Racks', avant: '', apres: '4' }] }, cree_le: '2026-11-30 09:30:00', par: 'Laetitia' },
+      { id: 4, idenvoi: 5, action: 'fichier_ajoute', detail: { nom: 'CMR.pdf' }, cree_le: '2026-11-30 17:00:00', par: 'Laetitia' },
+    ])
+    expect(j.map((e) => e.titre)).toEqual([
+      'Document ajouté', 'Départ annulé', 'Déclaré parti le 30/11/2026', 'Enlèvement demandé', 'Modifié', 'Transport créé',
+    ])
+    expect(j[2]).toMatchObject({ annule: true, idfait: null })
+    expect(j[3].details).toEqual(['À exploit@lachal.fr'])
+    expect(j[4].details).toEqual(['Racks : - → 4'])
+  })
+  it('offers to cancel a departure still standing', () => {
+    expect(journalDe(envoi, [brut({ id: 9 })], [])[0].idfait).toBe(9)
+  })
+  it('keeps cancelled facts out of the status', () => {
+    const e = { id: 5, numero_suivi: '', nb_racks: 3, enlevement_prevu: null, livraison_prevue: null, cree_le: '2026-11-26 10:00:00' }
+    const t = transportDe(e, [doc()], [brut({ annule_le: '2026-11-30 16:00:00' })], '2026-11-30')
+    expect(t.statut).toBe('pret_a_partir')
+    expect(t.journal.length).toBe(3)
   })
 })

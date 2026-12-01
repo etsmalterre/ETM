@@ -2472,6 +2472,64 @@ ${grantApi('USAGE, SELECT', 'SEQUENCE transporteur_contact_id_seq')}
 ${grantApi('INSERT, UPDATE', 'transporteur')}
 `,
   },
+  {
+    // Expe › Transports, the sidebar in tabs Infos / Documents / Journal
+    // (Vincent 2026-12-01, lib/expe-transport.ts):
+    //   - envoi.poids_pese: the weight typed after the truck load is weighed
+    //     (racks included). Laetitia types it from Olivier's weighing; until
+    //     then the pickup request reads the estimate (goods + 40 kg a rack).
+    //   - envoi_fichier: what is dropped on a transport (signed CMR, delivery
+    //     note returned, photo). Removed = supprime_le, the bytes stay.
+    //   - envoi_journal: what a person changed (modifie, with the before and
+    //     after of each field) and the files added or removed. The facts
+    //     (envoi_evenement) and the creation are read from their own rows:
+    //     the journal of a transport merges the three.
+    name: '0095_expe_envoi_journal_fichiers',
+    sql: `
+ALTER TABLE envoi ADD COLUMN poids_pese numeric(10, 1) CHECK (poids_pese > 0);
+CREATE TABLE envoi_fichier (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idenvoi bigint NOT NULL REFERENCES envoi (id) ON DELETE CASCADE,
+  nom text NOT NULL,
+  type_mime text NOT NULL DEFAULT 'application/octet-stream',
+  taille integer NOT NULL,
+  contenu bytea NOT NULL,
+  cree_le timestamptz NOT NULL DEFAULT now(),
+  cree_par_id bigint NOT NULL DEFAULT 0,
+  cree_par text,
+  supprime_le timestamptz,
+  supprime_par_id bigint,
+  supprime_par text
+);
+CREATE INDEX envoi_fichier_envoi ON envoi_fichier (idenvoi) WHERE supprime_le IS NULL;
+CREATE TABLE envoi_journal (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idenvoi bigint NOT NULL REFERENCES envoi (id) ON DELETE CASCADE,
+  action text NOT NULL CHECK (action IN ('modifie', 'fichier_ajoute', 'fichier_supprime')),
+  detail jsonb,
+  cree_le timestamptz NOT NULL DEFAULT now(),
+  cree_par_id bigint NOT NULL DEFAULT 0,
+  cree_par text
+);
+CREATE INDEX envoi_journal_envoi ON envoi_journal (idenvoi, cree_le);
+${grantApi('SELECT, INSERT, UPDATE', 'envoi_fichier')}
+${grantApi('USAGE, SELECT', 'SEQUENCE envoi_fichier_id_seq')}
+${grantApi('SELECT, INSERT', 'envoi_journal')}
+${grantApi('USAGE, SELECT', 'SEQUENCE envoi_journal_id_seq')}
+`,
+  },
+  {
+    // « Consigne de livraison » (Vincent 2026-12-01): what the carrier must do
+    // at a delivery address (appointment to book, reception hours, tail lift,
+    // call before). Printed on Expe's pickup request and its mail. Never the
+    // `commentaire`, which stays an internal note (it also holds « Adresse
+    // pour les soumissions », a forwarder's contacts). No copy of the
+    // existing comments: they are moved by hand.
+    name: '0096_adresse_consigne_livraison',
+    sql: `
+ALTER TABLE adresse ADD COLUMN consigne_livraison text NOT NULL DEFAULT '';
+`,
+  },
 ]
 
 export interface MigrationStatus {
