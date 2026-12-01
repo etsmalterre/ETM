@@ -39,6 +39,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { PopoverSelect, SearchableCombobox } from '@/components/ui/popover-select'
 import { MasterDetailLayout } from '@/components/layout/MasterDetailLayout'
 import { useAutoSelectFirst } from '@/hooks/useAutoSelectFirst'
+import { ImprimerBlDivers } from '@/components/expeditions/ImprimerBlDivers'
 import { SendEmailDialog } from '@/components/email/SendEmailDialog'
 import { postEmail } from '@/lib/email'
 import { cn } from '@/lib/utils'
@@ -449,10 +450,6 @@ export function ClientsExpeditions() {
             onSave={() => saveHeaderMut.mutate()}
             isSaving={saveHeaderMut.isPending}
             onDelete={() => setDeleteConfirmOpen(true)}
-            onPrintClick={() => {
-              // Avis d'expédition PDF — formelle (BL) and divers (BL divers).
-              if (selectedId !== null) window.open(`${API_URL}/expeditions/${bucket}/${selectedId}/pdf`, '_blank')
-            }}
             onEmailClick={() => setEmailOpen(true)}
           />
         }
@@ -965,7 +962,7 @@ function TransportPickDialog({
 
 /** Print button for formelle expeditions — a small popover menu offering the
  *  printable documents (avis d'expédition / bon de transport / info matières).
- *  Divers keeps the plain one-click Printer button (BL only). */
+ *  Divers has its own menu: the BL, or « 1 carton par page » (ImprimerBlDivers). */
 function PrintMenuButton({ expeditionId, blBlocked }: { expeditionId: number; blBlocked: boolean }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -1030,7 +1027,7 @@ function PrintMenuButton({ expeditionId, blBlocked }: { expeditionId: number; bl
 function DetailHeader({
   expedition, isLoading, isEditing, editable,
   onStartEdit, onCancelEdit, onSave, isSaving,
-  onDelete, onPrintClick, onEmailClick,
+  onDelete, onEmailClick,
 }: {
   expedition: ExpeditionDetail | null
   isLoading: boolean
@@ -1041,7 +1038,6 @@ function DetailHeader({
   onSave: () => void
   isSaving: boolean
   onDelete: () => void
-  onPrintClick: () => void
   onEmailClick: () => void
 }) {
   if (!expedition && !isLoading) return null
@@ -1102,9 +1098,11 @@ function DetailHeader({
                 {expedition.kind === 'formelle' ? (
                   <PrintMenuButton expeditionId={expedition.id} blBlocked={aDefinir} />
                 ) : (
-                  <Button variant="outline" size="icon" className="h-9 w-9" title={aDefinir ? ADRESSE_A_DEFINIR_BLOQUE : 'Imprimer'} disabled={aDefinir} onClick={onPrintClick}>
-                    <Printer className="h-4 w-4" />
-                  </Button>
+                  <ImprimerBlDivers
+                    expeditionId={expedition.id}
+                    disabled={aDefinir}
+                    title={aDefinir ? ADRESSE_A_DEFINIR_BLOQUE : 'Imprimer'}
+                  />
                 )}
                 <Button variant="outline" size="icon" className="h-9 w-9" title={aDefinir ? ADRESSE_A_DEFINIR_BLOQUE : 'Envoyer un email'} disabled={aDefinir} onClick={onEmailClick}>
                   <AtSign className="h-4 w-4" />

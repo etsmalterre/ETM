@@ -9,6 +9,10 @@
 //    following lines muted) then a framed items table (désignation · quantité)
 //    with a per-carton count row
 //  - a gold grand-total box counting cartons, articles and pieces.
+// « 1 carton par page » (LIVA #1418, Isabelle): a print-only option where each
+// carton starts its own page under a « Carton 3 / 7 » line, so one sheet goes
+// on each parcel; the grand total stays after the last carton. The emailed BL
+// never takes it (one compact document for the client).
 // ⚠️ NO PRICE ANYWHERE, by design (LIVA #1127, Isabelle, 2026-09). An avis
 // d'expédition is a delivery document: the legacy ETAT_Expédition_diverse
 // (model: DIV632 for Unicycle) prints designation + "N Pièce" and nothing else,
@@ -128,6 +132,8 @@ const styles = StyleSheet.create({
   carton: { marginBottom: 14 },
   cartonTitre: { fontSize: 11.5, color: colors.primary, fontWeight: 900, lineHeight: 1.35 },
   cartonLine: { fontSize: 10.5, color: colors.text, lineHeight: 1.35 },
+  cartonTitreRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  cartonCompteur: { fontSize: 16, color: colors.primary, fontWeight: 900, lineHeight: 1.2 },
   cartonEmpty: { fontSize: sizes.fontSm, color: colors.muted, lineHeight: 1.35, marginTop: 3 },
 
   // Items table
@@ -227,12 +233,118 @@ function MetaRow({ icon, label, value }: { icon: React.ReactNode; label: string;
   )
 }
 
-export function BonLivraisonDiversPdf({ data }: { data: BonLivraisonDiversPdfData }) {
+export function BonLivraisonDiversPdf({ data, cartonParPage = false }: {
+  data: BonLivraisonDiversPdfData
+  /** Each carton on its own page, numbered « Carton i / N » (LIVA #1418). */
+  cartonParPage?: boolean
+}) {
   const deliveryAddress = buildDeliveryAddress(data)
   const allItems = data.cartons.flatMap((c) => c.items)
   const nbCartons = data.cartons.length
   const nbArticles = allItems.length
   const grandQty = quantiteParUnite(allItems)
+
+  // Top row: delivery address + shipment metadata.
+  const topRow = (
+    <View style={styles.topRow}>
+      <View style={styles.topRowSlot}>
+        <AddressCard data={deliveryAddress} stretch />
+      </View>
+      <View style={styles.topRowSlot}>
+        <View style={styles.metaCard}>
+          <MetaRow icon={<UserIcon />} label="Client" value={data.clientNom || '—'} />
+          {data.refClient ? (
+            <MetaRow icon={<MessageSquareIcon />} label="Réf. client" value={data.refClient} />
+          ) : null}
+          {data.transporteurNom ? (
+            <MetaRow icon={<TruckIcon />} label="Transporteur" value={data.transporteurNom} />
+          ) : null}
+        </View>
+      </View>
+    </View>
+  )
+
+  // « i / N » beside the carton's label once each carton has its own sheet.
+  const parPage = cartonParPage && nbCartons > 1
+
+  const cartonBlock = (carton: BlDiversCarton, ci: number) => {
+    const lines = carton.detail.split(/\r?\n/).map((s) => s.trim()).filter((s) => s.length > 0)
+    const titre = lines[0] || `Carton ${ci + 1}`
+    const rest = lines.slice(1)
+    return (
+      <View key={ci} style={styles.carton}>
+        {/* Keep the carton label glued to the start of its items table
+            instead of stranding it at a page bottom. */}
+        <View wrap={false} minPresenceAhead={90}>
+          {parPage ? (
+            <View style={styles.cartonTitreRow}>
+              <Text style={[styles.cartonTitre, { flex: 1 }]}>{titre}</Text>
+              <Text style={styles.cartonCompteur}>{`${ci + 1} / ${nbCartons}`}</Text>
+            </View>
+          ) : (
+            <Text style={styles.cartonTitre}>{titre}</Text>
+          )}
+          {rest.map((r, ri) => (
+            <Text key={ri} style={styles.cartonLine}>{r}</Text>
+          ))}
+        </View>
+
+        {carton.items.length === 0 ? (
+          <Text style={styles.cartonEmpty}>Aucun article</Text>
+        ) : (
+          <View style={styles.table}>
+            <View style={styles.tableHeader} fixed>
+              <Text style={[styles.tableHeaderCell, styles.colDesignation]}>DÉSIGNATION</Text>
+              <Text style={[styles.tableHeaderCell, styles.colQty]}>QUANTITÉ</Text>
+            </View>
+            {carton.items.map((it, ii) => (
+              <View key={ii} style={styles.tableRow}>
+                <Text style={[styles.cellBase, styles.colDesignation]}>
+                  {it.designation || '—'}
+                  {it.variations ? <Text style={styles.cellMuted}>{`  ·  ${it.variations}`}</Text> : null}
+                </Text>
+                <Text style={[styles.cellBase, styles.colQty]}>{qtyLabel(it)}</Text>
+              </View>
+            ))}
+            <View style={styles.cartonTotalRow}>
+              <Text style={[styles.cartonTotalLabel, styles.colDesignation]}>
+                {`Total carton - ${carton.items.length} article${carton.items.length > 1 ? 's' : ''}`}
+              </Text>
+              <Text style={[styles.cartonTotalCell, styles.colQty]}>{quantiteParUnite(carton.items)}</Text>
+            </View>
+          </View>
+        )}
+      </View>
+    )
+  }
+
+  // Grand total for the whole expedition.
+  const grandTotal = (
+    <View style={styles.grandWrapper} wrap={false}>
+      <View style={styles.grand}>
+        <View style={styles.grandRow}>
+          <Text style={styles.grandLabel}>
+            {`TOTAL EXPÉDITION - ${nbCartons} CARTON${nbCartons > 1 ? 'S' : ''} · ${nbArticles} ARTICLE${nbArticles > 1 ? 'S' : ''}`}
+          </Text>
+          {grandQty ? <Text style={styles.grandValue}>{grandQty}</Text> : null}
+        </View>
+      </View>
+    </View>
+  )
+
+  // Per-page mode: each carton is its own logical Page (a nested `break` is
+  // dropped by the paginator once the flow has split), each sheet repeating
+  // the address + client so it stands alone on its parcel; the total follows
+  // the last carton.
+  const extraPages = parPage
+    ? data.cartons.slice(1).map((carton, i) => (
+        <React.Fragment key={i}>
+          {topRow}
+          {cartonBlock(carton, i + 1)}
+          {i === nbCartons - 2 ? grandTotal : null}
+        </React.Fragment>
+      ))
+    : undefined
 
   return (
     <MalterreDocument
@@ -241,81 +353,11 @@ export function BonLivraisonDiversPdf({ data }: { data: BonLivraisonDiversPdfDat
       reference={`BL divers N°${data.numero}`}
       documentDate={data.dateLong || ''}
       title={`Avis d'expédition diverse ${data.numero}`}
+      extraPages={extraPages}
     >
-      {/* Top row: delivery address + shipment metadata */}
-      <View style={styles.topRow}>
-        <View style={styles.topRowSlot}>
-          <AddressCard data={deliveryAddress} stretch />
-        </View>
-        <View style={styles.topRowSlot}>
-          <View style={styles.metaCard}>
-            <MetaRow icon={<UserIcon />} label="Client" value={data.clientNom || '—'} />
-            {data.refClient ? (
-              <MetaRow icon={<MessageSquareIcon />} label="Réf. client" value={data.refClient} />
-            ) : null}
-            {data.transporteurNom ? (
-              <MetaRow icon={<TruckIcon />} label="Transporteur" value={data.transporteurNom} />
-            ) : null}
-          </View>
-        </View>
-      </View>
-
-      {/* One section per carton */}
-      {data.cartons.map((carton, ci) => {
-        const lines = carton.detail.split(/\r?\n/).map((s) => s.trim()).filter((s) => s.length > 0)
-        const titre = lines[0] || `Carton ${ci + 1}`
-        const rest = lines.slice(1)
-        return (
-          <View key={ci} style={styles.carton}>
-            {/* Keep the carton label glued to the start of its items table
-                instead of stranding it at a page bottom. */}
-            <View wrap={false} minPresenceAhead={90}>
-              <Text style={styles.cartonTitre}>{titre}</Text>
-              {rest.map((r, ri) => (
-                <Text key={ri} style={styles.cartonLine}>{r}</Text>
-              ))}
-            </View>
-
-            {carton.items.length === 0 ? (
-              <Text style={styles.cartonEmpty}>Aucun article</Text>
-            ) : (
-              <View style={styles.table}>
-                <View style={styles.tableHeader} fixed>
-                  <Text style={[styles.tableHeaderCell, styles.colDesignation]}>DÉSIGNATION</Text>
-                  <Text style={[styles.tableHeaderCell, styles.colQty]}>QUANTITÉ</Text>
-                </View>
-                {carton.items.map((it, ii) => (
-                  <View key={ii} style={styles.tableRow}>
-                    <Text style={[styles.cellBase, styles.colDesignation]}>
-                      {it.designation || '—'}
-                      {it.variations ? <Text style={styles.cellMuted}>{`  ·  ${it.variations}`}</Text> : null}
-                    </Text>
-                    <Text style={[styles.cellBase, styles.colQty]}>{qtyLabel(it)}</Text>
-                  </View>
-                ))}
-                <View style={styles.cartonTotalRow}>
-                  <Text style={[styles.cartonTotalLabel, styles.colDesignation]}>
-                    {`Total carton - ${carton.items.length} article${carton.items.length > 1 ? 's' : ''}`}
-                  </Text>
-                  <Text style={[styles.cartonTotalCell, styles.colQty]}>{quantiteParUnite(carton.items)}</Text>
-                </View>
-              </View>
-            )}
-          </View>
-        )
-      })}
-
-      {/* Grand total for the whole expedition */}
-      <View style={styles.grandWrapper} wrap={false}>
-        <View style={styles.grand}>
-          <View style={styles.grandRow}>
-            <Text style={styles.grandLabel}>
-              {`TOTAL EXPÉDITION - ${nbCartons} CARTON${nbCartons > 1 ? 'S' : ''} · ${nbArticles} ARTICLE${nbArticles > 1 ? 'S' : ''}`}
-            </Text>
-            {grandQty ? <Text style={styles.grandValue}>{grandQty}</Text> : null}
-          </View>
-        </View>
-      </View>
+      {topRow}
+      {parPage ? cartonBlock(data.cartons[0], 0) : data.cartons.map(cartonBlock)}
+      {parPage ? null : grandTotal}
     </MalterreDocument>
   )
 }

@@ -71,6 +71,7 @@ import { CaseACocher, RollTable, type RollTableColumn } from '@/components/stock
 import type { RollNoteDefect } from '@/components/shared/RollNotes'
 import { MasterDetailLayout } from '@/components/layout/MasterDetailLayout'
 import { useAutoSelectFirst } from '@/hooks/useAutoSelectFirst'
+import { ImprimerBlDivers } from '@/components/expeditions/ImprimerBlDivers'
 import { SendEmailDialog } from '@/components/email/SendEmailDialog'
 import { cn } from '@/lib/utils'
 import { LineStat, SOULIGNE_INFO } from '@/components/commandes/LineStat'
@@ -4041,13 +4042,13 @@ function DiversLineDrawer({
                   {
                     key: 'actions', label: '', align: 'right', render: (r) => (!r.premier ? '' : (
                       <span className="inline-flex items-center gap-0.5">
-                        <Button
-                          variant="ghost" size="icon" className="h-6 w-6 text-muted-foreground hover:text-accent hover:bg-accent/10"
+                        <ImprimerBlDivers
+                          expeditionId={r.exp.IDexpedition_divers}
+                          variant="ghost"
+                          className="h-6 w-6 text-muted-foreground hover:text-accent hover:bg-accent/10"
+                          iconClassName="h-3.5 w-3.5"
                           title="Imprimer le bon de livraison"
-                          onClick={() => window.open(`${API_URL}/expeditions/divers/${r.exp.IDexpedition_divers}/pdf`, '_blank')}
-                        >
-                          <Printer className="h-3.5 w-3.5" />
-                        </Button>
+                        />
                         <Button
                           variant="ghost" size="icon" className="h-6 w-6 text-muted-foreground hover:text-accent hover:bg-accent/10"
                           title="Envoyer un email"
@@ -4554,14 +4555,13 @@ function ExpeditionGroupeeDialog({
               </p>
             </div>
             <div className="flex items-center gap-1.5 flex-shrink-0">
-              <Button
-                variant="ghost" size="icon"
+              <ImprimerBlDivers
+                expeditionId={selectedExp?.IDexpedition_divers ?? 0}
+                disabled={!selectedExp}
+                variant="ghost"
                 className="h-8 w-8 text-white/80 hover:bg-white/15 hover:text-white"
-                title="Bon de livraison" disabled={!selectedExp}
-                onClick={() => selectedExp && window.open(`${API_URL}/expeditions/divers/${selectedExp.IDexpedition_divers}/pdf`, '_blank')}
-              >
-                <Printer className="h-4 w-4" />
-              </Button>
+                title="Bon de livraison"
+              />
               <Button
                 variant="ghost" size="icon"
                 className="h-8 w-8 text-white/80 hover:bg-white/15 hover:text-white"

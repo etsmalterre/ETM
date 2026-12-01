@@ -3313,9 +3313,12 @@ export async function buildBlDiversPdfData(id: number): Promise<BonLivraisonDive
   }
 }
 
-export async function renderBlDiversPdfBuffer(data: BonLivraisonDiversPdfData): Promise<Buffer> {
+export async function renderBlDiversPdfBuffer(
+  data: BonLivraisonDiversPdfData,
+  opts: { cartonParPage?: boolean } = {},
+): Promise<Buffer> {
   return renderToBuffer(
-    React.createElement(BonLivraisonDiversPdf, { data }) as unknown as React.ReactElement<
+    React.createElement(BonLivraisonDiversPdf, { data, cartonParPage: !!opts.cartonParPage }) as unknown as React.ReactElement<
       import('@react-pdf/renderer').DocumentProps
     >,
   )
@@ -3328,9 +3331,11 @@ expeditionsRouter.get('/divers/:id/pdf', async (req: Request, res: Response) => 
     if (await avisAdresseADefinir('divers', id)) { res.status(409).json(ADRESSE_A_DEFINIR_REFUS); return }
     const data = await buildBlDiversPdfData(id)
     if (!data) { res.status(404).json({ error: 'Expédition not found' }); return }
-    const buffer = await renderBlDiversPdfBuffer(data)
+    // ?carton_par_page=1: print-only layout, one sheet per parcel (LIVA #1418).
+    const cartonParPage = req.query.carton_par_page === '1'
+    const buffer = await renderBlDiversPdfBuffer(data, { cartonParPage })
     res.setHeader('Content-Type', 'application/pdf')
-    res.setHeader('Content-Disposition', `inline; filename="BL-divers-${id}.pdf"`)
+    res.setHeader('Content-Disposition', `inline; filename="BL-divers-${id}${cartonParPage ? '-cartons' : ''}.pdf"`)
     res.removeHeader('X-Frame-Options')
     res.removeHeader('Content-Security-Policy')
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin')

@@ -567,6 +567,13 @@ export interface MalterreDocumentProps {
     withHeader?: boolean
     children: React.ReactNode
   }
+  /** Further logical <Page>s, each starting on a new sheet under the branded
+   *  header band, like `secondPage` with `withHeader`. A forced page break
+   *  inside one long Page is unreliable in @react-pdf (a nested `break` is
+   *  dropped once the flow has split), so a document that needs one block per
+   *  sheet gives each block its own Page — the BL divers « 1 carton par page »
+   *  (LIVA #1418). Rendered after `secondPage`. */
+  extraPages?: React.ReactNode[]
   /** Legal entity issuing the document — drives the footer block (SIRET / TVA /
    *  capital) and the PDF author. Defaults to ETS Malterre; pass `companyTrm`
    *  for documents Tricotage Malterre signs (its avis d'expédition). The logo
@@ -709,6 +716,7 @@ export function MalterreDocument({
   contentPaddingTop,
   children,
   secondPage,
+  extraPages,
   issuer = company,
 }: MalterreDocumentProps) {
   return (
@@ -800,6 +808,29 @@ export function MalterreDocument({
           <PageFooter issuer={issuer} />
         </Page>
       )}
+
+      {(extraPages ?? []).map((pageChildren, i) => (
+        <Page
+          key={i}
+          size="A4"
+          orientation={orientation}
+          style={[styles.page, { paddingTop: HEADER_PAGE_PADDING_TOP }]}
+        >
+          <PageHeader
+            documentType={documentType}
+            reference={reference}
+            documentDate={documentDate}
+            compactTitle={compactTitle}
+            subtleReference={subtleReference}
+            fixed
+          />
+          <View style={styles.contentLean}>
+            {pageChildren}
+          </View>
+          <PageNumber />
+          <PageFooter issuer={issuer} />
+        </Page>
+      ))}
     </Document>
   )
 }
