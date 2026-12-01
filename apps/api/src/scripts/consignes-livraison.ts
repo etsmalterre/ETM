@@ -146,7 +146,7 @@ const reprises: Reprise[] = [
   {
     id: 1645, client: 'Ange-Lino Co, Ltd (HJM)',
     avant: { nom: 'ALIZAY - Contact : Ali - 06.11.44.20.05', adresse1: '85 PASSAGE DU CAIRE', adresse2: null, adresse3: null, commentaire: 'Contact : Ali - 06.11.44.20.05' },
-    apres: { nom: 'ALIZAY' },
+    apres: { nom: 'ALIZAY', commentaire: null },
     consigne: 'Contact : Ali 06.11.44.20.05',
   },
 
@@ -254,23 +254,23 @@ const reprises: Reprise[] = [
     apres: { commentaire: 'Lala Depinois - herilalaina.depinois@dsi-ap.com - 06 75 73 98 89' },
     consigne: 'Du lundi au vendredi 8h10–12h30',
   },
-  // Alizay: the contact in the commentaire is kept there (a contact), and becomes the carrier's consigne.
+  // Alizay: the contact becomes the carrier's consigne and leaves the commentaire (Vincent 2026-12-01).
   {
     id: 1623, client: 'Borali SAS',
     avant: { nom: 'B&S ', adresse1: '85 Passage du Caire', adresse2: null, adresse3: null, commentaire: 'Ali: 06 11 44 20 05' },
-    apres: {},
+    apres: { commentaire: null },
     consigne: 'Contact : Ali 06 11 44 20 05',
   },
   {
     id: 1661, client: 'SAS LVJO',
     avant: { nom: 'ALIZAY', adresse1: '85 passage du Caire', adresse2: null, adresse3: null, commentaire: 'Contact / Ali 06 11 44 20 05' },
-    apres: {},
+    apres: { commentaire: null },
     consigne: 'Contact : Ali 06 11 44 20 05',
   },
   {
     id: 1663, client: 'Douze Point Dix',
     avant: { nom: 'ALIZAY', adresse1: '85 passage du Caire', adresse2: null, adresse3: null, commentaire: 'Contact / Ali 06 11 44 20 05' },
-    apres: {},
+    apres: { commentaire: null },
     consigne: 'Contact : Ali 06 11 44 20 05',
   },
 ]
