@@ -4323,6 +4323,19 @@ function TricoteurReceptionDialog({
         return
       }
     }
+    // The same number twice in one reception is a typing slip (LIVA #1421).
+    const vus = new Map<string, number>()
+    for (let i = 0; i < rolls.length; i++) {
+      const numero = rolls[i].numero.trim()
+      const premier = vus.get(numero)
+      if (premier !== undefined) {
+        setCurrentIdx(i)
+        setError(`Rouleau ${i + 1} : le numéro ${numero} est déjà saisi au rouleau ${premier + 1}.`)
+        setSubmitting(false)
+        return
+      }
+      vus.set(numero, i)
+    }
     let lastPayload: TricoteurPiecesPayload | null = null
     for (let i = 0; i < rolls.length; i++) {
       const r = rolls[i]
@@ -4345,7 +4358,17 @@ function TricoteurReceptionDialog({
         setDoneCount((n) => n + 1)
       } catch (err: any) {
         const body = (err && typeof err === 'object' && 'body' in err) ? (err as any).body : null
-        setError(`Rouleau ${i + 1} : ${body?.message ?? body?.error ?? (err instanceof Error ? err.message : 'erreur serveur')}`)
+        const message = body?.message ?? body?.error ?? (err instanceof Error ? err.message : 'erreur serveur')
+        // The rolls before it are created: keep only the ones left, so « Créer » again does not
+        // send them a second time (LIVA #1421).
+        if (i > 0) {
+          setRolls(rolls.slice(i))
+          setCurrentIdx(0)
+          setVisitedKeys(new Set([0]))
+          setError(`${i} rouleau${i > 1 ? 'x' : ''} créé${i > 1 ? 's' : ''}. Rouleau ${r.numero.trim()} : ${message}`)
+        } else {
+          setError(`Rouleau ${i + 1} : ${message}`)
+        }
         setSubmitting(false)
         return
       }

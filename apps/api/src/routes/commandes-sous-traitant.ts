@@ -7083,6 +7083,23 @@ commandesSousTraitantRouter.post(
         IDmagasin = d.IDmagasin as number
       }
 
+      // A piece number is received once per knitting line (LIVA #1421, Chamatex 9144: 6844143
+      // created twice in one reception, the twin stayed free stock). Same rule as the dyer's
+      // rolls (`piece_deja_recue` in the fini reception).
+      const numero = d.numero.trim()
+      const deja = await query<{ IDstock_ecru: number }>(
+        `SELECT IDstock_ecru FROM stock_ecru
+         WHERE IDref_commande_source = ${ligneId} AND numero = '${esc(numero)}'`,
+      )
+      if (deja.length > 0) {
+        res.status(409).json({
+          error: 'piece_deja_recue',
+          message: `La pièce ${numero} est déjà réceptionnée sur cette ligne. Vérifiez le numéro sur le bordereau.`,
+          IDstock_ecru: Number(deja[0].IDstock_ecru),
+        })
+        return
+      }
+
       const today = new Date()
       const todayStr = `${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, '0')}${String(today.getDate()).padStart(2, '0')}`
 
@@ -7096,7 +7113,7 @@ commandesSousTraitantRouter.post(
          (numero, lot, poids, metrage, IDref_ecru, IDcolori_ecru,
           IDmagasin, IDordre_fabrication, IDref_commande_source,
           IDLigne_Commande_TRM, IDsociete, second_choix, observations, date_saisie)
-         VALUES (${sqlText(d.numero)}, ${sqlText(d.lot)}, ${n(d.poids)}, 0,
+         VALUES (${sqlText(numero)}, ${sqlText(d.lot)}, ${n(d.poids)}, 0,
                  ${ctx.IDref_ecru}, ${ctx.IDcolori_ecru},
                  ${IDmagasin}, 0, ${ligneId},
                  ${IDLigne_Commande_TRM}, 1, ${d.second_choix ?? 0},
