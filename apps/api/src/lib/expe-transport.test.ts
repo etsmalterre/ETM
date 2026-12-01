@@ -197,6 +197,7 @@ describe('the weighed load', () => {
 describe('changementsTransport', () => {
   const avant: EtatModifiable = {
     transporteur: 'LACHAL 59', nb_racks: 3, numero_suivi: '', enlevement_prevu: null, livraison_prevue: null, poids_pese: null,
+    prix_convenu: null, offre_retenue: '',
   }
   it('names each field that changed, before and after', () => {
     expect(changementsTransport(avant, { ...avant, nb_racks: 4, poids_pese: 932, enlevement_prevu: '2026-12-02' })).toEqual([
@@ -207,6 +208,12 @@ describe('changementsTransport', () => {
   })
   it('is empty when nothing changed', () => {
     expect(changementsTransport(avant, { ...avant })).toEqual([])
+  })
+  it('names the offer kept and the price agreed', () => {
+    expect(changementsTransport(avant, { ...avant, offre_retenue: 'BTL, 155 € HT', prix_convenu: 155 })).toEqual([
+      { champ: 'Offre retenue', avant: '', apres: 'BTL, 155 € HT' },
+      { champ: 'Prix convenu', avant: '', apres: '155 € HT' },
+    ])
   })
 })
 

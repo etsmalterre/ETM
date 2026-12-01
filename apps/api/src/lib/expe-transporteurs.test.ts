@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { destinatairesDemande, lireContact, lireModifTransporteur } from './expe-transporteurs.js'
+import { destinatairesCotation, destinatairesDemande, lireContact, lireModifTransporteur } from './expe-transporteurs.js'
 
 const contact = (id: number, plus: Record<string, unknown> = {}) => ({
-  id, prenom: 'Eddy', nom: '', fonction: 'Exploitation', tel: '', mail: 'exploitation59@lachal.com', destinataire_demande: true, ...plus,
+  id, prenom: 'Eddy', nom: '', fonction: 'Exploitation', tel: '', mail: 'exploitation59@lachal.com', destinataire_demande: true, destinataire_cotation: false, ...plus,
 })
 
 describe('who a pickup request goes to', () => {
@@ -25,9 +25,24 @@ describe('who a pickup request goes to', () => {
   })
 })
 
+describe('who a price request goes to', () => {
+  it('the contacts ticked « Demandes de prix » (Cognard: cotation@)', () => {
+    const d = destinatairesCotation({
+      nom: 'COGNARD', mail: 'contact@transports-cognard.fr',
+      contacts: [contact(1, { mail: 'sonia@transports-cognard.fr' }), contact(2, { mail: 'cotation@transports-cognard.fr', destinataire_demande: false, destinataire_cotation: true })],
+    })
+    expect(d.selected.map((x) => x.email)).toEqual(['cotation@transports-cognard.fr'])
+    expect(d.suggestions.map((x) => x.email)).toEqual(['sonia@transports-cognard.fr', 'contact@transports-cognard.fr'])
+  })
+  it('else those of the pickup requests, else the carrier’s mail', () => {
+    expect(destinatairesCotation({ nom: 'LACHAL 59', mail: '', contacts: [contact(1)] }).selected.map((x) => x.email)).toEqual(['exploitation59@lachal.com'])
+    expect(destinatairesCotation({ nom: 'BTL', mail: 'affretement@btl-i.fr', contacts: [] }).selected.map((x) => x.email)).toEqual(['affretement@btl-i.fr'])
+  })
+})
+
 describe('bodies', () => {
   it('a contact needs a name or a mail, and a valid mail', () => {
-    expect(lireContact({ prenom: 'Eddy' })).toMatchObject({ prenom: 'Eddy', destinataire_demande: false })
+    expect(lireContact({ prenom: 'Eddy' })).toMatchObject({ prenom: 'Eddy', destinataire_demande: false, destinataire_cotation: false })
     expect(lireContact({})).toBeNull()
     expect(lireContact({ nom: 'X', mail: 'faux' })).toBeNull()
   })

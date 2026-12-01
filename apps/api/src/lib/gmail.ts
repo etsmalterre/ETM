@@ -107,6 +107,15 @@ export interface SendMailOptions {
    *  no remote fetch. Ignored when the signature is absent. Resolved by
    *  sendMail() together with signatureHtml when both are undefined. */
   inlineImages?: InlineImage[]
+  /** RFC 5322 Message-ID to stamp, angle brackets included (`<…@etsmalterre.com>`):
+   *  set when a later mail must answer in this one's thread (Expe's price
+   *  requests). Gmail keeps it. Absent: Gmail makes one. */
+  messageId?: string
+  /** Answer a mail in its thread: its Message-ID (In-Reply-To and References,
+   *  so the recipient's client threads it too) and, in the sender's own
+   *  mailbox, its Gmail thread id. The subject should keep the thread's. */
+  inReplyTo?: string
+  threadId?: string | null
 }
 
 // ── Body rendering (plain + HTML alternative) ────────────
@@ -197,6 +206,11 @@ export function buildMimeMessage(opts: SendMailOptions): Buffer {
   if (opts.cc && opts.cc.length > 0) headers.push(`Cc: ${opts.cc.join(', ')}`)
   if (opts.bcc && opts.bcc.length > 0) headers.push(`Bcc: ${opts.bcc.join(', ')}`)
   headers.push(`Subject: ${encodeHeader(opts.subject)}`)
+  if (opts.messageId) headers.push(`Message-ID: ${opts.messageId}`)
+  if (opts.inReplyTo) {
+    headers.push(`In-Reply-To: ${opts.inReplyTo}`)
+    headers.push(`References: ${opts.inReplyTo}`)
+  }
   headers.push('MIME-Version: 1.0')
 
   // Sender's signature: raw HTML appended after the escaped body div (it is
@@ -289,6 +303,17 @@ export function buildMimeMessage(opts: SendMailOptions): Buffer {
  *  Gmail message ID on success. Throws on auth/send failure — the caller
  *  should map that to a 5xx response. */
 export async function sendMail(opts: SendMailOptions): Promise<string> {
+  return (await sendMailDansFil(opts)).id
+}
+
+/** A new Message-ID on our domain, for a mail a later one answers in thread. */
+export function nouveauMessageId(prefixe = 'mps'): string {
+  return `<${prefixe}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}@etsmalterre.com>`
+}
+
+/** sendMail, returning the Gmail thread id as well (the next mail of the
+ *  conversation is sent in it). */
+export async function sendMailDansFil(opts: SendMailOptions): Promise<{ id: string; threadId: string | null }> {
   if (!opts.to || opts.to.length === 0) {
     throw new Error('At least one recipient required')
   }
@@ -318,8 +343,8 @@ export async function sendMail(opts: SendMailOptions): Promise<string> {
   const gmail = google.gmail({ version: 'v1', auth: client })
   const result = await gmail.users.messages.send({
     userId: 'me', // 'me' resolves to the impersonated subject
-    requestBody: { raw },
+    requestBody: { raw, ...(opts.threadId ? { threadId: opts.threadId } : {}) },
   })
 
-  return result.data.id ?? ''
+  return { id: result.data.id ?? '', threadId: result.data.threadId ?? null }
 }

@@ -28,9 +28,12 @@
 //
 // RED AND AMBER (one rule for every Malterre app): red = Malterre must act
 // now, amber = Malterre could act now, neutral = someone else works in normal
-// time. No threshold is invented here: the dates a red is read from are the
-// carrier's own answer to the request. `actionTransport` is the one place
-// that decides, and it always names the gesture.
+// time. The dates a red is read from are the carrier's own answer to the
+// request; a price request (lib/expe-cotation.ts) and a relance give the
+// carrier a window of working hours, as ETM's relances of the sous-traitants
+// (Vincent 2026-12-01: red only when we have something to do).
+// `actionTransport` is the one place that decides, and it always names the
+// gesture.
 
 import type { Sql } from 'postgres'
 import { z } from 'zod'
@@ -39,6 +42,10 @@ import { destinationDe, lieuDe, lireDeparts, type Depart, type Destination, type
 import type { AdresseEnlevement } from './expe-transports.js'
 import type { Auteur } from './expe-envoi.js'
 import { loadEnlevementAdresse } from '../routes/expeditions.js'
+import {
+  FENETRE_HO, actionConsultation, cotationsDe, lireConsultations, maintenantParis, offreARetenir, plusHeuresOuvrees, relanceDe,
+  type Cotation, type LignesConsultation, type Relance,
+} from './expe-cotation.js'
 
 /** Documents dated before this day are not offered: they left before Expe
  *  followed the transports. ⚠️ Set it to the day the feature goes live before
@@ -165,6 +172,15 @@ export interface Transport {
   nb_fichiers: number
   /** A pickup was asked: the transport can no longer be undone. */
   engage: boolean
+  /** The prices asked to carriers (tab « Prix »), oldest first. */
+  cotations: Cotation[]
+  /** The offer kept (envoi_offre.id), null when none. */
+  idoffre_retenue: number | null
+  /** € HT agreed with the carrier: the offer kept, or typed when it was named
+   *  d'autorité with a known tariff. */
+  prix_convenu: number | null
+  /** Our relances of the carrier for its pickup or its delivery. */
+  relances: Relance[]
 }
 
 /** One line of the journal of a transport: its creation, a fact (or its
@@ -191,6 +207,9 @@ export interface EtatModifiable {
   enlevement_prevu: string | null
   livraison_prevue: string | null
   poids_pese: number | null
+  prix_convenu: number | null
+  /** « BTL, 155 € HT »: the offer kept, '' when none. */
+  offre_retenue: string
 }
 
 /** One field a modification changed, as written in the journal. */
@@ -244,15 +263,34 @@ const jourMois = (ymd: string) => `${ymd.slice(8, 10)}/${ymd.slice(5, 7)}`
 /** What Malterre has to do on a transport today, or null when someone else is
  *  working in normal time. `aujourdHui` is 'YYYY-MM-DD'. */
 export function actionTransport(
-  t: Pick<Transport, 'statut' | 'enlevement_prevu' | 'livraison_prevue' | 'transporteur'> & { faits: readonly Pick<Fait, 'type' | 'date'>[] },
-  aujourdHui: string,
+  t: Pick<Transport, 'statut' | 'enlevement_prevu' | 'livraison_prevue' | 'transporteur'> & {
+    faits: readonly Pick<Fait, 'type' | 'date'>[]
+    cotations?: readonly Pick<Cotation, 'transporteur' | 'etat' | 'offres'>[]
+    idoffre_retenue?: number | null
+    relances?: readonly Pick<Relance, 'objet' | 'cree_le'>[]
+  },
+  /** 'YYYY-MM-DD HH:MM:SS' (Europe/Paris), or a bare day. */
+  maintenant: string,
 ): ActionTransport | null {
+  const aujourdHui = maintenant.slice(0, 10)
   const qui = t.transporteur || 'le transporteur'
-  if (t.statut === 'pret_a_partir') return { couleur: 'rouge', geste: 'Demander l’enlèvement' }
+  // We chased the carrier: it has its window again before it is ours.
+  const calme = (objet: Relance['objet']) => {
+    const derniere = (t.relances ?? []).filter((r) => r.objet === objet).map((r) => r.cree_le).sort().at(-1)
+    return !!derniere && maintenant < plusHeuresOuvrees(derniere, FENETRE_HO)
+  }
+  if (t.statut === 'en_preparation' || t.statut === 'pret_a_partir') {
+    // Prices asked and none kept yet: the request decides (carriers working
+    // in their window = nothing to do, even once the racks are counted).
+    const cotations = t.cotations ?? []
+    if (cotations.length > 0 && !t.idoffre_retenue) return actionConsultation(cotations, false)
+    return t.statut === 'pret_a_partir' ? { couleur: 'rouge', geste: 'Demander l’enlèvement' } : null
+  }
   if (t.statut === 'depart_demande') {
     // The pickup day has passed and nobody declared the truck gone: either it
-    // left (to declare) or it did not come (to chase). Both are ours to do.
-    if (t.enlevement_prevu && aujourdHui > t.enlevement_prevu) {
+    // left (to declare) or it did not come (to chase). Both are ours to do,
+    // until we chased it (calm for a window).
+    if (t.enlevement_prevu && aujourdHui > t.enlevement_prevu && !calme('enlevement')) {
       return { couleur: 'rouge', geste: `Enlèvement prévu le ${jourMois(t.enlevement_prevu)} : déclarer parti ou relancer ${qui}` }
     }
     // The carrier answers a request within minutes (measured on 7 requests,
@@ -266,7 +304,7 @@ export function actionTransport(
     return null
   }
   if (t.statut === 'en_transit') {
-    if (t.livraison_prevue && aujourdHui > t.livraison_prevue) {
+    if (t.livraison_prevue && aujourdHui > t.livraison_prevue && !calme('livraison')) {
       return { couleur: 'rouge', geste: `Livraison prévue le ${jourMois(t.livraison_prevue)} : demander à ${qui} si c’est livré` }
     }
     if (!t.livraison_prevue) return { couleur: 'ambre', geste: 'Saisir la date de livraison annoncée par le transporteur' }
@@ -472,6 +510,8 @@ interface EnvoiBrut {
   cree_le: string
   cree_par?: string | null
   poids_pese?: number | null
+  idoffre_retenue?: number | null
+  prix_convenu?: number | null
 }
 
 /** A row of envoi_evenement, cancelled ones included (the journal shows them). */
@@ -511,9 +551,21 @@ const changementsDe = (v: unknown): Changement[] => (Array.isArray(v)
   ? v.map((c) => ({ champ: txt(c?.champ), avant: txt(c?.avant), apres: txt(c?.apres) })).filter((c) => c.champ !== '')
   : [])
 
+const CONSULTATION_VIDE: LignesConsultation = { cotations: [], offres: [], relances: [] }
+
+/** « 155 € HT », « 312,50 € HT hors gasoil ». */
+export function libellePrix(prix: number | null, gasoilCompris?: boolean): string {
+  if (prix == null) return ''
+  const montant = prix.toLocaleString('fr-FR', { minimumFractionDigits: Number.isInteger(prix) ? 0 : 2, maximumFractionDigits: 2 }).replace(/ | /g, ' ')
+  return `${montant} € HT${gasoilCompris === false ? ' hors gasoil' : ''}`
+}
+
+const CANAL: Record<Relance['canal'], string> = { email: 'par e-mail', telephone: 'par téléphone' }
+
 /** The journal of a transport, newest first. Pure. */
 export function journalDe(
   e: Pick<EnvoiBrut, 'cree_le' | 'cree_par'>, faits: readonly FaitBrut[], lignes: readonly LigneJournalBrut[],
+  consultation: LignesConsultation = CONSULTATION_VIDE,
 ): EntreeJournal[] {
   const out: EntreeJournal[] = [{ cle: 'cree', quand: e.cree_le, par: txt(e.cree_par), titre: 'Transport créé', details: [], annule: false, idfait: null }]
   for (const f of faits) {
@@ -554,6 +606,37 @@ export function journalDe(
       idfait: null,
     })
   }
+  const nomCotation = new Map(consultation.cotations.map((c) => [Number(c.id), txt(c.transporteur)]))
+  for (const c of consultation.cotations) {
+    const a = [...adresses(c.destinataires?.to), ...adresses(c.destinataires?.cc)]
+    out.push({ cle: `cotation-${c.id}`, quand: c.cree_le, par: txt(c.par), titre: `Prix demandé à ${txt(c.transporteur)}`, details: a.length > 0 ? [`À ${a.join(', ')}`] : [], annule: false, idfait: null })
+    if (c.sans_solution_le) {
+      out.push({ cle: `sans-solution-${c.id}`, quand: c.sans_solution_le, par: '', titre: `${txt(c.transporteur)} non retenu`, details: [], annule: false, idfait: null })
+    }
+  }
+  for (const o of consultation.offres) {
+    const qui = nomCotation.get(Number(o.idcotation)) ?? ''
+    const details = [
+      [txt(o.libelle), libellePrix(o.prix_ht == null ? null : num(o.prix_ht), !!o.gasoil_compris)].filter(Boolean).join(' : '),
+      o.enlevement_propose ? `Enlèvement le ${dateFr(o.enlevement_propose)}` : '',
+      o.livraison_proposee ? `Livraison le ${dateFr(o.livraison_proposee)}` : '',
+      o.valide_jusqu_au ? `Valable jusqu’au ${dateFr(o.valide_jusqu_au)}` : '',
+      txt(o.commentaire),
+    ].filter(Boolean)
+    out.push({ cle: `offre-${o.id}`, quand: o.cree_le, par: txt(o.par), titre: `Offre de ${qui}`, details, annule: !!o.supprime_le, idfait: null })
+    if (o.supprime_le) {
+      out.push({ cle: `offre-supprimee-${o.id}`, quand: o.supprime_le, par: txt(o.supprime_par), titre: `Offre de ${qui} supprimée`, details: [], annule: false, idfait: null })
+    }
+  }
+  for (const r of consultation.relances) {
+    const qui = r.idcotation != null ? nomCotation.get(Number(r.idcotation)) ?? 'le transporteur' : 'le transporteur'
+    const pourquoi = r.objet === 'cotation' ? 'pour son prix' : r.objet === 'enlevement' ? 'pour l’enlèvement' : 'pour la livraison'
+    const a = adresses(r.detail?.to)
+    out.push({
+      cle: `relance-${r.id}`, quand: r.cree_le, par: txt(r.par), titre: `Relancé ${qui} ${pourquoi}, ${CANAL[r.canal]}`,
+      details: [a.length > 0 ? `À ${a.join(', ')}` : '', txt(r.note)].filter(Boolean), annule: false, idfait: null,
+    })
+  }
   // Newest first; at the same second, the one written last first.
   return out.map((x, i) => ({ x, i })).sort((a, b) => b.x.quand.localeCompare(a.x.quand) || b.i - a.i).map(({ x }) => x)
 }
@@ -569,6 +652,8 @@ export function changementsTransport(avant: EtatModifiable, apres: EtatModifiabl
     ['Livraison au plus tard', (s) => dateFr(s.livraison_prevue)],
     ['Racks', (s) => (s.nb_racks == null ? '' : String(s.nb_racks))],
     ['Poids pesé', (s) => kgJournal(s.poids_pese)],
+    ['Offre retenue', (s) => s.offre_retenue],
+    ['Prix convenu', (s) => libellePrix(s.prix_convenu)],
   ]
   return champs
     .map(([champ, lire]) => ({ champ, avant: lire(avant), apres: lire(apres) }))
@@ -586,8 +671,8 @@ function faitDe(f: FaitBrut): Fait {
 
 /** One transport from its rows. Pure. */
 export function transportDe(
-  e: EnvoiBrut, docs: readonly DocLu[], tousFaits: readonly FaitBrut[], aujourdHui: string,
-  lignesJournal: readonly LigneJournalBrut[] = [], nbFichiers = 0,
+  e: EnvoiBrut, docs: readonly DocLu[], tousFaits: readonly FaitBrut[], maintenant: string,
+  lignesJournal: readonly LigneJournalBrut[] = [], nbFichiers = 0, consultation: LignesConsultation = CONSULTATION_VIDE,
 ): Transport {
   const premier = docs.find((d) => d.type === 'bon_transfert') ?? docs[0]
   // Cancelled facts are only for the journal: a status never reads them.
@@ -624,11 +709,15 @@ export function transportDe(
     nb_cartons: docs.reduce((n, d) => n + d.nb_cartons, 0),
     poids,
     faits: lesFaits,
-    journal: journalDe(e, tousFaits, lignesJournal),
+    journal: journalDe(e, tousFaits, lignesJournal, consultation),
     nb_fichiers: nbFichiers,
     engage: lesFaits.some((f) => f.type === 'enlevement_demande' || f.type === 'parti' || f.type === 'livre'),
+    cotations: cotationsDe(consultation, Number(e.id), maintenant),
+    idoffre_retenue: e.idoffre_retenue != null ? Number(e.idoffre_retenue) : null,
+    prix_convenu: e.prix_convenu != null ? num(e.prix_convenu) : null,
+    relances: consultation.relances.filter((r) => r.objet !== 'cotation' && Number(r.idenvoi) === Number(e.id)).map(relanceDe),
   }
-  t.action = actionTransport(t, aujourdHui)
+  t.action = actionTransport(t, maintenant)
   return t
 }
 
@@ -644,10 +733,10 @@ async function documentsDesEnvois(sql: Sql, ids: number[]): Promise<DocLu[]> {
   return [...avis, ...bons]
 }
 
-async function lireTransports(sql: Sql, envois: EnvoiBrut[], aujourdHui: string): Promise<Transport[]> {
+async function lireTransports(sql: Sql, envois: EnvoiBrut[], maintenant: string): Promise<Transport[]> {
   if (envois.length === 0) return []
   const ids = envois.map((e) => Number(e.id))
-  const [docs, faits, lignes, fichiers] = await Promise.all([
+  const [docs, faits, lignes, fichiers, consultation] = await Promise.all([
     documentsDesEnvois(sql, ids),
     sql<FaitBrut[]>`
       SELECT id, idenvoi, type, date_fait::text AS date,
@@ -666,6 +755,7 @@ async function lireTransports(sql: Sql, envois: EnvoiBrut[], aujourdHui: string)
       SELECT idenvoi, count(*)::int AS n FROM envoi_fichier
        WHERE idenvoi IN ${sql(ids)} AND supprime_le IS NULL
        GROUP BY idenvoi`,
+    lireConsultations(sql, ids),
   ])
   const de = <T extends { idenvoi: number | null }>(rows: readonly T[], id: number) => rows.filter((r) => Number(r.idenvoi) === id)
   const transports = envois
@@ -673,7 +763,12 @@ async function lireTransports(sql: Sql, envois: EnvoiBrut[], aujourdHui: string)
     // A transport whose every document was deleted in ETM carries nothing.
     .filter(({ sesDocs }) => sesDocs.length > 0)
     .map(({ e, sesDocs }) => transportDe(
-      e, sesDocs, de(faits, Number(e.id)), aujourdHui, de(lignes, Number(e.id)), de(fichiers, Number(e.id))[0]?.n ?? 0,
+      e, sesDocs, de(faits, Number(e.id)), maintenant, de(lignes, Number(e.id)), de(fichiers, Number(e.id))[0]?.n ?? 0,
+      {
+        cotations: de(consultation.cotations, Number(e.id)),
+        offres: de(consultation.offres, Number(e.id)),
+        relances: de(consultation.relances, Number(e.id)),
+      },
     ))
   const consignes = await consignesLivraison(sql, transports.map((t) => t.idadresse))
   for (const t of transports) t.consigne_livraison = consignes.get(t.idadresse) ?? ''
@@ -692,7 +787,7 @@ async function consignesLivraison(sql: Sql, idsAdresse: number[]): Promise<Map<n
 
 const ENVOI_COLONNES = (sql: Sql) => sql`
   e.id, e.numero_suivi, e.nb_racks, e.enlevement_prevu::text AS enlevement_prevu, e.livraison_prevue::text AS livraison_prevue,
-  e.poids_pese::float8 AS poids_pese, e.cree_par,
+  e.poids_pese::float8 AS poids_pese, e.cree_par, e.idoffre_retenue, e.prix_convenu::float8 AS prix_convenu,
   to_char(e.cree_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD HH24:MI:SS') AS cree_le`
 
 /** « Transports »: the transports still open, and those made within `jours` days. */
@@ -704,13 +799,13 @@ export async function listerTransports(jours: number, sql: Sql = mpsPg()): Promi
        AND (e.cree_le >= now() - make_interval(days => ${jours}::int)
             OR NOT EXISTS (SELECT 1 FROM envoi_evenement v WHERE v.idenvoi = e.id AND v.type = 'livre' AND v.annule_le IS NULL))
      ORDER BY e.id DESC`
-  return lireTransports(sql, envois, aujourdHuiParis())
+  return lireTransports(sql, envois, maintenantParis())
 }
 
 /** One transport, or null when the envoi carries nothing. */
 export async function lireTransport(idenvoi: number, sql: Sql = mpsPg()): Promise<Transport | null> {
   const envois = await sql<EnvoiBrut[]>`SELECT ${ENVOI_COLONNES(sql)} FROM envoi e WHERE e.id = ${idenvoi}`
-  return (await lireTransports(sql, envois, aujourdHuiParis()))[0] ?? null
+  return (await lireTransports(sql, envois, maintenantParis()))[0] ?? null
 }
 
 // ── Writing ──────────────────────────────────────────────
@@ -863,6 +958,11 @@ export interface ModifTransport {
   livraison_prevue?: string | null
   /** kg, the loaded racks weighed; null = not weighed (yet). */
   poids_pese?: number | null
+  /** € HT agreed; null = none. */
+  prix_convenu?: number | null
+  /** The offer kept (envoi_offre.id of this transport); null = none. Only
+   *  through retenirOffre: it checks the offer and fills the rest. */
+  idoffre_retenue?: number | null
 }
 
 const corpsModif = z.object({
@@ -872,6 +972,7 @@ const corpsModif = z.object({
   enlevement_prevu: jour.nullable().optional(),
   livraison_prevue: jour.nullable().optional(),
   poids_pese: z.number().positive().max(100_000).nullable().optional(),
+  prix_convenu: z.number().nonnegative().max(1_000_000).nullable().optional(),
 })
 
 /** The body of PUT /api/expe/envois/:id, or null. A body that names no field
@@ -882,6 +983,7 @@ export function lireModifTransport(body: unknown): ModifTransport | null {
   const d = p.data
   if (Object.values(d).every((v) => v === undefined)) return null
   const out: ModifTransport = { ...d }
+  if (d.prix_convenu != null) out.prix_convenu = Math.round(d.prix_convenu * 100) / 100
   if (d.numero_suivi !== undefined) {
     out.numero_suivi = d.numero_suivi.replace(/\s+/g, ' ').trim()
     if (out.numero_suivi.length > 200) return null
@@ -904,7 +1006,9 @@ export async function modifierTransport(idenvoi: number, m: ModifTransport, par:
       ...(m.enlevement_prevu !== undefined && { enlevement_prevu: m.enlevement_prevu }),
       ...(m.livraison_prevue !== undefined && { livraison_prevue: m.livraison_prevue }),
       ...(m.poids_pese !== undefined && { poids_pese: m.poids_pese == null ? null : Math.round(m.poids_pese * 10) / 10 }),
+      ...(m.prix_convenu !== undefined && { prix_convenu: m.prix_convenu }),
     }
+    if (m.idoffre_retenue !== undefined) apres.offre_retenue = m.idoffre_retenue ? await libelleOffre(tx, idenvoi, m.idoffre_retenue) : ''
     if (m.idtransporteur !== undefined) {
       if (m.idtransporteur > 0) {
         const [connu] = await tx<{ nom: string | null }[]>`SELECT nom::text AS nom FROM transporteur WHERE idtransporteur = ${m.idtransporteur}`
@@ -925,6 +1029,8 @@ export async function modifierTransport(idenvoi: number, m: ModifTransport, par:
     if (m.enlevement_prevu !== undefined) await tx`UPDATE envoi SET enlevement_prevu = ${m.enlevement_prevu}::date WHERE id = ${idenvoi}`
     if (m.livraison_prevue !== undefined) await tx`UPDATE envoi SET livraison_prevue = ${m.livraison_prevue}::date WHERE id = ${idenvoi}`
     if (m.poids_pese !== undefined) await tx`UPDATE envoi SET poids_pese = ${apres.poids_pese} WHERE id = ${idenvoi}`
+    if (m.prix_convenu !== undefined) await tx`UPDATE envoi SET prix_convenu = ${m.prix_convenu} WHERE id = ${idenvoi}`
+    if (m.idoffre_retenue !== undefined) await tx`UPDATE envoi SET idoffre_retenue = ${m.idoffre_retenue} WHERE id = ${idenvoi}`
     await tx`UPDATE envoi SET modifie_le = now(), modifie_par_id = ${par.id}, modifie_par = ${par.nom} WHERE id = ${idenvoi}`
     // The journal keeps what changed, field by field (tab « Journal »).
     const changements = changementsTransport(avant, apres)
@@ -935,9 +1041,9 @@ export async function modifierTransport(idenvoi: number, m: ModifTransport, par:
 /** What the journal compares a modification against: the envoi's own fields
  *  and the carrier its documents name (« plusieurs » when they differ). */
 async function etatModifiable(tx: Sql, idenvoi: number, docs: readonly RefDocument[]): Promise<EtatModifiable> {
-  const [e] = await tx<{ nb_racks: number | null; numero_suivi: string | null; enlevement_prevu: string | null; livraison_prevue: string | null; poids_pese: number | null }[]>`
+  const [e] = await tx<{ nb_racks: number | null; numero_suivi: string | null; enlevement_prevu: string | null; livraison_prevue: string | null; poids_pese: number | null; prix_convenu: number | null; idoffre_retenue: number | null }[]>`
     SELECT nb_racks, numero_suivi, enlevement_prevu::text AS enlevement_prevu, livraison_prevue::text AS livraison_prevue,
-           poids_pese::float8 AS poids_pese
+           poids_pese::float8 AS poids_pese, prix_convenu::float8 AS prix_convenu, idoffre_retenue
       FROM envoi WHERE id = ${idenvoi}`
   const avis = idsDe(docs, 'avis')
   const divers = idsDe(docs, 'avis_divers')
@@ -960,7 +1066,41 @@ async function etatModifiable(tx: Sql, idenvoi: number, docs: readonly RefDocume
     enlevement_prevu: e?.enlevement_prevu ?? null,
     livraison_prevue: e?.livraison_prevue ?? null,
     poids_pese: e?.poids_pese != null ? num(e.poids_pese) : null,
+    prix_convenu: e?.prix_convenu != null ? num(e.prix_convenu) : null,
+    offre_retenue: e?.idoffre_retenue ? await libelleOffre(tx, idenvoi, Number(e.idoffre_retenue)) : '',
   }
+}
+
+/** « BTL, Express, 155 € HT »: an offer as the journal names it. */
+async function libelleOffre(tx: Sql, idenvoi: number, idoffre: number): Promise<string> {
+  const [o] = await tx<{ transporteur: string; libelle: string; prix_ht: number | null; gasoil_compris: boolean }[]>`
+    SELECT c.transporteur, o.libelle, o.prix_ht::float8 AS prix_ht, o.gasoil_compris
+      FROM envoi_offre o JOIN envoi_cotation c ON c.id = o.idcotation
+     WHERE o.id = ${idoffre} AND c.idenvoi = ${idenvoi}`
+  if (!o) return ''
+  return [txt(o.transporteur), txt(o.libelle), libellePrix(o.prix_ht == null ? null : num(o.prix_ht), o.gasoil_compris)].filter(Boolean).join(', ')
+}
+
+/** Keep an offer: its carrier goes on the documents, its price is the price
+ *  agreed, its dates (when it gave some) the pickup and delivery days. null:
+ *  keep none any more (the carrier and the dates stay, the price goes).
+ *  Refused once the pickup was asked: the carrier already has its order. */
+export async function retenirOffre(idenvoi: number, idoffre: number | null, par: Auteur, sql: Sql = mpsPg()): Promise<void> {
+  if (await estEngage(sql, idenvoi)) {
+    throw new RefusTransport('transport_engage', 'L’enlèvement de ce transport a déjà été demandé : l’offre ne peut plus changer.')
+  }
+  if (idoffre == null) {
+    await modifierTransport(idenvoi, { idoffre_retenue: null, prix_convenu: null }, par, sql)
+    return
+  }
+  const o = await offreARetenir(idenvoi, idoffre, sql)
+  await modifierTransport(idenvoi, {
+    idoffre_retenue: o.idoffre,
+    idtransporteur: o.idtransporteur,
+    prix_convenu: o.prix_ht,
+    ...(o.enlevement_propose && { enlevement_prevu: o.enlevement_propose }),
+    ...(o.livraison_proposee && { livraison_prevue: o.livraison_proposee }),
+  }, par, sql)
 }
 
 async function journaliser(tx: Sql, idenvoi: number, action: LigneJournalBrut['action'], detail: Record<string, unknown>, par: Auteur): Promise<void> {

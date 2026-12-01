@@ -2563,6 +2563,90 @@ ALTER TABLE mail_commande_fil ADD CONSTRAINT mail_commande_fil_type_check
   CHECK (type IN ('bon', 'relance_delai', 'relance_retard', 'demande_docs'));
 `,
   },
+  {
+    // Expe, « Demander des prix » (Vincent 2026-12-01, repo expe docs/plan.md
+    // step 3, lib/expe-cotation.ts). Read in Laetitia's mailbox: before a truck
+    // she often asks 4 to 9 carriers their price and délai, one mail each, then
+    // answers « c'est ok pour moi » in the thread of the one she keeps. Optional:
+    // she also names a carrier d'autorité, or asks nothing.
+    //   - envoi_cotation: one request mailed to one carrier. message_id is the
+    //     RFC Message-ID we stamp on the mail, thread_id Gmail's: the pickup
+    //     request and the relances answer in that thread. sans_solution_le: the
+    //     carrier said it cannot (cleared by « Annuler », the row stays).
+    //   - envoi_offre: what a carrier answered, typed from its mail. Several per
+    //     request (« express 90 €, messagerie 31,73 € »). Prices HT, « gasoil
+    //     compris » or not, as carriers quote both ways. Removed = supprime_le.
+    //   - envoi.idoffre_retenue / prix_convenu: the offer kept and the price
+    //     agreed; prix_convenu is typed by hand when a carrier is named d'autorité
+    //     with a known tariff.
+    //   - envoi_relance: we chased a carrier (a request without answer, a pickup
+    //     or a delivery past its day), by mail or by phone. Like ETM's relances of
+    //     the sous-traitants: a relance calms the red for a window, then it is ours
+    //     again. Append-only.
+    //   - transporteur_contact.destinataire_cotation: put in « À » of the price
+    //     requests (carriers have their own: cotation@transports-cognard.fr…).
+    //   envoi_cotation.idadresse: the delivery address it was for, so the next
+    //   request there offers the same carriers.
+    name: '0099_expe_cotations_relances',
+    sql: `
+CREATE TABLE envoi_cotation (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idenvoi bigint NOT NULL REFERENCES envoi (id) ON DELETE CASCADE,
+  idtransporteur bigint NOT NULL,
+  transporteur text NOT NULL DEFAULT '',
+  idadresse bigint NOT NULL DEFAULT 0,
+  destinataires jsonb,
+  sujet text NOT NULL DEFAULT '',
+  message_id text,
+  thread_id text,
+  sans_solution_le timestamptz,
+  sans_solution_par text,
+  cree_le timestamptz NOT NULL DEFAULT now(),
+  cree_par_id bigint NOT NULL DEFAULT 0,
+  cree_par text
+);
+CREATE INDEX envoi_cotation_envoi ON envoi_cotation (idenvoi);
+CREATE TABLE envoi_offre (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idcotation bigint NOT NULL REFERENCES envoi_cotation (id) ON DELETE CASCADE,
+  libelle text NOT NULL DEFAULT '',
+  prix_ht numeric(10, 2) CHECK (prix_ht >= 0),
+  gasoil_compris boolean NOT NULL DEFAULT false,
+  enlevement_propose date,
+  livraison_proposee date,
+  valide_jusqu_au date,
+  commentaire text NOT NULL DEFAULT '',
+  cree_le timestamptz NOT NULL DEFAULT now(),
+  cree_par_id bigint NOT NULL DEFAULT 0,
+  cree_par text,
+  supprime_le timestamptz,
+  supprime_par text
+);
+CREATE INDEX envoi_offre_cotation ON envoi_offre (idcotation);
+CREATE TABLE envoi_relance (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idenvoi bigint NOT NULL REFERENCES envoi (id) ON DELETE CASCADE,
+  objet text NOT NULL CHECK (objet IN ('cotation', 'enlevement', 'livraison')),
+  idcotation bigint REFERENCES envoi_cotation (id) ON DELETE CASCADE,
+  canal text NOT NULL CHECK (canal IN ('email', 'telephone')),
+  note text NOT NULL DEFAULT '',
+  detail jsonb,
+  cree_le timestamptz NOT NULL DEFAULT now(),
+  cree_par_id bigint NOT NULL DEFAULT 0,
+  cree_par text
+);
+CREATE INDEX envoi_relance_envoi ON envoi_relance (idenvoi, cree_le);
+ALTER TABLE envoi ADD COLUMN idoffre_retenue bigint REFERENCES envoi_offre (id) ON DELETE SET NULL;
+ALTER TABLE envoi ADD COLUMN prix_convenu numeric(10, 2) CHECK (prix_convenu >= 0);
+ALTER TABLE transporteur_contact ADD COLUMN destinataire_cotation boolean NOT NULL DEFAULT false;
+${grantApi('SELECT, INSERT, UPDATE', 'envoi_cotation')}
+${grantApi('USAGE, SELECT', 'SEQUENCE envoi_cotation_id_seq')}
+${grantApi('SELECT, INSERT, UPDATE', 'envoi_offre')}
+${grantApi('USAGE, SELECT', 'SEQUENCE envoi_offre_id_seq')}
+${grantApi('SELECT, INSERT', 'envoi_relance')}
+${grantApi('USAGE, SELECT', 'SEQUENCE envoi_relance_id_seq')}
+`,
+  },
 ]
 
 export interface MigrationStatus {

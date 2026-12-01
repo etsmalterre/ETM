@@ -29,6 +29,10 @@
 //   GET    /documents/:type/:id/pdf        one document as ETM prints it
 //   GET    /bons/:idbon/pieces             the rolls of one bon (those of an
 //                                          avis: GET /avis/:kind/:id/pieces)
+//
+// The price requests, their offers and the relances: routes/expe-cotation.ts.
+// Once an offer is kept, the pickup request answers in the thread of its
+// price request (« c'est d'accord pour votre offre »), as Laetitia did by hand.
 
 import { Router, type Request, type Response, type Router as RouterType } from 'express'
 import React from 'react'
@@ -39,14 +43,15 @@ import { z } from 'zod'
 import { isEffectiveAdmin } from '../lib/auth.js'
 import { lireJours } from '../lib/expe-departs.js'
 import {
-  RefusTransport, STATUT_REFUS, TAILLE_MAX_FICHIER, ajouterFichier, annulerFait, blocage, lireDocuments, aujourdHuiParis, creerTransport, declarerFait,
+  RefusTransport, STATUT_REFUS, TAILLE_MAX_FICHIER, ajouterFichier, annulerFait, blocage, lireDocuments, aujourdHuiParis, creerTransport, declarerFait, libellePrix,
   defaireTransport, derniereDemande, enregistrerMail, lireCreation, lireFait, lireFichier, lireModifTransport, lireTransport, listerAFairePartir,
   listerFichiers, listerTransports, modifierTransport, supprimerFichier,
   type DocumentTransporte, type Transport,
 } from '../lib/expe-transport.js'
 import { ajouterJoursOuvres } from '../lib/jours-ouvres.js'
 import { destinatairesDemande, lireFiche } from '../lib/expe-transporteurs.js'
-import { sendMail } from '../lib/gmail.js'
+import { nouveauMessageId, sendMailDansFil } from '../lib/gmail.js'
+import { RefusCotation, STATUT_REFUS_COTATION, filCotation, offreRetenue } from '../lib/expe-cotation.js'
 import { mpsPg } from '../lib/mps-pg.js'
 import { DemandeEnlevementPdf, type DemandeEnlevementPdfData } from '../lib/pdf/DemandeEnlevementPdf.js'
 import { corpsAvecConsigne } from '../lib/consigne-livraison.js'
@@ -62,13 +67,13 @@ export const expeTransportRouter: RouterType = Router()
  *  from Moreuil (2026-11). */
 const HORAIRES_USINE = 'De 8h30 à 12h et de 14h à 17h30 (fermé entre 12h et 14h)'
 
-const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre']
+export const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre']
 /** '2026-11-30' → « 30 novembre 2026 ». */
-const dateLongue = (ymd: string) => `${Number(ymd.slice(8, 10))} ${MOIS[Number(ymd.slice(5, 7)) - 1]} ${ymd.slice(0, 4)}`
+export const dateLongue = (ymd: string) => `${Number(ymd.slice(8, 10))} ${MOIS[Number(ymd.slice(5, 7)) - 1]} ${ymd.slice(0, 4)}`
 /** '2026-11-30' → « 30/11/2026 ». */
-const dateCourte = (ymd: string | null) => (ymd ? `${ymd.slice(8, 10)}/${ymd.slice(5, 7)}/${ymd.slice(0, 4)}` : '')
-const kg = (n: number) => Math.round(n).toLocaleString('fr-FR').replace(/ | /g, ' ')
-const pluriel = (n: number, mot: string, marque = 's') => `${n} ${mot}${n > 1 ? marque : ''}`
+export const dateCourte = (ymd: string | null) => (ymd ? `${ymd.slice(8, 10)}/${ymd.slice(5, 7)}/${ymd.slice(0, 4)}` : '')
+export const kg = (n: number) => Math.round(n).toLocaleString('fr-FR').replace(/ | /g, ' ')
+export const pluriel = (n: number, mot: string, marque = 's') => `${n} ${mot}${n > 1 ? marque : ''}`
 
 /** The working day after 'YYYY-MM-DD' (lib/jours-ouvres.ts counts in YYYYMMDD). */
 export function prochainJourOuvre(ymd: string): string {
@@ -96,25 +101,29 @@ export function libelleDocuments(docs: readonly Pick<DocumentTransporte, 'type' 
   ].filter(Boolean).join(' · ')
 }
 
-function idDe(brut: string): number | null {
+export function idDe(brut: string): number | null {
   const id = /^\d+$/.test(brut) ? Number(brut) : NaN
   return Number.isSafeInteger(id) && id > 0 ? id : null
 }
 
 /** True when the caller may write; else the 403 is written. exigerExpe()
  *  already refused a request without a session. */
-async function peutModifier(req: Request, res: Response): Promise<boolean> {
+export async function peutModifier(req: Request, res: Response): Promise<boolean> {
   if (await expeUserHasPermission(req.userId as number, isEffectiveAdmin(req), 'edit_transports')) return true
   res.status(403).json({ error: 'forbidden', message: 'Vous n’avez pas le droit de modifier un transport.' })
   return false
 }
 
-const auteur = async (req: Request) => ({ id: req.userId as number, nom: await nomUtilisateur(req.userId as number) })
+export const auteur = async (req: Request) => ({ id: req.userId as number, nom: await nomUtilisateur(req.userId as number) })
 
 /** Turn a refusal into its HTTP answer; anything else is a 500. */
-function repondreErreur(res: Response, err: unknown, quoi: string): void {
+export function repondreErreur(res: Response, err: unknown, quoi: string): void {
   if (err instanceof RefusTransport) {
     res.status(STATUT_REFUS[err.code]).json({ error: err.code, message: err.message })
+    return
+  }
+  if (err instanceof RefusCotation) {
+    res.status(STATUT_REFUS_COTATION[err.code]).json({ error: err.code, message: err.message })
     return
   }
   console.error(`Error ${quoi}:`, err)
@@ -131,7 +140,7 @@ async function avecEnlevements(transports: Transport[]): Promise<Transport[]> {
 }
 
 /** The transport with its pickup address, or null (the 404 is written). */
-async function chargerTransport(req: Request, res: Response): Promise<Transport | null> {
+export async function chargerTransport(req: Request, res: Response): Promise<Transport | null> {
   const id = idDe(req.params.id)
   const t = id ? await lireTransport(id) : null
   if (!t) { res.status(404).json({ error: 'transport_introuvable', message: 'Ce transport n’existe plus. Actualisez la liste.' }); return null }
@@ -337,7 +346,7 @@ expeTransportRouter.get('/bons/:idbon/pieces', async (req: Request, res: Respons
 
 // ── PDFs ─────────────────────────────────────────────────
 
-function envoyerPdf(res: Response, buffer: Buffer, nom: string): void {
+export function envoyerPdf(res: Response, buffer: Buffer, nom: string): void {
   res.setHeader('Content-Type', 'application/pdf')
   res.setHeader('Content-Disposition', `inline; filename="${nom}"`)
   // Cross-origin iframe embedding (SendEmailDialog preview), as every /pdf route.
@@ -408,15 +417,22 @@ expeTransportRouter.get('/envois/:id/documents/pdf', async (req: Request, res: R
 
 const A_COMPTER = 'Comptez d’abord les racks de ce transport.'
 
-function donneesDemande(t: Transport, expediteur: string): DemandeEnlevementPdfData | null {
-  if (!t.nb_racks || t.places_sol == null || t.poids_brut == null || !t.enlevement) return null
+/** The sheet of the pickup request; the price request (`cotation`) may leave
+ *  before the racks are counted, and names the carrier asked. */
+export function donneesDemande(
+  t: Transport, expediteur: string, variante: 'enlevement' | 'cotation' = 'enlevement', transporteurNom?: string,
+): DemandeEnlevementPdfData | null {
+  if (!t.enlevement) return null
+  if (variante === 'enlevement' && (!t.nb_racks || t.places_sol == null || t.poids_brut == null)) return null
   return {
+    variante,
     numero: t.idenvoi,
     dateLong: dateLongue(aujourdHuiParis()),
     expediteur: `${expediteur} - Ets Malterre`,
-    transporteurNom: t.transporteur || null,
-    // The weighed load when typed, else the estimate (goods + empty racks).
-    poidsBrut: t.poids_pese ?? t.poids_brut,
+    transporteurNom: transporteurNom ?? (t.transporteur || null),
+    // The weighed load when typed, else the estimate (goods + empty racks),
+    // else (a price asked before packing) the goods alone.
+    poidsBrut: t.poids_pese ?? t.poids_brut ?? t.poids,
     nbRacks: t.nb_racks,
     placesSol: t.places_sol,
     contenu: libelleContenu(t),
@@ -429,7 +445,7 @@ function donneesDemande(t: Transport, expediteur: string): DemandeEnlevementPdfD
   }
 }
 
-async function demandePdf(data: DemandeEnlevementPdfData): Promise<Buffer> {
+export async function demandePdf(data: DemandeEnlevementPdfData): Promise<Buffer> {
   return renderToBuffer(
     React.createElement(DemandeEnlevementPdf, { data }) as unknown as React.ReactElement<import('@react-pdf/renderer').DocumentProps>,
   )
@@ -451,7 +467,7 @@ expeTransportRouter.get('/envois/:id/demande/pdf', async (req: Request, res: Res
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
-interface Destinataire { email: string; name?: string; source: 'contact' | 'manual'; contactId?: number }
+export interface Destinataire { email: string; name?: string; source: 'contact' | 'manual'; contactId?: number }
 
 expeTransportRouter.get('/envois/:id/demande/email-defaults', async (req: Request, res: Response) => {
   try {
@@ -465,10 +481,24 @@ expeTransportRouter.get('/envois/:id/demande/email-defaults', async (req: Reques
       ? destinatairesDemande(fiche)
       : { selected: [] as Destinataire[], suggestions: [] as Destinataire[] }
     const ou = [t.destination?.nom || t.destinataire, t.destination?.ville ? `(${t.destination.ville})` : ''].filter(Boolean).join(' ')
+    // An offer kept: the request answers in the thread of its price request,
+    // to the people who quoted (« c'est ok pour moi », as Laetitia wrote).
+    const fil = await filDeLOffre(t)
+    if (fil) {
+      const gardes = new Set(fil.to.map((e) => e.toLowerCase()))
+      for (let i = selected.length - 1; i >= 0; i--) {
+        if (!gardes.has(selected[i].email.toLowerCase())) suggestions.push(...selected.splice(i, 1))
+      }
+      const vus = new Set(selected.map((d) => d.email.toLowerCase()))
+      for (const email of fil.to) {
+        if (!vus.has(email.toLowerCase())) { vus.add(email.toLowerCase()); selected.push({ email, source: 'manual' }) }
+      }
+    }
     // Plain text as always; a rich body with the instruction in bold red when
     // the delivery address has one (lib/consigne-livraison.ts).
     const body = corpsAvecConsigne([
       `Bonjour,`,
+      ...(fil ? [`C’est d’accord pour votre offre${fil.prix ? ` (${fil.prix})` : ''}, merci.`] : []),
       `Veuillez trouver ci-joint notre demande d'enlèvement : ${kg(t.poids_pese ?? t.poids_brut ?? t.poids)} kg en ${pluriel(t.nb_racks, 'rack')}` +
         `${t.nb_racks > 1 ? ' gerbés' : ''} (${pluriel(t.places_sol ?? 1, 'place')} au sol), à enlever chez ${t.enlevement?.nom ?? 'ETS Malterre'}` +
         `${t.enlevement_prevu ? ` le ${dateCourte(t.enlevement_prevu)}` : ''}, pour livraison chez ${ou}.`,
@@ -478,8 +508,8 @@ expeTransportRouter.get('/envois/:id/demande/email-defaults', async (req: Reques
     ])
     res.json({
       recipients: { selected, suggestions },
-      cc: (await derniereDemande(t.idadresse)).cc,
-      subject: `Demande d'enlèvement N°${t.idenvoi} - ETS Malterre`,
+      cc: fil ? fil.cc : (await derniereDemande(t.idadresse)).cc,
+      subject: fil ? reponse(fil.sujet) : `Demande d'enlèvement N°${t.idenvoi} - ETS Malterre`,
       body,
     })
   } catch (err) {
@@ -492,7 +522,7 @@ const extraAttachmentSchema = z.object({
   content_base64: z.string().min(1),
   content_type: z.string().min(1).max(100),
 })
-const emailBody = z.object({
+export const emailBody = z.object({
   to: z.array(z.string().email()).min(1),
   cc: z.array(z.string().email()).optional(),
   bcc: z.array(z.string().email()).optional(),
@@ -504,16 +534,26 @@ const emailBody = z.object({
 })
 const ALLOW_DEV_SKIP_SEND = process.env.NODE_ENV !== 'production'
 
-type Mail = z.infer<typeof emailBody>
-type PieceJointe = { filename: string; content: Buffer; contentType: string }
+export type Mail = z.infer<typeof emailBody>
+export type PieceJointe = { filename: string; content: Buffer; contentType: string }
+
+export interface FilMail {
+  /** Our Message-ID to stamp, for later mails to answer in this one's thread. */
+  messageId?: string
+  /** Answer in a thread: its Message-ID and Gmail thread id. */
+  inReplyTo?: string
+  threadId?: string | null
+}
 
 /** Send a mail from the caller's own address (the carrier's answer comes back
- *  to that mailbox). Returns the Gmail id, or null when the 400 was written.
+ *  to that mailbox). Returns the Gmail ids, or null when the 400 was written.
  *  In development « Faux envoi » skips Gmail and keeps every side effect. */
-async function envoyer(req: Request, res: Response, mail: Mail, pdf: PieceJointe | null): Promise<string | null> {
+export async function envoyer(
+  req: Request, res: Response, mail: Mail, pdf: PieceJointe | null, fil: FilMail = {},
+): Promise<{ id: string; threadId: string | null } | null> {
   if (mail.dev_skip_send === true && ALLOW_DEV_SKIP_SEND) {
-    console.log(`[dev-skip-send] Expe transport — fake send to ${mail.to.join(', ')}`)
-    return `dev-skip-${Date.now()}`
+    console.log(`[dev-skip-send] Expe transport, fake send to ${mail.to.join(', ')}`)
+    return { id: `dev-skip-${Date.now()}`, threadId: fil.threadId ?? `dev-thread-${Date.now()}` }
   }
   const from = await getUserEmail(req.userId as number)
   if (!from) {
@@ -527,15 +567,29 @@ async function envoyer(req: Request, res: Response, mail: Mail, pdf: PieceJointe
   for (const a of mail.extra_attachments ?? []) {
     attachments.push({ filename: a.filename, content: Buffer.from(a.content_base64, 'base64'), contentType: a.content_type })
   }
-  return sendMail({
+  return sendMailDansFil({
     from, fromName: `${await nomUtilisateur(req.userId as number)} - ETS Malterre`,
     to: mail.to, cc: mail.cc, bcc: mail.bcc, subject: mail.subject, body: mail.body,
     attachments: attachments.length > 0 ? attachments : undefined,
+    messageId: fil.messageId, inReplyTo: fil.inReplyTo, threadId: fil.threadId,
   })
 }
 
-function repondreEchecEnvoi(res: Response, err: unknown): void {
-  if (err instanceof RefusTransport) { repondreErreur(res, err, ''); return }
+/** « Re: Demande de cotation… », never « Re: Re: ». */
+export const reponse = (sujet: string) => (/^re\s*:/i.test(sujet) ? sujet : `Re: ${sujet}`)
+
+/** The thread of the price request whose offer is kept, or null. */
+async function filDeLOffre(t: Transport): Promise<(NonNullable<Awaited<ReturnType<typeof filCotation>>> & { prix: string }) | null> {
+  if (!t.idoffre_retenue) return null
+  const o = await offreRetenue(t.idenvoi)
+  if (!o) return null
+  const fil = await filCotation(t.idenvoi, o.idcotation)
+  if (!fil || !fil.message_id) return null
+  return { ...fil, prix: [o.libelle, libellePrix(o.prix_ht)].filter(Boolean).join(', ') }
+}
+
+export function repondreEchecEnvoi(res: Response, err: unknown): void {
+  if (err instanceof RefusTransport || err instanceof RefusCotation) { repondreErreur(res, err, ''); return }
   console.error('Error sending Expe transport email:', err)
   res.status(500).json({ error: 'send_failed', message: err instanceof Error ? err.message : 'Internal server error' })
 }
@@ -553,14 +607,20 @@ expeTransportRouter.post('/envois/:id/demande/email', async (req: Request, res: 
       res.status(409).json({ error: 'transporteur_a_choisir', message: 'Choisissez d’abord le transporteur de ce transport.' })
       return
     }
-    const messageId = await envoyer(req, res, parsed.data, {
+    // In the thread of the price request kept, else a thread of its own that
+    // the relances of the pickup and of the delivery answer in.
+    const fil = await filDeLOffre(t)
+    const rfc = fil ? undefined : nouveauMessageId('expe-enlevement')
+    const envoi = await envoyer(req, res, parsed.data, {
       filename: `demande-enlevement-${t.idenvoi}.pdf`, content: await demandePdf(data), contentType: 'application/pdf',
-    })
-    if (messageId === null) return
+    }, fil ? { inReplyTo: fil.message_id, threadId: fil.thread_id } : { messageId: rfc })
+    if (envoi === null) return
+    const messageId = envoi.id
     // The mail is the fact « enlèvement demandé »: it keeps what was asked,
     // and the address it is for prefills the next request there.
     await enregistrerMail(t.idenvoi, 'enlevement_demande', {
       to: parsed.data.to, cc: parsed.data.cc ?? [], message_id: messageId, idadresse: t.idadresse,
+      rfc_message_id: fil ? fil.message_id : rfc, thread_id: envoi.threadId, sujet: parsed.data.subject,
       idtransporteur: t.idtransporteur, transporteur: t.transporteur,
       nb_racks: t.nb_racks, places_sol: t.places_sol, poids_brut: t.poids_brut, poids_pese: t.poids_pese, poids: t.poids,
       enlevement_souhaite: t.enlevement_prevu, consigne_livraison: t.consigne_livraison, documents: t.documents.map((d) => ({ type: d.type, id: d.id })),
@@ -627,10 +687,11 @@ expeTransportRouter.post('/envois/:id/annonce/email', async (req: Request, res: 
     if (!parsed.success) { res.status(400).json({ error: 'Validation failed', details: parsed.error.issues }); return }
     const t = await chargerTransport(req, res)
     if (!t) return
-    const messageId = await envoyer(req, res, parsed.data, {
+    const envoi = await envoyer(req, res, parsed.data, {
       filename: nomDocuments(t), content: await documentsPdf(t.documents), contentType: 'application/pdf',
     })
-    if (messageId === null) return
+    if (envoi === null) return
+    const messageId = envoi.id
     await enregistrerMail(t.idenvoi, 'destinataire_prevenu', {
       to: parsed.data.to, cc: parsed.data.cc ?? [], message_id: messageId,
       enlevement_prevu: t.enlevement_prevu, livraison_prevue: t.livraison_prevue, nb_racks: t.nb_racks,

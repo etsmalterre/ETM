@@ -119,3 +119,13 @@ describe('signatureToPlain', () => {
     expect(signatureToPlain(html)).toBe('Nom\n\nTel')
   })
 })
+
+describe('buildMimeMessage threading (Expe price requests)', () => {
+  it('stamps our Message-ID, and answers in a thread with In-Reply-To and References', () => {
+    const premier = buildMimeMessage({ ...baseOpts, messageId: '<expe-1@etsmalterre.com>' }).toString('utf8')
+    expect(premier).toContain('Message-ID: <expe-1@etsmalterre.com>\r\n')
+    expect(premier).not.toContain('In-Reply-To')
+    const reponse = buildMimeMessage({ ...baseOpts, inReplyTo: '<expe-1@etsmalterre.com>' }).toString('utf8')
+    expect(reponse).toContain('In-Reply-To: <expe-1@etsmalterre.com>\r\nReferences: <expe-1@etsmalterre.com>\r\n')
+  })
+})

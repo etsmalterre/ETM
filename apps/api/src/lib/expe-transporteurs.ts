@@ -9,8 +9,10 @@
 // Its people are Expe's own table `transporteur_contact` (migration 0094):
 // ETM's `contact` has no carrier link. A contact ticked
 // `destinataire_demande` is put in « À » of every pickup request to that
-// carrier (routes/expe-transport.ts); the carrier's own mail is offered when
-// none is. A contact is archived, never deleted.
+// carrier (routes/expe-transport.ts), one ticked `destinataire_cotation` in
+// « À » of every price request (migration 0099: carriers have their own
+// address for that, cotation@transports-cognard.fr…); the carrier's own mail
+// is offered when none is. A contact is archived, never deleted.
 
 import type { Sql } from 'postgres'
 import { z } from 'zod'
@@ -27,6 +29,8 @@ export interface ContactTransporteur {
   mail: string
   /** Put in « À » of the pickup requests. */
   destinataire_demande: boolean
+  /** Put in « À » of the price requests. */
+  destinataire_cotation: boolean
 }
 
 export interface FicheTransporteur {
@@ -49,7 +53,7 @@ export async function listerFiches(sql: Sql = mpsPg()): Promise<FicheTransporteu
       SELECT idtransporteur AS id, nom::text AS nom, tel::text AS tel, mail::text AS mail, commentaire::text AS commentaire, est_visible
         FROM transporteur`,
     sql<(ContactTransporteur & { idtransporteur: number })[]>`
-      SELECT id, idtransporteur, prenom, nom, fonction, tel, mail, destinataire_demande
+      SELECT id, idtransporteur, prenom, nom, fonction, tel, mail, destinataire_demande, destinataire_cotation
         FROM transporteur_contact WHERE archive_le IS NULL ORDER BY nom, prenom, id`,
   ])
   return transporteurs
@@ -63,7 +67,7 @@ export async function listerFiches(sql: Sql = mpsPg()): Promise<FicheTransporteu
       visible: Number(t.est_visible) === 1,
       contacts: contacts.filter((c) => Number(c.idtransporteur) === Number(t.id)).map((c) => ({
         id: Number(c.id), prenom: c.prenom, nom: c.nom, fonction: c.fonction, tel: c.tel, mail: c.mail,
-        destinataire_demande: c.destinataire_demande,
+        destinataire_demande: c.destinataire_demande, destinataire_cotation: c.destinataire_cotation,
       })),
     }))
     .filter((t) => t.nom !== '')
@@ -134,6 +138,7 @@ const corpsContact = z.object({
   tel: z.string().trim().max(60).default(''),
   mail: mailOuVide.default(''),
   destinataire_demande: z.boolean().default(false),
+  destinataire_cotation: z.boolean().default(false),
 }).refine((c) => c.nom !== '' || c.prenom !== '' || c.mail !== '', 'Un nom ou une adresse e-mail est obligatoire')
 export type SaisieContact = z.infer<typeof corpsContact>
 
@@ -146,8 +151,8 @@ export async function ajouterContact(idtransporteur: number, c: SaisieContact, p
   const existe = await sql`SELECT 1 FROM transporteur WHERE idtransporteur = ${idtransporteur}`
   if (existe.length === 0) throw new RefusTransporteur('introuvable', 'Ce transporteur n’existe plus.')
   const [cree] = await sql<{ id: number }[]>`
-    INSERT INTO transporteur_contact (idtransporteur, prenom, nom, fonction, tel, mail, destinataire_demande, cree_par_id, cree_par)
-    VALUES (${idtransporteur}, ${c.prenom}, ${c.nom}, ${c.fonction}, ${c.tel}, ${c.mail}, ${c.destinataire_demande}, ${par.id}, ${par.nom})
+    INSERT INTO transporteur_contact (idtransporteur, prenom, nom, fonction, tel, mail, destinataire_demande, destinataire_cotation, cree_par_id, cree_par)
+    VALUES (${idtransporteur}, ${c.prenom}, ${c.nom}, ${c.fonction}, ${c.tel}, ${c.mail}, ${c.destinataire_demande}, ${c.destinataire_cotation}, ${par.id}, ${par.nom})
     RETURNING id`
   return Number(cree.id)
 }
@@ -156,7 +161,7 @@ export async function modifierContact(id: number, c: SaisieContact, sql: Sql = m
   const fait = await sql`
     UPDATE transporteur_contact
        SET prenom = ${c.prenom}, nom = ${c.nom}, fonction = ${c.fonction}, tel = ${c.tel}, mail = ${c.mail},
-           destinataire_demande = ${c.destinataire_demande}
+           destinataire_demande = ${c.destinataire_demande}, destinataire_cotation = ${c.destinataire_cotation}
      WHERE id = ${id} AND archive_le IS NULL RETURNING id`
   if (fait.length === 0) throw new RefusTransporteur('introuvable', 'Ce contact n’existe plus.')
 }
@@ -168,10 +173,21 @@ export async function archiverContact(id: number, sql: Sql = mpsPg()): Promise<v
 
 export interface Destinataire { email: string; name?: string; source: 'contact' | 'manual'; contactId?: number }
 
+/** Who a price request to this carrier goes to: its contacts ticked
+ *  « Demandes de prix », else those of the pickup requests, else its own
+ *  mail; the others as suggestions. Pure. */
+export function destinatairesCotation(f: Pick<FicheTransporteur, 'nom' | 'mail' | 'contacts'>): { selected: Destinataire[]; suggestions: Destinataire[] } {
+  return f.contacts.some((c) => c.destinataire_cotation && MAIL.test(c.mail.trim()))
+    ? destinatairesDemande(f, 'destinataire_cotation')
+    : destinatairesDemande(f)
+}
+
 /** Who a pickup request to this carrier goes to: its contacts ticked
  *  « destinataire des demandes », else its own mail; the others as
  *  suggestions. Pure. */
-export function destinatairesDemande(f: Pick<FicheTransporteur, 'nom' | 'mail' | 'contacts'>): { selected: Destinataire[]; suggestions: Destinataire[] } {
+export function destinatairesDemande(
+  f: Pick<FicheTransporteur, 'nom' | 'mail' | 'contacts'>, coche: 'destinataire_demande' | 'destinataire_cotation' = 'destinataire_demande',
+): { selected: Destinataire[]; suggestions: Destinataire[] } {
   const selected: Destinataire[] = []
   const suggestions: Destinataire[] = []
   const vus = new Set<string>()
@@ -181,7 +197,7 @@ export function destinatairesDemande(f: Pick<FicheTransporteur, 'nom' | 'mail' |
     vus.add(email.toLowerCase())
     const name = [c.prenom, c.nom].map((s) => s.trim()).filter(Boolean).join(' ')
     const d: Destinataire = { email, source: 'contact', contactId: c.id, ...(name ? { name } : {}) }
-    if (c.destinataire_demande) selected.push(d); else suggestions.push(d)
+    if (c[coche]) selected.push(d); else suggestions.push(d)
   }
   const generique = f.mail.trim()
   if (MAIL.test(generique) && !vus.has(generique.toLowerCase())) {
