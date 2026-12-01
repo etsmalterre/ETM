@@ -9,12 +9,13 @@
 //                  one linked to that lot through `stock_fil_ged`, or one with
 //                  no lot link at all (the screen's long-standing rule: a
 //                  document without lots applies to every lot of the order) ;
-//   - facture    : at least one supplier invoice (ged type 1) is attached ;
-//   - paiement   : every attached invoice is ticked « réglée » (#1292).
+//   - facture    : at least one supplier invoice (ged type 1) is attached.
+// Whether an invoice is paid is followed in the accounts, not here (the
+// « réglée » tick of #1292 was removed, Vincent 2026-12-01).
 // Nobody moves these states by hand: they follow the documents. The one
 // escape is « Clôturer quand même » (its own right, journaled with a reason
 // in `commande_fil_cloture`), for a supplier that never sends the certificate
-// or an invoice paid outside the circuit.
+// or an invoice that will never come.
 //
 // Only orders dated from 2026-01-01 obey the rule; older ones stay terminée
 // and their gaps are shown for information (`manques`).
@@ -22,15 +23,15 @@
 import { mpsPg } from './mps-pg.js'
 import { etatsArbitrage } from './arbitrage-fil.js'
 
-import { TYPE_DOC_FACTURE_FIL } from './facture-fil-reglement.js'
+export const TYPE_DOC_FACTURE_FIL = 1
 export const TYPE_DOC_CERTIFICAT_GOTS = 5
 /** First order date (inclusive, ISO) the cycle applies to. */
 export const DEBUT_CYCLE_COMMANDE_FIL = '2026-01-01'
 
 // arbitrage: a line received short of what client lines reserved on it, its split not yet checked by
 // a person (lib/arbitrage-fil.ts, Vincent 2026-10-30).
-export type AttenteCommandeFil = 'arbitrage' | 'certificat' | 'facture' | 'paiement'
-export const ORDRE_ATTENTES: AttenteCommandeFil[] = ['arbitrage', 'certificat', 'facture', 'paiement']
+export type AttenteCommandeFil = 'arbitrage' | 'certificat' | 'facture'
+export const ORDRE_ATTENTES: AttenteCommandeFil[] = ['arbitrage', 'certificat', 'facture']
 
 export interface LotBio {
   IDstock_fil: number
@@ -54,12 +55,9 @@ export interface FaitsCommandeFil {
   sousRegle: boolean
   lotsBio: LotBio[]
   nbFactures: number
-  nbFacturesARegler: number
   clotureForcee: ClotureForcee | null
   /** First lot received on the order (ISO date), null = none yet. */
   premiereReception: string | null
-  /** The order's échéance in days (« à réception » = 0), null = not set. */
-  delaiPaiementJours: number | null
   /** Lines received short whose split between client lines no person has checked yet. */
   lignesAArbitrer?: number
 }
@@ -76,10 +74,8 @@ export interface CycleCommandeFil {
   lots_bio: LotBio[]
   lots_bio_sans_certificat: number
   nb_factures: number
-  factures_a_regler: number
   cloture_forcee: ClotureForcee | null
   premiere_reception: string | null
-  delai_paiement_jours: number | null
   lignes_a_arbitrer: number
 }
 
@@ -89,7 +85,6 @@ export function cycleCommandeFil(f: FaitsCommandeFil): CycleCommandeFil {
   if ((f.lignesAArbitrer ?? 0) > 0) manques.push('arbitrage')
   if (sansCertificat > 0) manques.push('certificat')
   if (f.nbFactures === 0) manques.push('facture')
-  if (f.nbFacturesARegler > 0) manques.push('paiement')
 
   let etape: CycleCommandeFil['etape']
   let attentes: AttenteCommandeFil[] = []
@@ -112,11 +107,9 @@ export function cycleCommandeFil(f: FaitsCommandeFil): CycleCommandeFil {
     lots_bio: f.lotsBio,
     lots_bio_sans_certificat: sansCertificat,
     nb_factures: f.nbFactures,
-    factures_a_regler: f.nbFacturesARegler,
     // A forced close only means something while the yarn is received.
     cloture_forcee: f.etat === 1 ? f.clotureForcee : null,
     premiere_reception: f.premiereReception,
-    delai_paiement_jours: f.delaiPaiementJours,
     lignes_a_arbitrer: f.lignesAArbitrer ?? 0,
   }
 }
@@ -141,10 +134,6 @@ export function lotCertifie(
 //   - facture: 244 invoices, dated p50 6 d BEFORE the first lot, p90 the day
 //     it came in — it travels with the yarn → ambre as soon as the yarn is in,
 //     rouge from 15 d ;
-//   - paiement: no history (the « Réglée » tick exists since 13/10/2026) and
-//     130/172 orders since 2025 are « à réception » → due date = first lot +
-//     the order's échéance; ambre from the due date, rouge 15 d later.
-//     PROVISIONAL — re-measure once a few months of ticks exist.
 //   - yarn awaited: the screen's long-standing delivery rule — rouge = earliest
 //     open line late or without a date, ambre = within 3 days.
 //   - an urgency asked of the supplier (lib/urgence-fil.ts, Vincent 2026-11-30):
@@ -154,7 +143,6 @@ export const SEUILS_URGENCE_FIL = {
   certificatAmbreJours: 35,
   certificatRougeJours: 75,
   factureRougeJours: 15,
-  paiementRougeJours: 15,
   livraisonAmbreJours: 3,
 } as const
 
@@ -212,18 +200,12 @@ export function urgenceCommandeFil(
       const j = t - Math.min(...dates)
       if (j >= S.certificatRougeJours) found.push({ niveau: 'rouge', raison: `Certificat GOTS · reçu il y a ${j} j` })
       else if (j >= S.certificatAmbreJours) found.push({ niveau: 'ambre', raison: `Certificat GOTS · reçu il y a ${j} j` })
-    } else if (a === 'facture') {
+    } else {
       const j = recu ? t - jourIso(recu) : 0
       found.push({
         niveau: j >= S.factureRougeJours ? 'rouge' : 'ambre',
         raison: recu ? `Facture à joindre · reçu il y a ${j} j` : 'Facture à joindre',
       })
-    } else {
-      if (!recu) continue
-      const echeance = jourIso(recu) + (c.delai_paiement_jours ?? 0)
-      const retard = t - echeance
-      if (retard >= S.paiementRougeJours) found.push({ niveau: 'rouge', raison: `À régler · échue depuis ${retard} j` })
-      else if (retard >= 0) found.push({ niveau: 'ambre', raison: retard === 0 ? 'À régler · échue aujourd’hui' : `À régler · échue depuis ${retard} j` })
     }
   }
   return found.find((u) => u.niveau === 'rouge') ?? found[0] ?? null
@@ -242,15 +224,13 @@ export async function cyclesCommandesFil(ids: number[]): Promise<Map<number, Cyc
   const sql = mpsPg()
 
   const [entetes, lots, certificats, factures, clotures, lignes] = await Promise.all([
-    sql<{ id: number; etat: number; sous_regle: boolean; delai: number | null; premiere_reception: string | null }[]>`
+    sql<{ id: number; etat: number; sous_regle: boolean; premiere_reception: string | null }[]>`
       SELECT cf.idcommande_fil::int AS id, coalesce(cf.etat, 0)::int AS etat,
              coalesce(cf.date_commande >= ${DEBUT_CYCLE_COMMANDE_FIL}::date, false) AS sous_regle,
-             e.nb_jours::int AS delai,
              (SELECT min(sf.date_entree)::text FROM stock_fil sf
               JOIN ref_fil_commande r ON r.idref_fil_commande = sf.idref_fil_commande
               WHERE r.idcommande_fil = cf.idcommande_fil) AS premiere_reception
       FROM commande_fil cf
-      LEFT JOIN echeance e ON e.idecheance = cf.idecheance AND cf.idecheance > 0
       WHERE cf.idcommande_fil = ANY(${ids})`,
     sql<{ id: number; idstock_fil: number; lot: string | null; date_entree: string | null }[]>`
       SELECT rfc.idcommande_fil::int AS id, sf.idstock_fil::int AS idstock_fil, sf.lot::text AS lot,
@@ -267,9 +247,8 @@ export async function cyclesCommandesFil(ids: number[]): Promise<Map<number, Cyc
       LEFT JOIN stock_fil_ged x ON x.idged = g.idged
       WHERE g.idreference = ANY(${ids}) AND g.idtype_doc = ${TYPE_DOC_CERTIFICAT_GOTS}
       GROUP BY g.idged, g.idreference`,
-    sql<{ id: number; n: number; a_regler: number }[]>`
-      SELECT idreference::int AS id, count(*)::int AS n,
-             count(*) FILTER (WHERE regle_le IS NULL)::int AS a_regler
+    sql<{ id: number; n: number }[]>`
+      SELECT idreference::int AS id, count(*)::int AS n
       FROM ged
       WHERE idreference = ANY(${ids}) AND idtype_doc = ${TYPE_DOC_FACTURE_FIL}
       GROUP BY idreference`,
@@ -317,10 +296,8 @@ export async function cyclesCommandesFil(ids: number[]): Promise<Map<number, Cyc
         date_entree: l.date_entree,
       })),
       nbFactures: f?.n ?? 0,
-      nbFacturesARegler: f?.a_regler ?? 0,
       clotureForcee: c && c.action === 'cloture' ? { le: c.le, par: c.par, motif: c.motif } : null,
       premiereReception: e.premiere_reception,
-      delaiPaiementJours: e.delai,
       lignesAArbitrer: aArbitrer.get(e.id) ?? 0,
     }))
   }

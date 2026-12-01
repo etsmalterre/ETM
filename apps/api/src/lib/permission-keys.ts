@@ -409,7 +409,7 @@ export const PERMISSION_KEYS = [
     key: 'cloturer_commande_fil',
     label: 'Clôturer une commande de fil quand même',
     description:
-      'Autorise « Clôturer quand même » dans Fils > Commandes : termine une commande reçue à laquelle il manque encore un certificat GOTS, une facture ou un paiement (fournisseur qui n’enverra jamais le certificat, facture réglée hors circuit…). Le motif est obligatoire ; qui, quand et pourquoi restent tracés sur la commande.',
+      'Autorise « Clôturer quand même » dans Fils > Commandes : termine une commande reçue à laquelle il manque encore un certificat GOTS ou une facture (fournisseur qui n’enverra jamais le certificat ou la facture…). Le motif est obligatoire ; qui, quand et pourquoi restent tracés sur la commande.',
     category: 'Fournisseurs',
   },
   {

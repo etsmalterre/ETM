@@ -48,7 +48,7 @@ import { useHasPermission } from '@/contexts/PermissionsContext'
 import { SmartSearchInput, filterRowsByTags, type SearchTagDef } from '@/components/stock/SmartSearchInput'
 import { BobineIcon } from '@/components/icons/BobineIcon'
 import { Tooltip } from '@/components/ui/tooltip'
-import { SOULIGNE_INFO } from '@/components/commandes/LineStat'
+import { LineStat, SOULIGNE_INFO } from '@/components/commandes/LineStat'
 import { DelaiField } from '@/components/commandes/DelaiField'
 import { SendEmailDialog } from '@/components/email/SendEmailDialog'
 import { MailMenuButton, type MailChoix } from '@/components/email/MailMenuButton'
@@ -74,8 +74,6 @@ interface CommandeListRow {
   total_eur: number
   nb_lignes: number
   earliest_delivery: string | null
-  /** Supplier invoices of the order not ticked « réglée » (LIVA #1292). */
-  factures_a_regler: number
   cycle: CycleResume | null
   /** What there is to do, and when (API urgenceCommandeFil); null = neutral. */
   urgence: { niveau: NiveauUrgence; raison: string } | null
@@ -86,9 +84,10 @@ interface CommandeListRow {
 type NiveauUrgence = 'rouge' | 'ambre'
 
 // The order's stage once its yarn is received (API lib/cycle-commande-fil.ts):
-// terminée only when its organic lots are GOTS-certified and its invoices
-// attached and paid — or closed anyway (« Clôturer quand même »).
-type AttenteCommande = 'arbitrage' | 'certificat' | 'facture' | 'paiement'
+// terminée only when its organic lots are GOTS-certified and an invoice is
+// attached — or closed anyway (« Clôturer quand même »). Payment is followed in
+// the accounts, not here (Vincent 2026-12-01).
+type AttenteCommande = 'arbitrage' | 'certificat' | 'facture'
 type EtapeCommande = 'en_cours' | 'attente' | 'terminee'
 
 interface ClotureForcee {
@@ -105,7 +104,6 @@ interface CycleResume {
   lots_bio: number
   lots_bio_sans_certificat: number
   nb_factures: number
-  factures_a_regler: number
   cloture_forcee: ClotureForcee | null
   /** lines received short whose split between client lines is still to check */
   lignes_a_arbitrer?: number
@@ -320,20 +318,23 @@ function CommandeEtatBadge({ etat, className }: { etat: number | null; className
   return <Badge variant="default" className={cn('text-[10px] py-0 gap-1', className)}><Clock className="h-2.5 w-2.5" />En cours</Badge>
 }
 
-const ATTENTE_LABEL: Record<AttenteCommande, string> = {
-  arbitrage: 'répartition',
-  certificat: 'certificat GOTS',
-  facture: 'facture',
-  paiement: 'paiement',
+/** A missing GOTS certificate or invoice is ONE state, « Attente doc » (Vincent 2026-12-01): which
+ *  document is in the order's « Suivi de la commande » card (Info tab) and in the hover. */
+const estDoc = (a: AttenteCommande) => a === 'certificat' || a === 'facture'
+
+/** « Attente doc », « Attente répartition », or both — the sidebar footer. */
+function attenteLabel(attentes: AttenteCommande[]): string {
+  const parts = [attentes.some(estDoc) && 'doc', attentes.includes('arbitrage') && 'répartition'].filter(Boolean)
+  return `Attente ${parts.join(' · ')}`
 }
 
-/** « Attente certificat GOTS · paiement » — the footer and the list badge. */
-function attenteLabel(attentes: AttenteCommande[]): string {
-  return `Attente ${attentes.map((a) => ATTENTE_LABEL[a]).join(' · ')}`
+/** The list badge: one word, the documents first (the card's own line already names a split to check). */
+function attenteCourt(attentes: AttenteCommande[]): string {
+  return attentes.some(estDoc) ? 'Attente doc' : 'Attente répartition'
 }
 
 /** What each gap means, in a sentence (tooltips, the forced-close dialog). */
-function attenteDetail(a: AttenteCommande, cycle: Pick<CycleResume, 'lots_bio_sans_certificat' | 'factures_a_regler' | 'lignes_a_arbitrer'>): string {
+function attenteDetail(a: AttenteCommande, cycle: Pick<CycleResume, 'lots_bio_sans_certificat' | 'lignes_a_arbitrer'>): string {
   if (a === 'arbitrage') {
     const n = cycle.lignes_a_arbitrer ?? 1
     return `${n} ligne${n > 1 ? 's' : ''} reçue${n > 1 ? 's' : ''} en partie : répartition entre les commandes client à vérifier`
@@ -342,9 +343,7 @@ function attenteDetail(a: AttenteCommande, cycle: Pick<CycleResume, 'lots_bio_sa
     const n = cycle.lots_bio_sans_certificat
     return `${n} lot${n > 1 ? 's' : ''} bio sans certificat GOTS`
   }
-  if (a === 'facture') return 'Aucune facture fournisseur jointe'
-  const n = cycle.factures_a_regler
-  return `${n} facture${n > 1 ? 's' : ''} à régler`
+  return 'Aucune facture fournisseur jointe'
 }
 
 /** The order's stage on the left-list card — same solid colours as the
@@ -358,7 +357,7 @@ function CommandeEtapeBadge({ cycle, etat, className }: { cycle: CycleResume | n
         className={cn('text-[10px] py-0 gap-1 border text-white bg-amber-500 border-amber-500', className)}
         title={cycle.attentes.map((a) => attenteDetail(a, cycle)).join('\n')}
       >
-        <Hourglass className="h-2.5 w-2.5" />En attente
+        <Hourglass className="h-2.5 w-2.5" />{attenteCourt(cycle.attentes)}
       </Badge>
     )
   }
@@ -838,13 +837,6 @@ export function FilsCommandes() {
 
 // ── Left Panel: List ───────────────────────────────────
 
-const GAP_CHIP_LABEL: Record<AttenteCommande, string> = {
-  arbitrage: 'Répartition',
-  certificat: 'GOTS',
-  facture: 'Facture',
-  paiement: 'À régler',
-}
-
 // Liseré + reason of a card (mps_designer §41): neutral by default.
 const URGENCE_CARD: Record<NiveauUrgence, { lisere: string; selected: string; hover: string; text: string }> = {
   rouge: {
@@ -864,7 +856,7 @@ const URGENCE_CARD: Record<NiveauUrgence, { lisere: string; selected: string; ho
 const URGENCE_PILLS: Array<{ niveau: NiveauUrgence; title: string; on: string; off: string }> = [
   {
     niveau: 'rouge',
-    title: 'Commandes avec quelque chose à faire maintenant (livraison en retard, facture ou certificat à relancer, paiement échu)',
+    title: 'Commandes avec quelque chose à faire maintenant (livraison en retard, facture ou certificat à relancer)',
     on: 'bg-red-500 text-white border-red-500 shadow-sm',
     off: 'bg-red-500/10 text-red-700 border-red-500/30 hover:bg-red-500/20',
   },
@@ -900,9 +892,7 @@ function etapeTags(rows: CommandeListRow[]): SearchTagDef<CommandeListRow>[] {
   const defs: Array<{ key: string; label: string; tone: 'primary' | 'amber' | 'success'; icon: React.ElementType; predicate: (r: CommandeListRow) => boolean }> = [
     { key: 'etape:en_cours', label: 'Fil attendu', tone: 'primary', icon: Clock, predicate: (r) => etape(r) === 'en_cours' },
     { key: 'attente:arbitrage', label: 'Attente répartition', tone: 'amber', icon: Scale, predicate: (r) => !!r.cycle?.manques.includes('arbitrage') },
-    { key: 'attente:certificat', label: 'Attente certificat GOTS', tone: 'amber', icon: ShieldAlert, predicate: (r) => !!r.cycle?.attentes.includes('certificat') },
-    { key: 'attente:facture', label: 'Attente facture', tone: 'amber', icon: ReceiptText, predicate: (r) => !!r.cycle?.attentes.includes('facture') },
-    { key: 'attente:paiement', label: 'Attente paiement', tone: 'amber', icon: ReceiptText, predicate: (r) => !!r.cycle?.attentes.includes('paiement') },
+    { key: 'attente:doc', label: 'Attente doc', tone: 'amber', icon: Hourglass, predicate: (r) => !!r.cycle?.attentes.some(estDoc) },
     { key: 'etape:terminee', label: 'Terminée', tone: 'success', icon: CheckCircle2, predicate: (r) => etape(r) === 'terminee' },
   ]
   return defs.map((d) => ({
@@ -912,18 +902,6 @@ function etapeTags(rows: CommandeListRow[]): SearchTagDef<CommandeListRow>[] {
     count: rows.filter(d.predicate).length,
     predicate: d.predicate,
   }))
-}
-
-/** The gaps a card names: everything that holds a received order open; on
- *  any other order only an unpaid invoice (the #1292 « À régler » marker),
- *  since an invoice may be paid before the yarn arrives. */
-function gapsOnCard(row: CommandeListRow): AttenteCommande[] {
-  if (!row.cycle) return row.factures_a_regler > 0 ? ['paiement'] : []
-  // The split to check is never a chip: the card's amber line already names it.
-  if (row.cycle.etape === 'attente') return row.cycle.attentes.filter((a) => a !== 'arbitrage')
-  const gaps: AttenteCommande[] = []
-  if (row.cycle.manques.includes('paiement') && !row.cycle.cloture_forcee) gaps.push('paiement')
-  return gaps
 }
 
 function CommandeList({
@@ -989,7 +967,7 @@ function CommandeList({
         <div className="flex gap-1">
           {([
             { key: 'en_cours', label: 'En cours', title: 'Commandes pas encore terminées : fil attendu, ou reçu en attente d’un document' },
-            { key: 'attente', label: 'En attente', title: 'Fil reçu, il manque un certificat GOTS, une facture ou un paiement' },
+            { key: 'attente', label: 'En attente', title: 'Fil reçu, il manque un certificat GOTS ou une facture' },
             { key: 'terminee', label: 'Terminées', title: undefined },
             { key: 'all', label: 'Toutes', title: undefined },
           ] as const).map((opt) => (
@@ -1044,18 +1022,6 @@ function CommandeList({
               <div className="flex items-center gap-2">
                 <ShoppingCart className="h-4 w-4 text-muted-foreground flex-shrink-0" />
                 <span className="font-medium text-sm whitespace-nowrap">N° {row.IDcommande_fil}</span>
-                {gapsOnCard(row).map((a) => {
-                  const GapIcon = a === 'certificat' ? ShieldAlert : a === 'arbitrage' ? Scale : ReceiptText
-                  return (
-                    <span
-                      key={a}
-                      className="inline-flex items-center gap-1 rounded-full border border-zinc-300 bg-zinc-100 px-1.5 text-[10px] font-medium text-zinc-600 whitespace-nowrap"
-                      title={row.cycle ? attenteDetail(a, row.cycle) : undefined}
-                    >
-                      <GapIcon className="h-2.5 w-2.5" />{GAP_CHIP_LABEL[a]}
-                    </span>
-                  )
-                })}
                 <CommandeEtapeBadge cycle={row.cycle} etat={row.etat} className="ml-auto whitespace-nowrap flex-shrink-0" />
               </div>
               <p className="text-xs text-muted-foreground mt-1 truncate">{row.fournisseur_nom || '—'}</p>
@@ -1454,58 +1420,102 @@ function LineCard({
   onOpenStockDrawer: (lineId: number | null) => void
 }) {
   const { border, iconBg, iconColor } = etatColors(line.etat)
-  const lineTotal = (Number(line.quantite) || 0) * (Number(line.prix_unitaire) || 0)
+  const qty = Number(line.quantite) || 0
+  const prix = Number(line.prix_unitaire) || 0
+  const lineTotal = qty * prix
   const nbLotsLies = line.nb_lots_lies ?? 0
   const totalKgLie = line.total_kg_lie ?? 0
+  const livree = line.etat === 1
+  const recuPct = qty > 0 ? Math.min(100, (totalKgLie / qty) * 100) : 0
   const clickable = !isEditing
+
+  // The delivery date, pinned right of the figures under the pill like a client line's « Prête le »
+  // (Vincent 2026-12-01): the supplier's engagement, its delay once pushed back, every report in the hover.
+  // Asked of the supplier « en urgence » (mps_designer §47): the siren beside the date, what was asked
+  // and when the answer is due in the date's hover (Vincent 2026-12-01). Red only when the answer is overdue.
+  const urgence = line.urgence && !livree ? line.urgence : null
+  const sirene = urgence ? (
+    <UrgenceIcon className={cn('h-3.5 w-3.5', urgence.etat === 'a_relancer' && 'text-red-600')} />
+  ) : null
+  const delaiCoin: React.ReactNode = line.date_livraison ? (() => {
+    const lineUrgency = deliveryUrgency(line.date_livraison, line.etat)
+    const retard = livree ? 0 : (line.retard_delai ?? 0)
+    const depasse = lineUrgency === 'late' ? joursDepasses(line.date_livraison) : 0
+    return (
+      <Tooltip side="top" content={
+        <DelaiFilDetail date={line.date_livraison} engagement={line.date_delai ?? ''} retard={retard}
+          depasse={depasse} livree={livree} reports={line.reports_delai ?? []} urgence={urgence} />
+      }>
+        <div>
+          <LineStat
+            label="Livraison"
+            value={
+              <span className="inline-flex items-center gap-1.5">
+                {sirene}
+                <span className={cn(SOULIGNE_INFO, lineUrgency === 'late' ? 'text-red-600' : lineUrgency === 'soon' ? 'text-amber-600' : undefined)}>
+                  {formatHfsqlDate(line.date_livraison)}
+                </span>
+              </span>
+            }
+          />
+          {(depasse >= 1 || retard > 0) && (
+            <p className="mt-0.5 flex items-center justify-end gap-1.5 text-[11px] whitespace-nowrap font-medium text-red-600">
+              {depasse >= 1 && <span>Dépassé de {depasse} jour{depasse > 1 ? 's' : ''} : relancer</span>}
+              {retard > 0 && line.date_delai && (
+                <span title={`Engagement initial : ${formatHfsqlDate(line.date_delai)}`}>
+                  {depasse >= 1
+                    ? <><span className="text-muted-foreground font-normal">· </span>retard {retard} j</>
+                    : `Retard ${retard} j sur l’engagement du ${formatHfsqlDate(line.date_delai)}`}
+                </span>
+              )}
+            </p>
+          )}
+        </div>
+      </Tooltip>
+    )
+  })() : urgence ? (
+    // No date yet: the siren alone, its hover says what was asked.
+    <Tooltip side="top" content={<UrgenceFilDetail urgence={urgence} />}>
+      <div>
+        <LineStat label="Livraison" value={<span className="inline-flex items-center gap-1.5">{sirene}<span className={SOULIGNE_INFO}>—</span></span>} />
+      </div>
+    </Tooltip>
+  ) : null
 
   return (
     <div
       className={cn(
-        'group rounded-lg border-l-4 border border-border/60 bg-zinc-100/80 p-3',
+        'group rounded-lg border-l-4 border border-border/60 bg-zinc-100/80 p-3.5',
         border,
         clickable && 'cursor-pointer hover:bg-zinc-100 hover:border-accent/40 transition-colors',
         isStockDrawerOpen && 'ring-1 ring-accent bg-accent/[0.06] border-accent/50'
       )}
       onClick={clickable ? () => onOpenStockDrawer(isStockDrawerOpen ? null : line.IDref_fil_commande) : undefined}
     >
-      {/* Top row: icon + ref/coloris + badges/actions */}
+      {/* Top row: icon, « REF - coloris », délai in the corner — the client and sous-traitant line
+          cards' header, so the three order screens read alike (Vincent 2026-12-01). */}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className={cn('h-7 w-7 rounded-md flex items-center justify-center flex-shrink-0', iconBg)}>
-            <BobineIcon className={cn('h-3.5 w-3.5', iconColor)} />
+        <div className="flex items-center gap-3 min-w-0">
+          <div title="Fil" className={cn('h-10 w-10 rounded-lg flex items-center justify-center flex-shrink-0', iconBg)}>
+            <BobineIcon className={cn('h-[22px] w-[22px]', iconColor)} />
           </div>
-          <div className="min-w-0">
-            <p className="text-sm font-medium truncate">
+          <div className="min-w-0 flex items-center gap-2">
+            <p className="text-base font-semibold truncate">
               {line.ref_fil || '—'}
-              {line.colori_reference ? <span className="text-muted-foreground"> - {line.colori_reference}</span> : null}
+              {line.colori_reference ? <span className="font-normal text-muted-foreground"> - {line.colori_reference}</span> : null}
             </p>
+            {!!line.ref_fil_bio && (
+              <Badge className="bg-green-500/10 text-green-700 text-[10px] py-0 px-1.5 gap-0.5 flex-shrink-0">
+                <Leaf className="h-2.5 w-2.5" />Bio
+              </Badge>
+            )}
           </div>
         </div>
-        <div className="flex items-center gap-1.5 flex-shrink-0">
-          {!!line.ref_fil_bio && (
-            <Badge className="bg-green-500/10 text-green-700 text-[10px] py-0 px-1.5 gap-0.5">
-              <Leaf className="h-2.5 w-2.5" />Bio
-            </Badge>
-          )}
-          {!isEditing && nbLotsLies > 0 && (
-            <Badge variant="secondary" className="text-[10px] py-0 px-1.5 gap-0.5">
-              <Package className="h-2.5 w-2.5" />
-              {nbLotsLies} lot{nbLotsLies > 1 ? 's' : ''}
-              {totalKgLie > 0 ? ` · ${fmtNum(totalKgLie, 1)} kg` : ''}
-            </Badge>
-          )}
+        <div className="flex items-center gap-2 flex-shrink-0">
           {!!line.arbitrage?.a_arbitrer && (
             <Badge variant="outline" className="text-[10px] py-0 px-1.5 gap-0.5 border-amber-500/40 bg-amber-500/10 text-amber-800"
               title="Reçu en partie : la répartition entre les commandes client est à vérifier (onglet Réservations)">
               <Scale className="h-2.5 w-2.5" />Répartition à vérifier
-            </Badge>
-          )}
-          {aRecevoirKg > 0.05 && (
-            <Badge variant="secondary" className="text-[10px] py-0 px-1.5 gap-0.5"
-              title="Fil réservé pour des lignes de commande client, encore à recevoir sur cette ligne">
-              <ClipboardList className="h-2.5 w-2.5" />
-              {fmtNum(aRecevoirKg, 1)} kg réservés à recevoir
             </Badge>
           )}
           <CommandeEtatBadge etat={line.etat} />
@@ -1514,9 +1524,9 @@ function LineCard({
               <Button
                 variant="ghost" size="icon" className="h-6 w-6"
                 onClick={(e) => { e.stopPropagation(); onToggleEtat() }}
-                title={line.etat === 1 ? 'Marquer en cours' : 'Marquer livrée'}
+                title={livree ? 'Marquer en cours' : 'Marquer livrée'}
               >
-                {line.etat === 1 ? <Clock className="h-3 w-3" /> : <CheckCircle2 className="h-3 w-3" />}
+                {livree ? <Clock className="h-3 w-3" /> : <CheckCircle2 className="h-3 w-3" />}
               </Button>
               <Button variant="ghost" size="icon" className="h-6 w-6" onClick={(e) => { e.stopPropagation(); onEdit() }}>
                 <Pencil className="h-3 w-3" />
@@ -1528,56 +1538,48 @@ function LineCard({
           )}
         </div>
       </div>
-      {/* Asked of the supplier « en urgence » (mps_designer §47): a plain mention, red only when the answer is overdue. */}
-      {line.urgence && (
-        <p className={cn('flex items-center gap-1.5 mt-2 ml-9 text-[11px]', line.urgence.etat === 'a_relancer' ? 'font-medium text-red-600' : 'text-muted-foreground')}>
-          <UrgenceIcon />
-          <span>
-            Urgent{line.urgence.dateSouhaitee ? ` · souhaité le ${jjmmIso(line.urgence.dateSouhaitee)}` : ''}
-            {line.urgence.etat === 'attente' && ` · réponse attendue le ${jjmmIso(line.urgence.reponseAttendue)}`}
-            {line.urgence.etat === 'a_relancer' && ' · sans réponse : relancer le fournisseur'}
-          </span>
-        </p>
-      )}
-      {/* Bottom row: quantite · prix · total · livraison */}
-      <div className="flex items-center gap-3 mt-2 ml-9 text-[11px] text-muted-foreground tabular-nums">
-        {line.quantite != null && <span>{fmtNum(Number(line.quantite), 1)} kg</span>}
-        {line.prix_unitaire != null && Number(line.prix_unitaire) > 0 && (
-          <span>× {fmtNum(Number(line.prix_unitaire), 2)} €/kg</span>
+
+      {/* Stat row: Commandé · Reçu · Réservé à recevoir · Prix u. · Montant — the client and
+          sous-traitant line cards' vocabulary (components/commandes/LineStat). */}
+      <div className="mt-3 flex flex-wrap items-end gap-x-6 gap-y-1.5">
+        <LineStat label="Commandé" value={qty > 0 ? `${fmtNum(qty, 1)} kg` : '—'} />
+        {totalKgLie > 0 && (
+          <LineStat
+            label="Reçu"
+            value={
+              <span className="inline-flex items-baseline gap-1.5">
+                {fmtNum(totalKgLie, 1)} kg
+                <span className="font-normal text-muted-foreground">· {nbLotsLies} lot{nbLotsLies > 1 ? 's' : ''}</span>
+              </span>
+            }
+          />
         )}
-        {lineTotal > 0 && (
-          <span className="font-medium text-foreground">→ {fmtNum(lineTotal, 2)} €</span>
+        {aRecevoirKg > 0.05 && (
+          <LineStat
+            label="Réservé à recevoir"
+            value={`${fmtNum(aRecevoirKg, 1)} kg`}
+            title="Fil réservé pour des lignes de commande client, encore à recevoir sur cette ligne"
+          />
         )}
-        {/* The delivery date: the supplier's engagement, its delay once pushed back, every report in the hover. */}
-        {line.date_livraison && (() => {
-          const lineUrgency = deliveryUrgency(line.date_livraison, line.etat)
-          const retard = line.etat === 1 ? 0 : (line.retard_delai ?? 0)
-          const depasse = lineUrgency === 'late' ? joursDepasses(line.date_livraison) : 0
-          return (
-            <span className="ml-auto flex items-baseline gap-2">
-              {retard > 0 && line.date_delai && (
-                <span className="font-medium text-red-600">
-                  Retard fournisseur {retard} j sur l’engagement du {formatHfsqlDate(line.date_delai)}
-                </span>
-              )}
-              <Tooltip side="top" content={
-                <DelaiFilDetail date={line.date_livraison} engagement={line.date_delai ?? ''} retard={retard}
-                  depasse={depasse} livree={line.etat === 1} reports={line.reports_delai ?? []} />
-              }>
-                <span
-                  className={cn(
-                    SOULIGNE_INFO,
-                    lineUrgency === 'late' && 'font-bold text-red-600',
-                    lineUrgency === 'soon' && 'font-bold text-amber-600'
-                  )}
-                >
-                  Livraison {formatHfsqlDate(line.date_livraison)}
-                </span>
-              </Tooltip>
-            </span>
-          )
-        })()}
+        {prix > 0 && <LineStat label="Prix u." value={`${fmtNum(prix, 2)} €/Kg`} />}
+        {lineTotal > 0 && <LineStat label="Montant" value={`${fmtNum(lineTotal, 2)} €`} />}
+        {delaiCoin && <div className="ml-auto text-right">{delaiCoin}</div>}
       </div>
+
+      {/* Progress gauge, like the client and sous-traitant lines': what came in against the order. */}
+      {qty > 0 && (
+        <div className="mt-2.5 flex items-center gap-2">
+          <div className="h-1.5 flex-1 rounded-full bg-zinc-200 overflow-hidden">
+            <div
+              className={cn('h-full rounded-full transition-all', recuPct >= 99.9 || livree ? 'bg-green-500' : 'bg-accent')}
+              style={{ width: `${livree ? 100 : recuPct}%` }}
+            />
+          </div>
+          <span className="text-xs text-muted-foreground tabular-nums flex-shrink-0">
+            Reçu {fmtNum(totalKgLie, 1)} / {fmtNum(qty, 1)} kg
+          </span>
+        </div>
+      )}
     </div>
   )
 }
@@ -2061,7 +2063,29 @@ function LineFormDialog({
 /** The hover of a line's delivery date: where it stands against the supplier's engagement and every
  *  report with its motif and who it is due to — the card of a sous-traitant line's délai
  *  (Sous-traitants › Commandes, DelaiSstDetail). */
-function DelaiFilDetail({ date, engagement, retard, depasse, livree, reports }: {
+/** The urgency asked of the supplier, as the delivery date's hover tells it. */
+function UrgenceFilDetail({ urgence }: { urgence: UrgenceLigne }) {
+  return (
+    <div className="space-y-0.5">
+      <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-primary/70">
+        <UrgenceIcon />Urgence demandée
+      </p>
+      {urgence.dateSouhaitee && (
+        <p className="text-xs">Livraison souhaitée le <span className="font-semibold tabular-nums">{jjmmIso(urgence.dateSouhaitee)}</span></p>
+      )}
+      {urgence.etat === 'attente' && (
+        <p className="text-xs text-muted-foreground">Réponse du fournisseur attendue le {jjmmIso(urgence.reponseAttendue)}</p>
+      )}
+      {urgence.etat === 'a_relancer' && (
+        <p className="text-xs font-medium text-red-600">Sans réponse depuis le {jjmmIso(urgence.reponseAttendue)} : relancer le fournisseur</p>
+      )}
+    </div>
+  )
+}
+
+function DelaiFilDetail({ date, engagement, retard, depasse, livree, reports, urgence }: {
+  /** the urgency asked of the supplier, still open */
+  urgence?: UrgenceLigne | null
   /** YYYYMMDD the current delivery date */
   date: string
   /** YYYYMMDD the first date given, '' when unknown */
@@ -2083,6 +2107,12 @@ function DelaiFilDetail({ date, engagement, retard, depasse, livree, reports }: 
       ) : depasse >= 1 ? (
         <p className="text-xs font-medium text-red-600">Dépassée de {depasse} jour{depasse > 1 ? 's' : ''} : relancer le fournisseur</p>
       ) : null}
+
+      {urgence && (
+        <div className="mt-2 pt-2 border-t border-border/60">
+          <UrgenceFilDetail urgence={urgence} />
+        </div>
+      )}
 
       <div className="mt-2 pt-2 border-t border-border/60 space-y-1 text-xs tabular-nums">
         <div className="flex items-baseline justify-between gap-3">
@@ -2810,6 +2840,8 @@ function InfoTab({
 }) {
   return (
     <div className="space-y-3">
+      {/* What the order still needs before it is terminée, first (Vincent 2026-12-01). */}
+      {commande.cycle && <SuiviCard cycle={commande.cycle} etat={commande.etat} />}
       {/* Metadata card */}
       <div className={cn('p-3 rounded-lg border bg-card shadow-sm space-y-2', isEditing && editSectionClass)}>
         <KV label="Fournisseur" value={commande.fournisseur_nom || '—'} />
@@ -3061,65 +3093,6 @@ interface GedDocument {
   IDtype_doc: number
   type_nom: string | null
   linked_lots: Array<{ IDstock_fil: number; lot: string | null }>
-  /** Set on supplier invoices only (type « facture fil »), null otherwise. */
-  reglement: ReglementFacture | null
-}
-
-interface ReglementFacture {
-  /** 'YYYY-MM-DDTHH:MM' Paris time, null = à régler. */
-  regle_le: string | null
-  regle_par: string | null
-  /** Ticked at go-live (invoices filed before 13/10/2026), not by a person. */
-  reprise: boolean
-}
-
-/** « Réglée » / « À régler » on a supplier invoice card (LIVA #1292). A plain
- *  chip in view mode; in edit mode the chip itself is the toggle. */
-function ReglementChip({ reglement, isEditing, isPending, onToggle }: {
-  reglement: ReglementFacture
-  isEditing: boolean
-  isPending: boolean
-  onToggle: () => void
-}) {
-  const regle = reglement.regle_le !== null
-  const date = regle && !reglement.reprise
-    ? `${reglement.regle_le!.slice(8, 10)}/${reglement.regle_le!.slice(5, 7)}`
-    : null
-  const detail = !regle
-    ? 'Facture non réglée'
-    : reglement.reprise
-      ? 'Facture antérieure au 13/10/2026, considérée réglée'
-      : `Réglée le ${date}/${reglement.regle_le!.slice(0, 4)} par ${reglement.regle_par ?? '—'}`
-  const Icon = isPending ? Loader2 : regle ? CheckCircle2 : Clock
-  const className = cn(
-    'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium flex-shrink-0 whitespace-nowrap',
-    regle
-      ? 'bg-green-500/10 text-green-700 border-green-500/25'
-      : 'bg-zinc-100 text-zinc-600 border-zinc-300',
-  )
-  const content = (
-    <>
-      <Icon className={cn('h-3 w-3', isPending && 'animate-spin')} />
-      {regle ? 'Réglée' : 'À régler'}
-      {date && <span className="tabular-nums">· {date}</span>}
-    </>
-  )
-  if (!isEditing) return <span className={className} title={detail}>{content}</span>
-  return (
-    <button
-      type="button"
-      disabled={isPending}
-      onClick={(e) => { e.stopPropagation(); onToggle() }}
-      title={`${detail} — cliquer pour ${regle ? 'la remettre à régler' : 'la marquer réglée'}`}
-      className={cn(
-        className,
-        'cursor-pointer transition-colors disabled:cursor-wait',
-        regle ? 'hover:bg-green-500/20' : 'hover:bg-zinc-200 hover:border-zinc-400',
-      )}
-    >
-      {content}
-    </button>
-  )
 }
 
 interface TypeDoc {
@@ -3144,13 +3117,13 @@ function LotCertificatPill({ lot }: { lot: LotBio }) {
   )
 }
 
-/** Top of the Docs tab: what the order still needs before it is terminée —
+/** Top of the Info tab: what the order still needs before it is terminée —
  *  each organic lot's certificate, the invoices, a forced close. */
 function SuiviCard({ cycle, etat }: { cycle: CycleCommande; etat: number | null }) {
   const factures = cycle.nb_factures === 0
     ? 'Aucune facture jointe'
-    : `${cycle.nb_factures} jointe${cycle.nb_factures > 1 ? 's' : ''}${cycle.factures_a_regler > 0 ? ` · ${cycle.factures_a_regler} à régler` : ' · réglée' + (cycle.nb_factures > 1 ? 's' : '')}`
-  const factureOk = cycle.nb_factures > 0 && cycle.factures_a_regler === 0
+    : `${cycle.nb_factures} jointe${cycle.nb_factures > 1 ? 's' : ''}`
+  const factureOk = cycle.nb_factures > 0
   return (
     <div className="p-3 rounded-lg border bg-card shadow-sm space-y-2">
       <p className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
@@ -3206,7 +3179,7 @@ function DocsTab({ commande, isEditing }: { commande: CommandeDetail; isEditing:
   const [createOpen, setCreateOpen] = useState(false)
   const [deleteDocConfirm, setDeleteDocConfirm] = useState<GedDocument | null>(null)
 
-  // Documents drive the order's stage (certificat / facture / paiement), so a
+  // Documents drive the order's stage (certificat / facture), so a
   // change here refreshes the detail and the list too.
   const invalidate = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: docsQueryKey })
@@ -3220,21 +3193,8 @@ function DocsTab({ commande, isEditing }: { commande: CommandeDetail; isEditing:
     onSuccess: invalidate,
   })
 
-  // Tick / untick « réglée » — a direct write, not part of the order's
-  // Enregistrer; the left-list « À régler » marker refreshes with it.
-  const reglementMut = useMutation({
-    mutationFn: ({ idged, regle }: { idged: number; regle: boolean }) =>
-      apiFetch(`/commandes-fil/${commandeId}/documents/${idged}/reglement`, {
-        method: 'PUT',
-        body: JSON.stringify({ regle }),
-      }),
-    onSuccess: invalidate,
-  })
-
   return (
     <>
-      {commande.cycle && <SuiviCard cycle={commande.cycle} etat={commande.etat} />}
-
       {isLoading && (
         <div className="flex items-center justify-center py-6">
           <Loader2 className="h-4 w-4 animate-spin text-accent" />
@@ -3292,14 +3252,6 @@ function DocsTab({ commande, isEditing }: { commande: CommandeDetail; isEditing:
                       </p>
                     </div>
                   )}
-                  {doc.reglement && (
-                    <ReglementChip
-                      reglement={doc.reglement}
-                      isEditing={isEditing}
-                      isPending={reglementMut.isPending && reglementMut.variables?.idged === doc.IDged}
-                      onToggle={() => reglementMut.mutate({ idged: doc.IDged, regle: doc.reglement!.regle_le === null })}
-                    />
-                  )}
                   {isEditing && (
                     <Button
                       variant="ghost"
@@ -3324,13 +3276,6 @@ function DocsTab({ commande, isEditing }: { commande: CommandeDetail; isEditing:
               </div>
             )
           })}
-        </div>
-      )}
-
-      {reglementMut.isError && (
-        <div className="flex items-center gap-1.5 py-1 text-xs text-destructive">
-          <AlertCircle className="h-3.5 w-3.5" />
-          <span>La facture n'a pas pu être mise à jour.</span>
         </div>
       )}
 

@@ -6,10 +6,8 @@ const recue: FaitsCommandeFil = {
   sousRegle: true,
   lotsBio: [],
   nbFactures: 1,
-  nbFacturesARegler: 0,
   clotureForcee: null,
   premiereReception: '2026-09-01',
-  delaiPaiementJours: 0,
 }
 
 describe('cycleCommandeFil', () => {
@@ -20,7 +18,7 @@ describe('cycleCommandeFil', () => {
     expect(c.manques).toEqual(['facture'])
   })
 
-  it('received, invoice attached and paid, no organic lot = terminée', () => {
+  it('received, invoice attached, no organic lot = terminée', () => {
     expect(cycleCommandeFil(recue).etape).toBe('terminee')
   })
 
@@ -28,12 +26,6 @@ describe('cycleCommandeFil', () => {
     const c = cycleCommandeFil({ ...recue, nbFactures: 0 })
     expect(c.etape).toBe('attente')
     expect(c.attentes).toEqual(['facture'])
-  })
-
-  it('an unpaid invoice = attente paiement', () => {
-    const c = cycleCommandeFil({ ...recue, nbFactures: 2, nbFacturesARegler: 1 })
-    expect(c.attentes).toEqual(['paiement'])
-    expect(c.factures_a_regler).toBe(1)
   })
 
   it('an organic lot without certificate = attente certificat, counted per lot', () => {
@@ -140,15 +132,6 @@ describe('urgenceCommandeFil', () => {
     expect(at('2026-10-13')?.niveau).toBe('ambre')
     expect(at('2026-09-29')?.niveau).toBe('ambre')            // 14 d
     expect(at('2026-09-28')).toEqual({ niveau: 'rouge', raison: 'Facture à joindre · reçu il y a 15 j' })
-  })
-
-  it('unpaid invoice: neutral before the due date, ambre from it, rouge 15 d after', () => {
-    const at = (date: string, delai: number | null) => urgenceCommandeFil(
-      cycleCommandeFil({ ...recue, nbFacturesARegler: 1, premiereReception: date, delaiPaiementJours: delai }), null, today)
-    expect(at('2026-10-01', 30)).toBeNull()                   // due 31/10
-    expect(at('2026-10-13', 0)?.raison).toBe('À régler · échue aujourd’hui')
-    expect(at('2026-09-29', null)?.niveau).toBe('ambre')      // 14 d, no échéance = à réception
-    expect(at('2026-09-28', 0)?.niveau).toBe('rouge')
   })
 
   it('the most urgent gap wins', () => {
