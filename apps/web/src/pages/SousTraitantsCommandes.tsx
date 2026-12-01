@@ -586,6 +586,14 @@ interface TricoteurPiecesPayload {
   /** The line has no coloris — no composition to cover until one is chosen
    *  (LIVA #1215). */
   coloris_manquant?: boolean
+  /** Reception facts (LIVA #1411): the knitter brings its yarn (no yarn of ours to affect before
+   *  receiving), and where a roll lands — Malterre or a dyer, the delivery place by default. */
+  reception?: {
+    filDuTricoteur: boolean
+    lieuDemande: boolean
+    lieuDefaut: number
+    lieux: Array<{ id: number; nom: string }>
+  }
 }
 
 // ── Shared styling ─────────────────────────────────────
@@ -3762,6 +3770,10 @@ function TricoteurDrawer({
   const totalKgReception = ecruProduced.reduce((s, r) => s + (Number(r.poids) || 0), 0)
   const totalKgStock = stockFil.reduce((s, r) => s + (Number(r.stock) || 0), 0)
   const hasAffectations = affectations.length > 0
+  // The knitter brings its yarn (Chamatex, LIVA #1411): rolls are received without our yarn, and
+  // once one is, our yarn has no place on the line.
+  const filDuTricoteur = !!data?.reception?.filDuTricoteur
+  const filTricoteurRecu = filDuTricoteur && ecruProduced.length > 0
 
   // Plain click toggles the lot and becomes the anchor; Shift+click applies the
   // range from the anchor, in the table's order (mps_designer §44).
@@ -3900,8 +3912,8 @@ function TricoteurDrawer({
   // Every write affordance is gated on `!commandeSoldee` — a terminée
   // commande is read-only (the backend also refuses writes via
   // refuseIfTerminee, but hiding the buttons keeps the UI honest).
-  const canAffect = !commandeSoldee && !hasAffectations && coveredAll && targetQtyKg > 0
-  const canFinir = !commandeSoldee && !hasAffectations && coveredAll && limitingLotLabel != null
+  const canAffect = !commandeSoldee && !hasAffectations && !filTricoteurRecu && coveredAll && targetQtyKg > 0
+  const canFinir = !commandeSoldee && !hasAffectations && !filTricoteurRecu && coveredAll && limitingLotLabel != null
 
   return (
     <div className="flex flex-col h-full min-h-0 overflow-hidden bg-zinc-100/80">
@@ -3929,7 +3941,7 @@ function TricoteurDrawer({
           )
         })}
         <div className="ml-auto flex items-center gap-1 pr-1">
-          {activeTab === 'reception' && hasAffectations && !commandeSoldee && (
+          {activeTab === 'reception' && (hasAffectations || filDuTricoteur) && !commandeSoldee && (
             <Button
               variant="gold"
               size="sm"
@@ -4122,6 +4134,9 @@ function TricoteurDrawer({
         <TricoteurReceptionDialog
           commandeId={commandeId}
           ligneId={ligne.IDligne_commande_sous_traitant}
+          lieux={data?.reception?.lieux ?? []}
+          lieuDefaut={data?.reception?.lieuDefaut ?? 0}
+          avecLieu={!!data?.reception?.lieuDemande}
           onClose={() => setShowReceptionDialog(false)}
           onSuccess={(payload) => {
             queryClient.setQueryData(queryKey, payload)
@@ -4246,10 +4261,15 @@ function StockFilTable({
 //     plus a second_choix flag.
 //   - No Tricobot autofill, no "reprise" mode.
 function TricoteurReceptionDialog({
-  commandeId, ligneId, onClose, onSuccess,
+  commandeId, ligneId, lieux, lieuDefaut, avecLieu, onClose, onSuccess,
 }: {
   commandeId: number
   ligneId: number
+  /** where a roll can land (Malterre, the dyers) and where it lands by default (LIVA #1411) */
+  lieux: Array<{ id: number; nom: string }>
+  lieuDefaut: number
+  /** an external knitter: the place is asked (TRM's rolls always reach the factory) */
+  avecLieu: boolean
   onClose: () => void
   onSuccess: (payload: TricoteurPiecesPayload) => void
 }) {
@@ -4267,6 +4287,7 @@ function TricoteurReceptionDialog({
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [doneCount, setDoneCount] = useState(0)
+  const [lieu, setLieu] = useState(lieuDefaut)
 
   const current = rolls[currentIdx] ?? blank()
   const canPrev = currentIdx > 0
@@ -4346,6 +4367,7 @@ function TricoteurReceptionDialog({
               poids: Number(r.poids.replace(',', '.')),
               observations: r.observations.trim() || undefined,
               second_choix: r.second_choix ? 1 : 0,
+              ...(avecLieu ? { IDmagasin: lieu } : {}),
             }),
           },
         )
@@ -4382,6 +4404,23 @@ function TricoteurReceptionDialog({
             </p>
           </div>
         </div>
+
+        {/* Where the knitter delivered (LIVA #1411): one place for the whole delivery. */}
+        {avecLieu && lieux.length > 0 && (
+          <div className="flex-shrink-0 px-6 pt-4 flex items-center gap-2">
+            <MapPin className="h-4 w-4 text-accent flex-shrink-0" />
+            <span className="text-sm font-medium">Livré chez</span>
+            <PopoverSelect
+              size="sm"
+              hideEmpty
+              widthClass="w-[260px]"
+              options={lieux.map((l) => ({ id: l.id, primary: l.nom }))}
+              value={lieu}
+              onChange={setLieu}
+              disabled={submitting}
+            />
+          </div>
+        )}
 
         {/* Editor card — gold-edge accent, mirrors the ennoblisseur card. */}
         <div className="flex-shrink-0 px-6 pt-4">

@@ -4113,14 +4113,14 @@ async function fetchEnnoAvailableRolls(ctx: ClientLineContext, magasinId = 0) {
   const ecruColoris = await ennoInputColoriIds(ecruRefId, avecTeinture, ctx.coloriId)
   const coloriFilter = ecruColoris.length > 0 ? ` AND IDcolori_ecru IN (${ecruColoris.join(',')})` : ''
   const magFilter = magasinId > 0 ? ` AND IDmagasin = ${magasinId}` : ''
-  // IDLigne_Commande_TRM>0: same orphan-roll exclusion as the by-location aggregate
-  // (fetchEnnoLocations) so the selectable rolls match the counted poids.
+  // Same orphan-roll exclusion as the by-location aggregate (fetchEnnoLocations) so the
+  // selectable rolls match the counted poids: knitted on a TRM line or an external knitter's line.
   const rows = await query<any>(
     `SELECT IDstock_ecru, numero, lot, poids, metrage, IDcolori_ecru, IDmagasin,
             IDligne_commande_client, second_choix, observations
      FROM stock_ecru
      WHERE IDref_ecru = ${ecruRefId} AND IDsociete = 1${magFilter}${coloriFilter}
-       AND IDLigne_Commande_TRM > 0
+       AND ${ECRU_TRACABLE_SQL}
        AND (IDcommande_donation IS NULL OR IDcommande_donation = 0)
        AND (IDref_commande_affectation IS NULL OR IDref_commande_affectation = 0)
        AND (IDligne_expedition_ETM IS NULL OR IDligne_expedition_ETM = 0)
@@ -4393,6 +4393,10 @@ async function resolveEcruRefLabel(ecruRefId: number): Promise<string> {
   return (fixed[0]?.reference ?? '').toString()
 }
 
+/** An écru piece that counts as available: traceable to a knitting order, TRM's or an external
+ *  knitter's (LIVA #1411); legacy orphan rolls with neither stay out. */
+const ECRU_TRACABLE_SQL = '(IDLigne_Commande_TRM > 0 OR IDref_commande_source > 0)'
+
 async function fetchEnnoLocations(ctx: ClientLineContext) {
   const r = await query<{ IDref_ecru: number | null; rendement: number | null; avec_teinture: number | null }>(
     `SELECT IDref_ecru, rendement, avec_teinture FROM ref_fini WHERE IDref_fini = ${ctx.refId}`,
@@ -4432,13 +4436,15 @@ async function fetchEnnoLocations(ctx: ClientLineContext) {
   // is what splits TRM 233.30→198.90 while leaving MATEL 256.30 untouched (all its
   // rolls carry a TRM line); it is NOT a second_choix filter (MATEL's 256.30
   // includes a 2nd-choix roll, so second_choix=0 would wrongly drop it).
+  // Since LIVA #1411 a roll received from an external knitter counts too (IDref_commande_source =
+  // its knitting line, no TRM line): Chamatex ships straight to the dyer, the line must see it.
   // IDcommande_donation=0: rolls reserved to a donation commande client are
   // already spoken for — legacy never counts them as écru disponible (bug seen
   // on ref 040: 44.7 kg of donation rolls showed as available at the usine).
   const rows = await query<{ IDstock_ecru: number; IDmagasin: number | null; IDsociete: number | null; poids: number | null }>(
     `SELECT IDstock_ecru, IDmagasin, IDsociete, poids FROM stock_ecru
       WHERE IDref_ecru = ${ecruRefId} AND IDsociete > 0${coloriFilter}
-        AND IDLigne_Commande_TRM > 0
+        AND ${ECRU_TRACABLE_SQL}
         AND (IDcommande_donation IS NULL OR IDcommande_donation = 0)
         AND (IDref_commande_affectation IS NULL OR IDref_commande_affectation = 0)
         AND (IDligne_expedition_ETM IS NULL OR IDligne_expedition_ETM = 0)`,

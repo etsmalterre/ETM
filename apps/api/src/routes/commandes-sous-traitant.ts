@@ -44,6 +44,7 @@ import { getUserEmail } from '../lib/user-emails.js'
 import { stripRtf, wrapRtf } from '../lib/rtf-utils.js'
 import { formatCompositionLabel, type CompositionEcruRow } from '../lib/composition-label.js'
 import { resolveSstAdresses } from '../lib/sst-adresses.js'
+import { lieuxReception, receptionTricoteur } from '../lib/reception-tricoteur.js'
 import { insertGedSst } from '../lib/ged-sst.js'
 import { pickVal, readCol } from '../lib/accented-keys.js'
 import { trmLinePrix } from '../lib/pricing-trm.js'
@@ -6575,6 +6576,12 @@ async function lecturePourTiroir(ligneId: number): Promise<{ lecture: LectureTri
   }
 }
 
+/** The knitting line drawer's payload + its reception facts: whether the knitter brings its yarn,
+ *  and where a roll lands (LIVA #1411). Every route answering the drawer returns this. */
+async function payloadTiroirTricoteur(ctx: TricoteurLineContext, ligneId: number) {
+  return { ...(await fetchPiecesFilPayload(ctx, ligneId)), reception: await receptionTricoteur(ctx.commandeId, ligneId) }
+}
+
 async function fetchPiecesFilPayload(ctx: TricoteurLineContext, ligneId: number): Promise<{
   ecruProduced: StockEcruLite[]
   stockFil: StockFilLite[]
@@ -6856,7 +6863,8 @@ commandesSousTraitantRouter.get(
       if (isNaN(commandeId) || isNaN(ligneId)) { res.status(400).json({ error: 'Invalid ID' }); return }
       const ctx = await loadTricoteurLineContext(commandeId, ligneId)
       if (!ctx) { res.status(404).json({ error: 'Line not found, not a tricoteur line, or does not belong to commande' }); return }
-      res.json(await fetchPiecesFilPayload(ctx, ligneId))
+      // reception: whether the knitter brings its yarn, and where a roll lands (LIVA #1411)
+      res.json(await payloadTiroirTricoteur(ctx, ligneId))
     } catch (err) {
       console.error('Error fetching tricoteur line pieces:', err)
       res.status(500).json({ error: 'Internal server error' })
@@ -6898,6 +6906,19 @@ commandesSousTraitantRouter.post(
       // Refuse if affectations already exist — caller must DELETE
       // /affectations first to avoid silent overlap with old data.
       const existing = await loadAffectationsForLine(ligneId)
+      // Rolls already received with the knitter's own yarn (LIVA #1411): our yarn has no place here.
+      if (existing.length === 0) {
+        const recus = await query<{ n: number }>(
+          `SELECT COUNT(*) AS n FROM stock_ecru WHERE IDref_commande_source = ${ligneId}`,
+        )
+        if ((Number(recus[0]?.n) || 0) > 0 && !(await isTricotageMalterreSst(commandeId))) {
+          res.status(409).json({
+            error: 'fil_du_tricoteur',
+            message: 'Des rouleaux ont déjà été reçus avec le fil du tricoteur : notre fil ne peut plus être affecté à cette ligne.',
+          })
+          return
+        }
+      }
       if (existing.length > 0) {
         res.status(409).json({
           error: 'affectations_exist',
@@ -6966,7 +6987,7 @@ commandesSousTraitantRouter.post(
         mode,
         targetQtyKg: planResult.targetQtyKg,
         limitingLot: planResult.limitingLot,
-        payload: await fetchPiecesFilPayload(ctx, ligneId),
+        payload: await payloadTiroirTricoteur(ctx, ligneId),
       })
     } catch (err) {
       console.error('Error affecting yarn lots:', err)
@@ -7003,7 +7024,7 @@ commandesSousTraitantRouter.delete(
       // The yarn the order held for client lines goes back to its lots, still reserved to them.
       await rendreFilDesLignes([ligneId])
 
-      res.json({ ok: true, payload: await fetchPiecesFilPayload(ctx, ligneId) })
+      res.json({ ok: true, payload: await payloadTiroirTricoteur(ctx, ligneId) })
     } catch (err) {
       console.error('Error clearing affectations:', err)
       res.status(500).json({ error: 'Internal server error' })
@@ -7019,6 +7040,8 @@ const rollBody = z.object({
   poids: z.number().positive(),
   observations: z.string().optional(),
   second_choix: z.number().int().min(0).max(1).optional(),
+  /** where the knitter delivered the roll: 0 = Malterre, else a dyer (LIVA #1411) */
+  IDmagasin: z.number().int().min(0).optional(),
 })
 
 commandesSousTraitantRouter.post(
@@ -7043,8 +7066,20 @@ commandesSousTraitantRouter.post(
       // For Tricotage Malterre commandes only, also stamp IDLigne_Commande_TRM
       // with the mirror cc line so the TRM side sees this roll in its ledger.
       let IDLigne_Commande_TRM = 0
-      if (await isTricotageMalterreSst(commandeId)) {
+      const trm = await isTricotageMalterreSst(commandeId)
+      if (trm) {
         IDLigne_Commande_TRM = (await getTrmMirrorLine(ligneId)) ?? 0
+      }
+      // The roll is where the knitter delivered it (LIVA #1411): Malterre or a dyer, never another
+      // place. TRM's rolls keep the factory.
+      let IDmagasin = 0
+      if (!trm && (d.IDmagasin ?? 0) > 0) {
+        const lieux = await lieuxReception()
+        if (!lieux.some((l) => l.id === d.IDmagasin)) {
+          res.status(400).json({ error: 'lieu_invalide', message: 'Lieu de réception inconnu.' })
+          return
+        }
+        IDmagasin = d.IDmagasin as number
       }
 
       const today = new Date()
@@ -7062,7 +7097,7 @@ commandesSousTraitantRouter.post(
           IDLigne_Commande_TRM, IDsociete, second_choix, observations, date_saisie)
          VALUES (${sqlText(d.numero)}, ${sqlText(d.lot)}, ${n(d.poids)}, 0,
                  ${ctx.IDref_ecru}, ${ctx.IDcolori_ecru},
-                 0, 0, ${ligneId},
+                 ${IDmagasin}, 0, ${ligneId},
                  ${IDLigne_Commande_TRM}, 1, ${d.second_choix ?? 0},
                  ${sqlText(d.observations)}, '${todayStr}')`,
       )
@@ -7070,7 +7105,7 @@ commandesSousTraitantRouter.post(
       // on this knitting order (LIVA #1350, lib/repartition-tricotage.ts).
       await reserverPiecesTricotees([ligneId])
 
-      res.status(201).json({ ok: true, payload: await fetchPiecesFilPayload(ctx, ligneId) })
+      res.status(201).json({ ok: true, payload: await payloadTiroirTricoteur(ctx, ligneId) })
     } catch (err) {
       console.error('Error creating tricoteur roll:', err)
       res.status(500).json({ error: 'Internal server error' })
