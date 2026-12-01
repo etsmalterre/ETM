@@ -28,6 +28,7 @@ import {
   RotateCcw,
   Send,
   ShieldCheck,
+  ShieldOff,
   ThumbsDown,
   ThumbsUp,
   XCircle,
@@ -152,16 +153,18 @@ const fmtJour = (iso: string | null) => (iso ? `${iso.slice(8, 10)}/${iso.slice(
 
 // ── Footer: the step pill + its gestures (§29.4) ─────────
 
-export type GesteLot = 'valider' | 'reprendre' | 'accepte' | 'refuse' | 'ok_ramer' | 'relance_client' | 'relance_ennoblisseur'
+export type GesteLot = 'valider' | 'valider_sans_controle' | 'reprendre' | 'accepte' | 'refuse' | 'ok_ramer' | 'relance_client' | 'relance_ennoblisseur'
 
 export function LotCycleFooter({
-  etape, prealables, recu, canManage, isChanging, disabled, onGeste,
+  etape, prealables, recu, canManage, peutSansControle = false, isChanging, disabled, onGeste,
 }: {
   etape: EtapeLot
   prealables: string[]
   /** The lot came back from the dyer: only then has it rolls to take back. */
   recu: boolean
   canManage: boolean
+  /** « Valider sans contrôle » (LIVA #1419): its own right, on a received lot still blocked. */
+  peutSansControle?: boolean
   isChanging: boolean
   disabled: boolean
   onGeste: (g: GesteLot) => void
@@ -242,6 +245,9 @@ export function LotCycleFooter({
                 ))}
               </ul>
             ) : undefined,
+          )}
+          {bloque && recu && etape !== 'en_reprise' && peutSansControle && item(
+            'valider_sans_controle', 'Valider sans contrôle…', ShieldOff, 'text-orange-600',
           )}
           {/* A lot not received has no roll to take back: a refused coloris re-dyes it (« En reteinture »). */}
           {recu && item('reprendre', 'Reprendre…', RotateCcw, 'text-orange-600', etape === 'en_reprise')}

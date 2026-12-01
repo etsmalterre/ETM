@@ -29,6 +29,7 @@ import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tansta
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   ShieldCheck,
+  ShieldOff,
   BellRing,
   Search,
   Loader2,
@@ -75,7 +76,7 @@ import { useAutoSelectFirst } from '@/hooks/useAutoSelectFirst'
 import { UnsavedChangesDialog } from '@/components/shared/UnsavedChangesDialog'
 import { useUnsavedGuard } from '@/hooks/useUnsavedGuard'
 import { apiFetch, API_URL } from '@/lib/api'
-import { invalidateLotQualityCaches, STOCK_QUERY_FRESHNESS } from '@/lib/cache-sync'
+import { invalidateLotQualityCaches, invalidateStockCaches, STOCK_QUERY_FRESHNESS } from '@/lib/cache-sync'
 import { postEmail } from '@/lib/email'
 import { SendEmailDialog } from '@/components/email/SendEmailDialog'
 import {
@@ -150,6 +151,10 @@ interface PieceRow {
   rdt: number | null
   valid: boolean | null
   quality: QualityEntry[]
+  /** The roll's own note (stock_fini.observations), edited by « Valider sans contrôle ». */
+  observations?: string
+  second_choix?: boolean
+  expedie?: boolean
 }
 
 interface ClientInfo {
@@ -392,6 +397,8 @@ export function QualiteSuiviLots() {
   // Only the responsable qualité (and admins) can interact — everyone else
   // sees the screen read-only (no Modifier, no status change).
   const canManage = useHasPermission('responsable_qualite')
+  // LIVA #1419: a lot the controls will never come for, validated anyway.
+  const canSansControle = useHasPermission('valider_lot_sans_controle')
   // Deep link ?lot=<IDsuivilot>[&statut=en_cours|termine|tous]: the link names the
   // list holding the lot, or the lot is not in it and the first row steals the
   // selection. Without `statut`: « Terminés » (Qualité › Analyse links validated lots);
@@ -544,17 +551,29 @@ export function QualiteSuiviLots() {
       if (p.accepte && natureReponse === 'coloris' && !detail?.recu) setOkRamerOpen(true)
     },
   })
+  // « Valider sans contrôle » (LIVA #1419): motif + the rolls' 2e choix and notes, one save.
+  const [sansControleOpen, setSansControleOpen] = useState(false)
+  const sansControleMut = useMutation({
+    mutationFn: (p: SansControlePayload) =>
+      apiFetch(`/suivi-lots/${selectedId}/valider-sans-controle`, { method: 'POST', body: JSON.stringify(p) }),
+    onSuccess: () => {
+      invalidateLotQualityCaches(queryClient)
+      invalidateStockCaches(queryClient)
+      setSansControleOpen(false)
+    },
+  })
   const onGeste = useCallback((g: GesteLot) => {
     etatMut.reset()
     reponseMut.reset()
     if (g === 'valider') etatMut.mutate({ etat: 3 })
+    else if (g === 'valider_sans_controle') { sansControleMut.reset(); setSansControleOpen(true) }
     else if (g === 'reprendre') setRepriseOpen(true)
     else if (g === 'accepte') reponseMut.mutate({ accepte: true })
     else if (g === 'ok_ramer') setOkRamerOpen(true)
     else if (g === 'relance_client') setRelanceClientOpen(true)
     else if (g === 'relance_ennoblisseur') setRelanceEnnoblisseurOpen(true)
     else setRefusOpen(true)
-  }, [etatMut, reponseMut])
+  }, [etatMut, reponseMut, sansControleMut])
   // A refused lot is taken back for the client's reason — a refused coloris re-dyes it.
   const soumissions = detail?.soumissions ?? SANS_SOUMISSIONS
   const refusColoris = soumissions.coloris.reponse && !soumissions.coloris.reponse.accepte ? soumissions.coloris.reponse : null
@@ -765,6 +784,7 @@ export function QualiteSuiviLots() {
               isEditing={isEditing}
               edit={edit}
               canManage={canManage}
+              peutSansControle={canSansControle}
               onEditField={setEditField}
               activeTab={activeTab}
               onTabChange={setActiveTab}
@@ -803,6 +823,16 @@ export function QualiteSuiviLots() {
         initialNature={repriseNatureInitiale}
         onCancel={() => setRepriseOpen(false)}
         onConfirm={(motif, nature) => etatMut.mutate({ etat: 2, motif, nature })}
+      />
+
+      <ValiderSansControleDialog
+        open={sansControleOpen}
+        lot={detail?.lot ?? ''}
+        pieces={detail?.pieces ?? []}
+        isPending={sansControleMut.isPending}
+        error={sansControleMut.error instanceof Error ? sansControleMut.error.message : null}
+        onCancel={() => setSansControleOpen(false)}
+        onConfirm={(p) => sansControleMut.mutate(p)}
       />
 
       <RefusClientDialog
@@ -2138,6 +2168,7 @@ function LotSidebar({
   isEditing,
   edit,
   canManage,
+  peutSansControle,
   onEditField,
   activeTab,
   onTabChange,
@@ -2150,6 +2181,7 @@ function LotSidebar({
   isEditing: boolean
   edit: EditState | null
   canManage: boolean
+  peutSansControle: boolean
   onEditField: <K extends keyof EditState>(key: K, value: string) => void
   activeTab: 'controles' | 'documents' | 'actions' | 'journal'
   onTabChange: (t: 'controles' | 'documents' | 'actions' | 'journal') => void
@@ -2218,6 +2250,7 @@ function LotSidebar({
           prealables={detail.prealables ?? []}
           recu={detail.recu ?? true}
           canManage={canManage}
+          peutSansControle={peutSansControle}
           isChanging={etatChanging}
           disabled={isEditing}
           onGeste={onGeste}
@@ -3214,6 +3247,139 @@ function ReprisesCard({ reprises }: { reprises: RepriseLot[] }) {
         })}
       </div>
     </div>
+  )
+}
+
+interface SansControlePayload {
+  motif: string
+  rouleaux: Array<{ id: number; second_choix: boolean; observations: string }>
+}
+
+type ChoixRouleau = { second_choix: boolean; observations: string }
+
+/** « Valider sans contrôle » (LIVA #1419): a lot no control will come for
+ *  (unusable, settled with the dyer). The motif goes to the Journal; each roll
+ *  still in stock is proposed in 2e choix, with its own note. */
+function ValiderSansControleDialog({
+  open, lot, pieces, isPending, error, onCancel, onConfirm,
+}: {
+  open: boolean
+  lot: string
+  pieces: PieceRow[]
+  isPending: boolean
+  error: string | null
+  onCancel: () => void
+  onConfirm: (p: SansControlePayload) => void
+}) {
+  const enStock = useMemo(() => pieces.filter((p) => !p.expedie), [pieces])
+  const [motif, setMotif] = useState('')
+  const [rouleaux, setRouleaux] = useState<Record<number, ChoixRouleau>>({})
+  useEffect(() => {
+    if (!open) return
+    setMotif('')
+    setRouleaux(Object.fromEntries(enStock.map((p) => [p.IDstock_fini, { second_choix: true, observations: p.observations ?? '' }])))
+    // Reset only when the dialog opens: a background refetch must not wipe what is typed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
+  const choix = (p: PieceRow): ChoixRouleau => rouleaux[p.IDstock_fini] ?? { second_choix: true, observations: p.observations ?? '' }
+  const maj = (p: PieceRow, patch: Partial<ChoixRouleau>) =>
+    setRouleaux((prev) => ({ ...prev, [p.IDstock_fini]: { ...choix(p), ...prev[p.IDstock_fini], ...patch } }))
+  const tous2e = enStock.length > 0 && enStock.every((p) => choix(p).second_choix)
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!o && !isPending) onCancel() }}>
+      <DialogContent className="max-w-2xl max-h-[90dvh] overflow-y-auto" onClose={onCancel}>
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <ShieldOff className="h-5 w-5 text-accent" />
+            Valider le lot {lot} sans contrôle
+          </DialogTitle>
+        </DialogHeader>
+        <div className="mt-4 space-y-3">
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-muted-foreground">Motif</label>
+            <textarea
+              value={motif}
+              onChange={(e) => setMotif(e.target.value)}
+              rows={2}
+              autoFocus
+              placeholder="Lot inutilisable, accord avec l’ennoblisseur…"
+              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring resize-y"
+            />
+          </div>
+          {enStock.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-medium text-muted-foreground">Rouleaux</label>
+                <button
+                  type="button"
+                  onClick={() => enStock.forEach((p) => maj(p, { second_choix: !tous2e }))}
+                  className="text-xs text-accent hover:underline"
+                >
+                  {tous2e ? 'Aucun en 2e choix' : 'Tous en 2e choix'}
+                </button>
+              </div>
+              {enStock.map((p) => {
+                const r = choix(p)
+                return (
+                  <div key={p.IDstock_fini} className="rounded-lg border border-border/60 bg-zinc-100/80 p-2.5 space-y-2">
+                    <div className="flex items-center gap-3">
+                      <span className="text-sm font-medium tabular-nums">{p.numero}</span>
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        {fmtNum(p.metrage, 1)} Ml · {fmtNum(p.poids, 1)} Kg
+                      </span>
+                      <span className="ml-auto text-xs text-muted-foreground">2e choix</span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={r.second_choix}
+                        title={r.second_choix ? 'Rouleau en 2e choix' : 'Rouleau en 1er choix'}
+                        onClick={() => maj(p, { second_choix: !r.second_choix })}
+                        className={cn(
+                          'relative inline-flex h-5 w-9 flex-shrink-0 items-center rounded-full transition-colors',
+                          'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
+                          r.second_choix ? 'bg-accent shadow-inner' : 'bg-zinc-300 hover:bg-zinc-400/80',
+                        )}
+                      >
+                        <span className={cn(
+                          'inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform duration-200 ease-out',
+                          r.second_choix ? 'translate-x-[18px]' : 'translate-x-0.5',
+                        )} />
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={r.observations}
+                      onChange={(e) => maj(p, { observations: e.target.value })}
+                      placeholder="Commentaire, défauts…"
+                      className="w-full h-8 px-2.5 text-sm rounded-md border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring"
+                    />
+                  </div>
+                )
+              })}
+            </div>
+          )}
+          {error && (
+            <div className="flex items-start gap-2 text-sm text-destructive">
+              <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" /><span>{error}</span>
+            </div>
+          )}
+        </div>
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="outline" onClick={onCancel} disabled={isPending}>Annuler</Button>
+          <Button
+            onClick={() => onConfirm({
+              motif: motif.trim(),
+              rouleaux: enStock.map((p) => ({ id: p.IDstock_fini, ...choix(p) })),
+            })}
+            disabled={!motif.trim() || isPending}
+          >
+            {isPending ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" />}
+            Valider
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   )
 }
 

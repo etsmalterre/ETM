@@ -35,6 +35,7 @@ import { nomUtilisateur } from '../lib/stock-fini-mesures.js'
 import { finiCommandeParClientEtiquettes, lotColoriId } from './etiquettes-sp.js'
 import { z } from 'zod'
 import { mpsPg } from '../lib/mps-pg.js'
+import type { Sql } from 'postgres'
 import { sendMail } from '../lib/gmail.js'
 import { getUserEmail } from '../lib/user-emails.js'
 import {
@@ -441,12 +442,12 @@ suiviLotsRouter.get('/:id', async (req: Request, res: Response) => {
       IDstock_fini: number; numero: string | null; poids: number | null; metrage: number | null
       IDmagasin: number | null; IDstock_ecru: number | null
       observations: string | null; observation_sst: string | null
-      IDligne_commande_client: number | null
+      IDligne_commande_client: number | null; IDetat_stock_fini: number | null; second_choix: number | null
     }
     const pieceRowsRaw = ligneId > 0
       ? await query<PieceRow>(
           `SELECT IDstock_fini, numero, poids, metrage, IDmagasin, IDstock_ecru, observations, observation_sst,
-                  IDligne_commande_client
+                  IDligne_commande_client, IDetat_stock_fini, second_choix
            FROM stock_fini
            WHERE IDref_commande_source = ${ligneId} AND lot = '${esc(lot)}'
            ORDER BY numero, IDstock_fini`,
@@ -554,6 +555,10 @@ suiviLotsRouter.get('/:id', async (req: Request, res: Response) => {
         rdt,
         valid,
         quality: qualityByFini.get(Number(p.IDstock_fini)) ?? [],
+        // « Valider sans contrôle » (#1419) edits these on the rolls still in stock.
+        observations: cleanText(p.observations),
+        second_choix: Number(p.second_choix) === 1,
+        expedie: Number(p.IDetat_stock_fini) === 4,
       }
     })
     const moyenne_rdt = rdtCount > 0 ? rdtSum / rdtCount : null
@@ -1252,6 +1257,85 @@ suiviLotsRouter.post('/:id/etat', async (req: Request, res: Response) => {
     res.json({ ok: true })
   } catch (err) {
     console.error('Error changing suivi-lot état:', err)
+    res.status(500).json({ error: 'Internal server error' })
+  }
+})
+
+// ── « Valider sans contrôle » (LIVA #1419) ───────────────
+//
+// POST /suivi-lots/:id/valider-sans-controle
+//   { motif, rouleaux: [{ id, second_choix, observations }] }
+//
+// A lot the controls will never come for (unusable, settled with the dyer, no
+// tirelle coming): validated anyway under its own right, motif required and
+// journaled. The same window marks its rolls 2e choix and writes a note on
+// each, in one transaction with the verdict. Refused on a lot not received,
+// in reprise or already validated. Shipped rolls are never touched.
+const sansControleBody = z.object({
+  motif: z.string().trim().min(1).max(2000),
+  rouleaux: z.array(z.object({
+    id: z.number().int().positive(),
+    second_choix: z.boolean(),
+    observations: z.string().max(2000),
+  })).max(500),
+})
+
+suiviLotsRouter.post('/:id/valider-sans-controle', async (req: Request, res: Response) => {
+  try {
+    if (!(await ensureResponsable(req, res))) return
+    if (!(await userHasPermission(req.userId!, isEffectiveAdmin(req), 'valider_lot_sans_controle'))) {
+      res.status(403).json({ error: 'permission denied: valider_lot_sans_controle' }); return
+    }
+    const id = parseInt(req.params.id, 10)
+    if (isNaN(id)) { res.status(400).json({ error: 'Invalid input' }); return }
+    const parsed = sansControleBody.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({ error: 'motif_requis', message: 'Indiquez pourquoi le lot est validé sans contrôle.' }); return
+    }
+    const { motif, rouleaux } = parsed.data
+
+    const cycle = await etapeDuLot(id)
+    if (!cycle) { res.status(404).json({ error: 'Lot introuvable' }); return }
+    if (cycle.etape === 'valide') { res.status(409).json({ error: 'deja_valide', message: 'Le lot est déjà validé.' }); return }
+    if (cycle.etape === 'en_reprise') { res.status(409).json({ error: 'en_reprise', message: 'Le lot est en reprise chez l’ennoblisseur.' }); return }
+    if (!cycle.fait.reception) { res.status(409).json({ error: 'non_recu', message: 'Le lot n’est pas encore reçu.' }); return }
+
+    const sql = mpsPg()
+    const base = await sql<{ ligne: number; lot: string | null }[]>`
+      SELECT idligne_commande_sous_traitant AS ligne, lot FROM suivilot WHERE idsuivilot = ${id}`
+    const ligneId = Number(base[0]?.ligne) || 0
+    const lot = (base[0]?.lot ?? '').toString().trim()
+    if (!(ligneId > 0) || !lot) { res.status(404).json({ error: 'Lot introuvable' }); return }
+
+    // Only the lot's own rolls, never a shipped one.
+    const duLot = await sql<{ id: number }[]>`
+      SELECT idstock_fini AS id FROM stock_fini
+      WHERE idref_commande_source = ${ligneId} AND lot = ${lot}
+        AND (idetat_stock_fini IS NULL OR idetat_stock_fini <> 4)`
+    const permis = new Set(duLot.map((r) => Number(r.id)))
+    const etranger = rouleaux.find((r) => !permis.has(r.id))
+    if (etranger) {
+      res.status(409).json({ error: 'rouleau_hors_lot', message: 'Un rouleau n’est pas (ou plus) dans ce lot en stock.' }); return
+    }
+
+    const par = { id: req.userId ?? 0, nom: req.userId ? await nomUtilisateur(req.userId) : '' }
+    await sql.begin(async (tr) => {
+      const t = tr as unknown as Sql // postgres.js typing: TransactionSql loses its call signatures
+      for (const r of rouleaux) {
+        await t`UPDATE stock_fini SET second_choix = ${r.second_choix ? 1 : 0}, observations = ${r.observations.trim()}
+                WHERE idstock_fini = ${r.id}`
+      }
+      await t`UPDATE suivilot SET idetatlot = 3, approuve_qualite = 1 WHERE idsuivilot = ${id}`
+      await t`UPDATE stock_fini SET idetat_stock_fini = 3
+              WHERE idref_commande_source = ${ligneId} AND lot = ${lot}
+                AND (idetat_stock_fini IS NULL OR idetat_stock_fini <> 4)`
+      const nbSecond = rouleaux.filter((r) => r.second_choix).length
+      const detail = nbSecond > 0 ? `${motif} · ${nbSecond} rouleau${nbSecond > 1 ? 'x' : ''} en 2e choix` : motif
+      await noterLot({ idsuivilot: id, evenement: 'valide_sans_controle', detail, par, sql: t })
+    })
+    res.json({ ok: true })
+  } catch (err) {
+    console.error('Error validating suivi-lot without controls:', err)
     res.status(500).json({ error: 'Internal server error' })
   }
 })

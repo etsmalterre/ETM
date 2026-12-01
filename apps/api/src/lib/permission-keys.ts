@@ -631,6 +631,17 @@ export const PERMISSION_KEYS = [
       'Autorise la validation / reprise des lots et la saisie des contrôles dans Qualité > Suivi des lots, ainsi que la création et la modification des dossiers de non-conformité dans Qualité > Dossiers. Sans cette permission, ces écrans sont en lecture seule.',
     category: 'Qualité',
   },
+  // LIVA #1419: a lot the controls will never come for (unusable, settled with
+  // the dyer). Closed by default, ticked person by person.
+  {
+    key: 'valider_lot_sans_controle',
+    label: 'Valider un lot sans contrôle',
+    description:
+      'Autorise « Valider sans contrôle » dans Qualité > Suivi des lots : valide un lot reçu auquel il manque encore des contrôles, une soumission ou un rapport de contrôle (lot inutilisable, accord avec l’ennoblisseur…). Le motif est obligatoire et reste dans le Journal du lot ; la même fenêtre passe les rouleaux en 2e choix et note un commentaire sur chacun.',
+    category: 'Qualité',
+    parent: 'responsable_qualite',
+    cascade: false,
+  },
   // Agents IA — reading needs only the Console Administration (membership
   // 'admin', lib/console-acces.ts);
   // changing an agent or an automate (mode, prompt version, relaunch, feedback)

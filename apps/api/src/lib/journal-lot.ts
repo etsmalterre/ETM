@@ -29,6 +29,8 @@ export type EvenementLot =
   | 'tirelle_jete'
   | 'tirelle_boite_videe'
   | 'etat'
+  /** « Valider sans contrôle » (LIVA #1419): detail = the motif. Internal, never projected to the partner. */
+  | 'valide_sans_controle'
 
 export interface ParLot { id: number; nom: string }
 
@@ -139,6 +141,7 @@ const TITRES: Record<string, string> = {
   tirelle_jete: 'Tirelle jetée',
   tirelle_boite_videe: 'Tirelle jetée (boîte vidée)',
   etat: 'État du lot changé',
+  valide_sans_controle: 'Lot validé sans contrôle',
 }
 
 /** Rows of the same gesture by the same person within this window are one
