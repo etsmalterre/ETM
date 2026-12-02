@@ -712,13 +712,14 @@ export function urgenceDemandeeDe(e: EtatCommande, today: string): 'attente' | '
 
 /** A lot's card colour on Qualité › Suivi lots (mps_designer §41). */
 export interface UrgenceLot {
-  niveau: 'rouge' | 'ambre'
+  niveau: 'rouge'
   /** Printed under the card, in the colour: who to chase, since when. */
   raison: string
 }
 
 /** The lot's own chase date read like the order's (urgenceCommande): red from the
- *  relance day, amber the working day before — so a lot is red on Suivi lots
+ *  relance day, never amber (Vincent 2026-12-02: red only — the amber « relance
+ *  demain » only announced the red to come) — so a lot is red on Suivi lots
  *  exactly when it turns its order red on Sous-traitants › Ennoblissement. A
  *  validated lot still owing a rapport de contrôle is our move, like the step
  *  rc_a_envoyer. */
@@ -733,11 +734,9 @@ export function urgenceLot(l: LotFait, today: string): UrgenceLot | null {
   if (!relance) return null
   // « En rame », due with its line: its order's passed délai chased by mail calms it too, until the next working day.
   if (e.etape === 'en_rame' && relance <= today && retardCalme(l.tempsLigne?.relancesRetard, relance, today)) return null
-  const niveau = relance <= today ? 'rouge' : relance <= plusJoursOuvres(today, 1) ? 'ambre' : null
-  if (!niveau) return null
-  const jour = relance === today ? 'aujourd’hui' : `le ${relance.slice(8, 10)}/${relance.slice(5, 7)}`
+  if (relance > today) return null
   const quoi = main === 'teinturier' ? 'Relancer l’ennoblisseur' : main === 'client' ? 'Relancer le client' : 'À traiter'
-  return { niveau, raison: niveau === 'rouge' && relance < today ? `${quoi} depuis ${jour}` : `${quoi} ${jour}` }
+  return { niveau: 'rouge', raison: relance < today ? `${quoi} depuis le ${relance.slice(8, 10)}/${relance.slice(5, 7)}` : `${quoi} aujourd’hui` }
 }
 
 /** « MA109331 », « 109331/s », « MA109102R » (an old reprise suffix): the digits

@@ -235,7 +235,7 @@ describe('« Relancer l’ennoblisseur »: its controls, 2 working days after ea
     const relance = recu(['2026-10-16'])
     expect(etatLot(relance)).toMatchObject({ etape: 'attente_mesures', main: 'teinturier', relance: '2026-10-20', fenetre: { depuis: '2026-10-16', delai: 2 } })
     expect(urgenceLot(relance, '2026-10-16')).toBeNull()
-    expect(urgenceLot(relance, '2026-10-19')?.niveau).toBe('ambre')
+    expect(urgenceLot(relance, '2026-10-19')).toBeNull()
     expect(urgenceLot(relance, '2026-10-20')).toEqual({ niveau: 'rouge', raison: 'Relancer l’ennoblisseur aujourd’hui' })
     expect(urgenceLot(recu(['2026-10-16', '2026-10-20']), '2026-10-20')).toBeNull()
   })
@@ -262,12 +262,12 @@ describe('« Relancer le client »: 5 more working days after each relance (Vinc
   })
   it('the lot: red until we chase, calm for 5 working days, red again — coloris and stabilités alike', () => {
     expect(urgenceLot(soumis(), '2026-10-20')).toEqual({ niveau: 'rouge', raison: 'Relancer le client depuis le 19/10' })
-    // Chased Tue 20/10: nothing to do until the day before the next chase (Tue 27/10).
+    // Chased Tue 20/10: nothing to do until the next chase (Tue 27/10), the day before included.
     const relance = soumis(['2026-10-20'])
     expect(etatLot(relance)).toMatchObject({ etape: 'coloris_soumis', main: 'client', relance: '2026-10-27', fenetre: { depuis: '2026-10-20', delai: 5 } })
     expect(urgenceLot(relance, '2026-10-20')).toBeNull()
     expect(urgenceLot(relance, '2026-10-23')).toBeNull()
-    expect(urgenceLot(relance, '2026-10-26')?.niveau).toBe('ambre')
+    expect(urgenceLot(relance, '2026-10-26')).toBeNull()
     expect(urgenceLot(relance, '2026-10-27')).toEqual({ niveau: 'rouge', raison: 'Relancer le client aujourd’hui' })
     // …and so on after a second relance.
     expect(urgenceLot(soumis(['2026-10-20', '2026-10-27']), '2026-10-28')).toBeNull()
@@ -460,10 +460,10 @@ describe('etatCommande', () => {
 })
 
 describe('urgenceLot: the Suivi lots card colour', () => {
-  it('dyer measures: red from the relance day, amber the working day before', () => {
+  it('dyer measures: red from the relance day, never amber the day before (red only, 2026-12-02)', () => {
     const l = lot({ reception: '2026-10-09' }) // relance 2026-10-16
     expect(urgenceLot(l, '2026-10-14')).toBeNull()
-    expect(urgenceLot(l, '2026-10-15')).toEqual({ niveau: 'ambre', raison: 'Relancer l’ennoblisseur le 16/10' })
+    expect(urgenceLot(l, '2026-10-15')).toBeNull()
     expect(urgenceLot(l, '2026-10-16')).toEqual({ niveau: 'rouge', raison: 'Relancer l’ennoblisseur aujourd’hui' })
     expect(urgenceLot(l, '2026-10-19')).toEqual({ niveau: 'rouge', raison: 'Relancer l’ennoblisseur depuis le 16/10' })
   })

@@ -117,20 +117,21 @@ export function natureEnAttente(etape: EtapeLot): NatureSoumission | null {
 }
 
 /** The step's look — shared by the list card icon and the footer pill (§29.8).
- *  Colour = whose move: sky the dyer, amber us, violet the client, red a
- *  refusal, orange a reprise, green done. */
+ *  Colour = whose move: sky the dyer, navy us, violet the client, red a
+ *  refusal, orange a reprise, green done. Never amber (Vincent 2026-12-02:
+ *  red only — amber read as « something to do », which a step is not). */
 export const ETAPE_LOT_META: Record<EtapeLot, { label: string; icon: LucideIcon; solid: string; iconColor: string }> = {
   coloris_soumis: { label: 'Coloris soumis', icon: Palette, solid: 'bg-violet-500 border-violet-500', iconColor: 'text-violet-600' },
   reteinture: { label: 'En reteinture', icon: Droplets, solid: 'bg-sky-600 border-sky-600', iconColor: 'text-sky-600' },
-  ok_ramer_a_envoyer: { label: 'Coloris validé, à transmettre', icon: MailCheck, solid: 'bg-amber-500 border-amber-500', iconColor: 'text-amber-600' },
+  ok_ramer_a_envoyer: { label: 'Coloris validé, à transmettre', icon: MailCheck, solid: 'bg-primary border-primary', iconColor: 'text-primary' },
   en_rame: { label: 'En rame', icon: Hourglass, solid: 'bg-sky-600 border-sky-600', iconColor: 'text-sky-600' },
-  coloris_a_soumettre: { label: 'Coloris à soumettre', icon: Palette, solid: 'bg-amber-500 border-amber-500', iconColor: 'text-amber-600' },
+  coloris_a_soumettre: { label: 'Coloris à soumettre', icon: Palette, solid: 'bg-primary border-primary', iconColor: 'text-primary' },
   attente_mesures: { label: 'Contrôle ennoblisseur', icon: Hourglass, solid: 'bg-sky-600 border-sky-600', iconColor: 'text-sky-600' },
-  attente_tirelle: { label: 'Contrôle Malterre', icon: Hourglass, solid: 'bg-amber-500 border-amber-500', iconColor: 'text-amber-600' },
-  a_soumettre: { label: 'Stabilités à soumettre', icon: Send, solid: 'bg-amber-500 border-amber-500', iconColor: 'text-amber-600' },
+  attente_tirelle: { label: 'Contrôle Malterre', icon: Hourglass, solid: 'bg-primary border-primary', iconColor: 'text-primary' },
+  a_soumettre: { label: 'Stabilités à soumettre', icon: Send, solid: 'bg-primary border-primary', iconColor: 'text-primary' },
   soumis: { label: 'Stabilités soumises', icon: Send, solid: 'bg-violet-500 border-violet-500', iconColor: 'text-violet-600' },
   refuse_client: { label: 'Refusé par le client', icon: XCircle, solid: 'bg-red-600 border-red-600', iconColor: 'text-red-600' },
-  rc_a_envoyer: { label: 'Rapport à envoyer', icon: ClipboardCheck, solid: 'bg-amber-500 border-amber-500', iconColor: 'text-amber-600' },
+  rc_a_envoyer: { label: 'Rapport à envoyer', icon: ClipboardCheck, solid: 'bg-primary border-primary', iconColor: 'text-primary' },
   a_valider: { label: 'À valider', icon: ShieldCheck, solid: 'bg-primary border-primary', iconColor: 'text-primary' },
   en_reprise: { label: 'En reprise', icon: RotateCcw, solid: 'bg-orange-500 border-orange-500', iconColor: 'text-orange-600' },
   valide: { label: 'Validé', icon: CheckCircle2, solid: 'bg-success border-success', iconColor: 'text-green-600' },
@@ -234,7 +235,7 @@ export function LotCycleFooter({
           {(etape === 'coloris_soumis' || etape === 'soumis') && item('relance_client', 'Relancer le client…', BellRing, 'text-violet-600')}
           {etape === 'attente_mesures' && recu && item('relance_ennoblisseur', 'Relancer l’ennoblisseur…', BellRing, 'text-sky-600')}
           {(etape === 'ok_ramer_a_envoyer' || etape === 'en_rame') && item(
-            'ok_ramer', etape === 'en_rame' ? 'Retransmettre la validation du coloris à l’ennoblisseur…' : 'Transmettre la validation du coloris à l’ennoblisseur…', MailCheck, 'text-amber-600',
+            'ok_ramer', etape === 'en_rame' ? 'Retransmettre la validation du coloris à l’ennoblisseur…' : 'Transmettre la validation du coloris à l’ennoblisseur…', MailCheck, 'text-primary',
           )}
           {!valide && item(
             'valider', 'Valider le lot', CheckCircle2, 'text-green-600', bloque,
@@ -290,7 +291,7 @@ export interface PrealableLot {
  *  header's mail button (no button on the card, 2026-11-05); the RC per client
  *  in its own header button. */
 export function CycleCard({
-  etape, prealables, etapes, attendu, clients, relance, relanceEnnoblisseur,
+  etape, prealables, etapes, attendu, clients, relance, relanceEnnoblisseur, rcEnRetard = false,
 }: {
   etape: EtapeLot
   prealables: string[]
@@ -303,6 +304,8 @@ export function CycleCard({
   relance?: RelanceClientLot | null
   /** The dyer's controls are waited: when the lot came and when we last chased. */
   relanceEnnoblisseur?: RelanceEnnoblisseurLot | null
+  /** The lot's card is red (API urgenceLot): on a validated lot, the rapport de contrôle it still owes is overdue. */
+  rcEnRetard?: boolean
 }) {
   const valide = etape === 'valide'
   const rcDus = clients.filter((c) => c.du)
@@ -314,10 +317,11 @@ export function CycleCard({
   const jours = tete?.jours ?? null
   const delai = tete?.delai ?? null
   const mesure = !valide && jours !== null && delai !== null && delai > 0
-  // §41, the same thresholds as the list card (urgenceLot): red once the days are
-  // used up, amber on the last one.
-  const niveau = !mesure ? null : jours >= delai ? 'rouge' : jours >= delai - 1 ? 'ambre' : null
+  // §41, the same threshold as the list card (urgenceLot): red once the days are
+  // used up, never amber on the last one (red only, 2026-12-02).
+  const rouge = mesure && jours >= delai
   const retard = mesure ? jours - delai : 0
+  const rcRouge = valide && rcDus.length > 0 && rcEnRetard
   // The rest of the list, the awaited step aside: ours first, then the others'.
   const autres = (etapes ?? []).filter((p) => p.texte !== tete?.texte)
   const aFaire = autres.filter((p) => p.main === 'nous')
@@ -326,10 +330,9 @@ export function CycleCard({
   return (
     <div className={cn(
       'rounded-xl border bg-card shadow-sm p-4 border-l-4',
-      niveau === 'rouge' ? 'border-l-red-500'
-        : niveau === 'ambre' ? 'border-l-amber-500'
-          : valide ? (rcDus.length ? 'border-l-amber-500' : 'border-l-green-500/60')
-            : 'border-l-border',
+      rouge || rcRouge ? 'border-l-red-500'
+        : valide && rcDus.length === 0 ? 'border-l-green-500/60'
+          : 'border-l-border',
     )}>
       <div className="flex items-center gap-2 mb-3">
         <ListChecks className="h-4 w-4 text-accent" />
@@ -359,7 +362,7 @@ export function CycleCard({
             <div className="flex-shrink-0 text-right">
               <p className={cn(
                 'text-2xl font-bold tabular-nums leading-none',
-                niveau === 'rouge' ? 'text-red-600' : niveau === 'ambre' ? 'text-amber-600' : 'text-foreground',
+                rouge ? 'text-red-600' : 'text-foreground',
               )}>
                 {jours} j
               </p>
@@ -378,16 +381,14 @@ export function CycleCard({
                 className={cn(
                   'h-2 flex-1 rounded-full',
                   i >= jours ? 'bg-zinc-200'
-                    : niveau === 'rouge' ? 'bg-red-500' : niveau === 'ambre' ? 'bg-amber-500' : 'bg-sky-500',
+                    : rouge ? 'bg-red-500' : 'bg-sky-500',
                 )}
               />
             ))}
           </div>
-          {niveau && (
-            <p className={cn('mt-1.5 text-xs font-medium', niveau === 'rouge' ? 'text-red-700' : 'text-amber-700')}>
-              {niveau === 'ambre'
-                ? `Dernier jour demain : ${tete!.main === 'nous' ? 'à traiter' : `relancer ${tete!.main === 'client' ? 'le client' : 'l’ennoblisseur'}`}`
-                : `${tete!.main === 'nous' ? 'À traiter' : `Relancer ${tete!.main === 'client' ? 'le client' : 'l’ennoblisseur'}`}${retard > 0 ? ` : ${retard} j de retard` : ' aujourd’hui'}`}
+          {rouge && (
+            <p className="mt-1.5 text-xs font-medium text-red-700">
+              {`${tete!.main === 'nous' ? 'À traiter' : `Relancer ${tete!.main === 'client' ? 'le client' : 'l’ennoblisseur'}`}${retard > 0 ? ` : ${retard} j de retard` : ' aujourd’hui'}`}
             </p>
           )}
         </div>
@@ -401,7 +402,7 @@ export function CycleCard({
               <ul className="space-y-1">
                 {aFaire.map((p) => (
                   <li key={p.texte} className="flex items-start gap-2 text-sm">
-                    <CheckCircle2 className="h-3.5 w-3.5 flex-shrink-0 mt-0.5 text-amber-600" />
+                    <CheckCircle2 className="h-3.5 w-3.5 flex-shrink-0 mt-0.5 text-primary" />
                     <span className="min-w-0">{p.texte}</span>
                   </li>
                 ))}
@@ -430,7 +431,7 @@ export function CycleCard({
         </p>
       )}
       {valide && (rcDus.length > 0 ? (
-        <p className="flex items-start gap-2 text-sm text-amber-800">
+        <p className={cn('flex items-start gap-2 text-sm', rcRouge ? 'text-red-700' : 'text-foreground')}>
           <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
           <span>Rapport de contrôle à envoyer à {rcDus.map((c) => c.nom).join(', ')} : des pièces ont été affectées après la validation.</span>
         </p>
@@ -446,7 +447,12 @@ export function CycleCard({
 
 // ── Header: « Envoyer le rapport de contrôle » (§42 menu, one row per client) ──
 
-export function RcMenuButton({ clients, onSelect }: { clients: ClientRc[]; onSelect: (c: ClientRc) => void }) {
+export function RcMenuButton({ clients, rouge = false, onSelect }: {
+  clients: ClientRc[]
+  /** The lot is overdue on its rapport de contrôle (§41, red only): the red dot, « À envoyer » in red. */
+  rouge?: boolean
+  onSelect: (c: ClientRc) => void
+}) {
   const [menuOpen, setMenuOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -464,7 +470,7 @@ export function RcMenuButton({ clients, onSelect }: { clients: ClientRc[]; onSel
         onClick={() => setMenuOpen((v) => !v)}
       >
         <ClipboardCheck className="h-4 w-4" />
-        {du && <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-amber-500 ring-2 ring-white" />}
+        {du && rouge && <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-red-500 ring-2 ring-white" />}
       </Button>
       {menuOpen && (
         <div className="absolute top-full right-0 mt-1 w-72 rounded-lg border bg-white shadow-lg overflow-hidden z-50">
@@ -476,9 +482,9 @@ export function RcMenuButton({ clients, onSelect }: { clients: ClientRc[]; onSel
               onClick={() => { onSelect(c); setMenuOpen(false) }}
               className="w-full flex items-center gap-2 px-3 py-2 text-sm text-left transition-colors hover:bg-zinc-100"
             >
-              <ClipboardCheck className={cn('h-4 w-4 flex-shrink-0', c.du ? 'text-amber-600' : 'text-muted-foreground')} />
+              <ClipboardCheck className={cn('h-4 w-4 flex-shrink-0', c.du ? (rouge ? 'text-red-600' : 'text-primary') : 'text-muted-foreground')} />
               <span className="min-w-0 flex-1 truncate">{c.nom}</span>
-              <span className={cn('text-[11px] flex-shrink-0', c.du ? 'text-amber-700 font-medium' : 'text-muted-foreground')} title={c.dispense ?? undefined}>
+              <span className={cn('text-[11px] flex-shrink-0', c.du ? cn('font-medium', rouge ? 'text-red-600' : 'text-primary') : 'text-muted-foreground')} title={c.dispense ?? undefined}>
                 {c.du ? 'À envoyer' : c.dernierEnvoi ? `Envoyé ${fmtJour(c.dernierEnvoi)}` : c.dispense ? 'Dispensé' : 'Facultatif'}
               </span>
             </button>

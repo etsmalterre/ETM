@@ -10,8 +10,8 @@ export interface MailChoix {
   key: string
   label: string
   icon: LucideIcon
-  /** §41: 'rouge' = a relance due, 'ambre' = a mail of ours to send, null = offered. */
-  niveau?: 'rouge' | 'ambre' | null
+  /** §41, red only (2026-12-02): 'rouge' = a mail to send now (a relance due, a mail of ours overdue), null = offered. */
+  niveau?: 'rouge' | null
   onSelect: () => void
 }
 
@@ -30,16 +30,16 @@ export function MailMenuButton({ mails }: { mails: MailChoix[] }) {
   }, [menuOpen])
   if (mails.length === 0) return null
   const seul = mails.length === 1 ? mails[0] : null
-  const niveau = mails.some((m) => m.niveau === 'rouge') ? 'rouge' : mails.some((m) => m.niveau === 'ambre') ? 'ambre' : null
+  const rouge = mails.some((m) => m.niveau === 'rouge')
   return (
     <div ref={rootRef} className="relative">
       <Button
         variant="outline" size="icon" className="h-9 w-9 relative"
-        title={seul ? `${seul.label}${seul.niveau ? ' — à faire' : ''}` : niveau ? 'Envoyer un email — à faire' : 'Envoyer un email'}
+        title={seul ? `${seul.label}${seul.niveau ? ' — à faire' : ''}` : rouge ? 'Envoyer un email — à faire' : 'Envoyer un email'}
         onClick={() => (seul ? seul.onSelect() : setMenuOpen((v) => !v))}
       >
         <AtSign className="h-4 w-4" />
-        {niveau && <span className={cn('absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full ring-2 ring-white', niveau === 'rouge' ? 'bg-red-500' : 'bg-amber-500')} />}
+        {rouge && <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full ring-2 ring-white bg-red-500" />}
       </Button>
       {!seul && menuOpen && (
         <div className="absolute top-full right-0 mt-1 w-80 rounded-lg border bg-white shadow-lg overflow-hidden z-50">
@@ -53,11 +53,9 @@ export function MailMenuButton({ mails }: { mails: MailChoix[] }) {
                 title={m.label}
                 className="w-full flex items-center gap-2 px-3 py-2 text-sm text-left transition-colors hover:bg-zinc-100"
               >
-                <ItemIcon className={cn('h-4 w-4 flex-shrink-0', m.niveau === 'rouge' ? 'text-red-600' : m.niveau === 'ambre' ? 'text-amber-600' : 'text-muted-foreground')} />
+                <ItemIcon className={cn('h-4 w-4 flex-shrink-0', m.niveau === 'rouge' ? 'text-red-600' : 'text-muted-foreground')} />
                 <span className="min-w-0 flex-1 truncate">{m.label}</span>
-                {m.niveau && (
-                  <span className={cn('text-[11px] font-medium flex-shrink-0', m.niveau === 'rouge' ? 'text-red-600' : 'text-amber-700')}>À faire</span>
-                )}
+                {m.niveau && <span className="text-[11px] font-medium flex-shrink-0 text-red-600">À faire</span>}
               </button>
             )
           })}

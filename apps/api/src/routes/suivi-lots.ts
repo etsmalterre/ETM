@@ -268,7 +268,7 @@ async function lotsAvecUrgence(status: string, q: string) {
           // null = not computed (lot not tied to a dye order): the screen reads the état.
           etape: e?.etape ?? (etat === 3 || etat === 4 ? 'valide' : null),
           rc_a_envoyer: (e?.fait.rcAEnvoyer ?? []).length > 0,
-          // Red / amber card (§41): the lot's own relance, the rule of Sous-traitants › Ennoblissement.
+          // Red card (§41, never amber): the lot's own relance, the rule of Sous-traitants › Ennoblissement.
           urgence: e ? urgenceLot(e.fait, today) : null,
           date: r.DATE ?? null,
         }

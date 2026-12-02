@@ -130,12 +130,10 @@ interface ListRow {
   etape?: EtapeLot | null
   /** A validated lot still owes a client its rapport de contrôle. */
   rc_a_envoyer?: boolean
-  /** Red / amber card (§41): the lot's relance is due (API urgenceLot). */
-  urgence?: { niveau: NiveauUrgence; raison: string } | null
+  /** Red card (§41, red only since 2026-12-02): the lot's relance is due (API urgenceLot). */
+  urgence?: { niveau: 'rouge'; raison: string } | null
   date: string | null
 }
-
-type NiveauUrgence = 'rouge' | 'ambre'
 
 interface QualityEntry {
   source: string
@@ -313,7 +311,7 @@ const ETAT_META: Record<Etat, {
   solidBg: string
   iconColor: string
 }> = {
-  1: { label: 'En contrôle', icon: Clock, solidBg: 'bg-amber-500 border-amber-500', iconColor: 'text-amber-600' },
+  1: { label: 'En contrôle', icon: Clock, solidBg: 'bg-primary border-primary', iconColor: 'text-primary' },
   2: { label: 'En reprise', icon: RotateCcw, solidBg: 'bg-orange-500 border-orange-500', iconColor: 'text-orange-600' },
   3: { label: 'Validé', icon: CheckCircle2, solidBg: 'bg-success border-success', iconColor: 'text-green-600' },
   4: { label: 'Expédié', icon: Truck, solidBg: 'bg-blue-500 border-blue-500', iconColor: 'text-blue-600' },
@@ -416,7 +414,7 @@ export function QualiteSuiviLots() {
   )
   const [searchQuery, setSearchQuery] = useState('')
   // Counter-pill toggles (mps_designer §41) and the search-bar step tag (one at a time).
-  const [urgenceOn, setUrgenceOn] = useState<Record<NiveauUrgence, boolean>>({ rouge: false, ambre: false })
+  const [rougeOn, setRougeOn] = useState(false)
   const [activeTags, setActiveTags] = useState<string[]>([])
   const [selectedId, setSelectedId] = useState<number | null>(linkedLotId)
   useEffect(() => {
@@ -668,17 +666,12 @@ export function QualiteSuiviLots() {
   )
 
   // ── Filtering + auto-select ─────────────────────────────
-  // Counter pills (§41) count the status filter's list; a toggle disarms when its bucket empties
-  // (the pill is hidden at 0, an armed empty filter would strand the user).
-  const urgenceCounts = useMemo(() => {
-    const c: Record<NiveauUrgence, number> = { rouge: 0, ambre: 0 }
-    for (const l of lots ?? []) if (l.urgence) c[l.urgence.niveau] += 1
-    return c
-  }, [lots])
-  const urgenceActive: Record<NiveauUrgence, boolean> = {
-    rouge: urgenceOn.rouge && urgenceCounts.rouge > 0,
-    ambre: urgenceOn.ambre && urgenceCounts.ambre > 0,
-  }
+  // The red counter pill (§41) counts the status filter's list; its toggle disarms when the bucket
+  // empties (the pill is hidden at 0, an armed empty filter would strand the user).
+  const rougeCount = useMemo(() => (lots ?? []).filter((l) => l.urgence).length, [lots])
+  const rougeActive = rougeOn && rougeCount > 0
+  // The open lot's card is red: its overdue step also marks the header's mail / rapport buttons.
+  const lotRouge = !!lots?.find((l) => l.IDsuivilot === selectedId)?.urgence
   // Step tags, counted over the status filter's list without the free text (the text typed to
   // find a tag would otherwise narrow the list it is counted on).
   const tags = useMemo(() => lotTags(lots ?? []), [lots])
@@ -694,9 +687,9 @@ export function QualiteSuiviLots() {
         .toLowerCase()
         .includes(q)
     })
-    if (urgenceActive.rouge || urgenceActive.ambre) out = out.filter((l) => l.urgence && urgenceActive[l.urgence.niveau])
+    if (rougeActive) out = out.filter((l) => l.urgence)
     return filterRowsByTags(out, activeTags, tags)
-  }, [lots, searchQuery, urgenceActive.rouge, urgenceActive.ambre, activeTags, tags])
+  }, [lots, searchQuery, rougeActive, activeTags, tags])
 
   // Keep the selection valid against the (search-filtered) list. Skip while
   // editing so we never discard unsaved changes.
@@ -729,9 +722,9 @@ export function QualiteSuiviLots() {
             tags={tags}
             activeTags={activeTags}
             onActiveTagsChange={(keys) => setActiveTags(keys.slice(-1))}
-            urgenceCounts={urgenceCounts}
-            urgenceOn={urgenceActive}
-            onToggleUrgence={(n) => setUrgenceOn((v) => ({ ...v, [n]: !v[n] }))}
+            rougeCount={rougeCount}
+            rougeOn={rougeActive}
+            onToggleRouge={() => setRougeOn((v) => !v)}
             statusFilter={statusFilter}
             onStatusFilterChange={handleStatusFilter}
             onSoumettreColoris={canManage && !isEditing ? () => setColorisPickerOpen(true) : undefined}
@@ -741,6 +734,7 @@ export function QualiteSuiviLots() {
           detail ? (
             <LotDetailHeader
               detail={detail}
+              rouge={lotRouge}
               isEditing={isEditing}
               saving={saveMut.isPending}
               canManage={canManage}
@@ -766,7 +760,7 @@ export function QualiteSuiviLots() {
         }
         detail={
           detail ? (
-            <RecapSection detail={detail} />
+            <RecapSection detail={detail} rouge={lotRouge} />
           ) : detailError && selectedId !== null ? (
             // A failed detail load used to leave the panel blank (#1264).
             <div className="flex flex-col items-center justify-center py-10 text-destructive">
@@ -974,36 +968,14 @@ export function QualiteSuiviLots() {
 
 // ── Left list ────────────────────────────────────────────
 
-// Urgence colours (mps_designer §41, raw palette): rouge = the lot's relance is due, ambre = next working day.
-const URGENCE_CARD: Record<NiveauUrgence, { lisere: string; selected: string; hover: string; text: string }> = {
-  rouge: {
-    lisere: 'shadow-[inset_4px_0_0_0_rgb(239_68_68)]',
-    selected: 'border-red-500 ring-1 ring-red-500',
-    hover: 'border-border hover:border-red-500/50',
-    text: 'text-red-600',
-  },
-  ambre: {
-    lisere: 'shadow-[inset_4px_0_0_0_rgb(245_158_11)]',
-    selected: 'border-amber-500 ring-1 ring-amber-500',
-    hover: 'border-border hover:border-amber-500/50',
-    text: 'text-amber-700',
-  },
+// The card's red (mps_designer §41, raw palette): the lot's relance is due. Red only, never amber
+// (Vincent 2026-12-02: red = the person can and must do something; « demain » only announced it).
+const CARTE_ROUGE = {
+  lisere: 'shadow-[inset_4px_0_0_0_rgb(239_68_68)]',
+  selected: 'border-red-500 ring-1 ring-red-500',
+  hover: 'border-border hover:border-red-500/50',
+  text: 'text-red-600',
 }
-
-const URGENCE_PILLS: Array<{ niveau: NiveauUrgence; title: string; on: string; off: string }> = [
-  {
-    niveau: 'rouge',
-    title: 'Lots à relancer ou à traiter maintenant',
-    on: 'bg-red-500 text-white border-red-500 shadow-sm',
-    off: 'bg-red-500/10 text-red-700 border-red-500/30 hover:bg-red-500/20',
-  },
-  {
-    niveau: 'ambre',
-    title: 'Lots à relancer ou à traiter le prochain jour ouvré',
-    on: 'bg-amber-500 text-white border-amber-500 shadow-sm',
-    off: 'bg-amber-500/10 text-amber-800 border-amber-500/30 hover:bg-amber-500/20',
-  },
-]
 
 // Search-bar tags: one per step, in the cycle's order. « Rapport à envoyer » also holds the
 // validated lots still owing a rapport de contrôle (their step reads « Validé »).
@@ -1055,9 +1027,9 @@ function LotList({
   tags,
   activeTags,
   onActiveTagsChange,
-  urgenceCounts,
-  urgenceOn,
-  onToggleUrgence,
+  rougeCount,
+  rougeOn,
+  onToggleRouge,
   statusFilter,
   onStatusFilterChange,
   onSoumettreColoris,
@@ -1073,10 +1045,10 @@ function LotList({
   tags: SearchTagDef<ListRow>[]
   activeTags: string[]
   onActiveTagsChange: (keys: string[]) => void
-  /** Lots per urgence level: the red and amber counter pills (§41). 0 hides a pill. */
-  urgenceCounts: Record<NiveauUrgence, number>
-  urgenceOn: Record<NiveauUrgence, boolean>
-  onToggleUrgence: (n: NiveauUrgence) => void
+  /** Red lots: the counter pill (§41). 0 hides it. */
+  rougeCount: number
+  rougeOn: boolean
+  onToggleRouge: () => void
   statusFilter: StatusFilter
   onStatusFilterChange: (f: StatusFilter) => void
   /** « Soumettre un coloris » (LIVA #1313); absent = not allowed / edit mode. */
@@ -1097,23 +1069,22 @@ function LotList({
             placeholder="Rechercher un lot…"
             chipPlaceholder="Rechercher…"
           />
-          {/* Counter pills: rouge (relance due), ambre (next working day). Number-only
-              toggles, hidden when the bucket is empty (mps_designer §41). */}
-          {URGENCE_PILLS.map((p) => urgenceCounts[p.niveau] > 0 && (
+          {/* Counter pill: the red lots (relance due). A number-only toggle, hidden
+              when there is none (mps_designer §41). */}
+          {rougeCount > 0 && (
             <button
-              key={p.niveau}
               type="button"
-              onClick={() => onToggleUrgence(p.niveau)}
-              aria-pressed={urgenceOn[p.niveau]}
-              title={p.title}
+              onClick={onToggleRouge}
+              aria-pressed={rougeOn}
+              title="Lots à relancer ou à traiter maintenant"
               className={cn(
                 'h-7 min-w-[1.75rem] px-1.5 inline-flex items-center justify-center rounded-md text-xs font-semibold tabular-nums border transition-colors flex-shrink-0',
-                urgenceOn[p.niveau] ? p.on : p.off,
+                rougeOn ? 'bg-red-500 text-white border-red-500 shadow-sm' : 'bg-red-500/10 text-red-700 border-red-500/30 hover:bg-red-500/20',
               )}
             >
-              {urgenceCounts[p.niveau]}
+              {rougeCount}
             </button>
-          ))}
+          )}
         </div>
         <div className="flex flex-wrap gap-1">
           {FILTERS.map((opt) => (
@@ -1154,7 +1125,7 @@ function LotList({
           rows.map((row) => {
             const isSelected = selectedId === row.IDsuivilot
             // Neutral by default (§41): the liseré says the lot's relance is due.
-            const u = row.urgence ? URGENCE_CARD[row.urgence.niveau] : null
+            const u = row.urgence ? CARTE_ROUGE : null
             const rcDu = !!row.rc_a_envoyer && row.etape === 'valide'
             return (
               <div
@@ -1187,7 +1158,7 @@ function LotList({
                   <div className="flex items-center gap-2 mt-1 text-[11px] text-muted-foreground">
                     {row.date ? <span>Reçu le {formatHfsqlDate(row.date)}</span> : row.etape && <span className="italic">Pas encore réceptionné</span>}
                     {rcDu && (
-                      <span className="ml-auto flex-shrink-0 rounded-full border border-amber-200 bg-amber-100 px-1.5 text-[10px] font-medium text-amber-800" title="Rapport de contrôle à envoyer">
+                      <span className="ml-auto flex-shrink-0 rounded-full border border-zinc-200 bg-zinc-100 px-1.5 text-[10px] font-medium text-zinc-700" title="Rapport de contrôle à envoyer">
                         RC à envoyer
                       </span>
                     )}
@@ -1232,6 +1203,7 @@ function aujourdhuiIso(): string {
 
 function LotDetailHeader({
   detail,
+  rouge,
   isEditing,
   saving,
   canManage,
@@ -1250,6 +1222,8 @@ function LotDetailHeader({
   onRapportControle,
 }: {
   detail: SuiviLotDetail
+  /** The lot's card is red (API urgenceLot): its step is overdue. */
+  rouge: boolean
   isEditing: boolean
   saving: boolean
   canManage: boolean
@@ -1271,8 +1245,8 @@ function LotDetailHeader({
   onRapportControle: (c: ClientRc) => void
 }) {
   // Every e-mail the lot can send leaves from ONE header button (Vincent 2026-11-27):
-  // a menu when there are several, the mail itself when there is one. §41: a red
-  // dot = a relance due, an amber one = a mail of ours to send.
+  // a menu when there are several, the mail itself when there is one. §41, red only
+  // (2026-12-02): a red dot = a relance due, or a mail of ours the lot's overdue step asks for.
   const today = aujourdhuiIso()
   const mails: MailChoix[] = []
   if (soumissionCount > 0) {
@@ -1280,14 +1254,14 @@ function LotDetailHeader({
       key: 'soumission',
       label: natureSoumission === 'coloris' ? 'Soumettre le coloris au client' : 'Soumettre les stabilités au client',
       icon: natureSoumission === 'coloris' ? Palette : Send,
-      niveau: detail.etape === 'a_soumettre' || detail.etape === 'coloris_a_soumettre' ? 'ambre' : null,
+      niveau: rouge && (detail.etape === 'a_soumettre' || detail.etape === 'coloris_a_soumettre') ? 'rouge' : null,
       onSelect: onSoumettre,
     })
   }
   if (detail.etape === 'ok_ramer_a_envoyer' || detail.etape === 'en_rame') {
     mails.push({
       key: 'ok_ramer', label: 'Transmettre la validation du coloris', icon: MailCheck,
-      niveau: detail.etape === 'ok_ramer_a_envoyer' ? 'ambre' : null, onSelect: onOkRamer,
+      niveau: rouge && detail.etape === 'ok_ramer_a_envoyer' ? 'rouge' : null, onSelect: onOkRamer,
     })
   }
   if (detail.relance_client) {
@@ -1364,7 +1338,7 @@ function LotDetailHeader({
               </Button>
               {canManage && <MailMenuButton mails={mails} />}
               {canManage && clientsRc.length > 0 && (
-                <RcMenuButton clients={clientsRc} onSelect={onRapportControle} />
+                <RcMenuButton clients={clientsRc} rouge={rouge && (detail.etape === 'rc_a_envoyer' || detail.etape === 'valide')} onSelect={onRapportControle} />
               )}
               {canManage && (
                 <Button variant="gold" size="sm" onClick={onStartEdit}>
@@ -1882,7 +1856,7 @@ function TrendChart({
 
 // ── Center: Récapitulatif + Pièces ───────────────────────
 
-function RecapSection({ detail }: { detail: SuiviLotDetail }) {
+function RecapSection({ detail, rouge }: { detail: SuiviLotDetail; rouge: boolean }) {
   return (
     <div className="flex-1 min-h-0 overflow-auto space-y-4 scrollbar-transparent pr-1">
       {/* Prochaines étapes: first, seen as soon as the lot opens (Vincent 2026-11-27). */}
@@ -1895,6 +1869,7 @@ function RecapSection({ detail }: { detail: SuiviLotDetail }) {
           clients={detail.clients_rc ?? []}
           relance={detail.relance_client}
           relanceEnnoblisseur={detail.relance_ennoblisseur}
+          rcEnRetard={rouge}
         />
       )}
 
