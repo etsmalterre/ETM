@@ -49,7 +49,7 @@ import { apiFetch, API_URL } from '@/lib/api'
 import { invalidateStockCaches } from '@/lib/cache-sync'
 import { EtatPill } from '@/lib/etat-stock-fini'
 import { RollTable, type RollTableColumn } from '@/components/stock/RollTable'
-import { RollDefautsIcon, RollObservationsIcon } from '@/components/stock/RollNoteIcons'
+import { RollDefautsIcon, RollObservationsIcon, defautsFini, observationsFini } from '@/components/stock/RollNoteIcons'
 
 // ── Types ──────────────────────────────────────────────
 
@@ -198,6 +198,10 @@ interface RollLite {
   magasin_nom: string | null
   second_choix: number | null
   observations: string | null
+  /** Fini only: the dyer's report and the knitter's notes on the source écru (#1424). */
+  observation_sst?: string | null
+  observations_tricoteur?: string | null
+  defauts_tricoteur?: string | null
   etat_label: string | null
   /** Only « Validé » fini rolls can be shipped (#1235); écru is always true. */
   expediable: boolean
@@ -1402,7 +1406,7 @@ function RollDrawer({
               rolls={onExp}
               kind={rollKind}
               columns={COLONNES_ROULEAU}
-              notes={notesRouleau}
+              notes={notesRouleau(rollKind)}
               etat={etat}
               action={editable ? (r) => {
                 const busy = unlinkMut.isPending && unlinkMut.variables === r.id
@@ -1424,7 +1428,7 @@ function RollDrawer({
               rolls={dispo}
               kind={rollKind}
               columns={COLONNES_ROULEAU}
-              notes={notesRouleau}
+              notes={notesRouleau(rollKind)}
               etat={etat}
               action={(r) => {
                 const bloque = raisonBloque(r)
@@ -1462,11 +1466,20 @@ function RollDrawer({
 const COLONNES_ROULEAU: RollTableColumn<RollLite>[] = [
   { key: 'loc', header: 'Localisation', cell: (r) => r.magasin_nom || '—' },
 ]
-const notesRouleau = (r: RollLite) => (
-  <>
-    <RollDefautsIcon secondChoix={!!r.second_choix} />
-    <RollObservationsIcon text={r.observations} />
-  </>
+// A fini roll's notes by author (#1424): the knitter's on its écru, the dyer's, ours. An écru roll
+// keeps its bare note (it IS the knitter's piece).
+const notesRouleau = (kind: 'ecru' | 'fini') => (r: RollLite) => (
+  kind === 'fini' ? (
+    <>
+      <RollDefautsIcon secondChoix={!!r.second_choix} sources={defautsFini(r)} />
+      <RollObservationsIcon sources={observationsFini(r)} />
+    </>
+  ) : (
+    <>
+      <RollDefautsIcon secondChoix={!!r.second_choix} />
+      <RollObservationsIcon text={r.observations} />
+    </>
+  )
 )
 /** A row action sized for the table's one row height. */
 const ACTION_ROULEAU = 'h-6 px-2 text-xs flex-shrink-0'

@@ -92,7 +92,7 @@ import { CaseACocher, RollTable } from '@/components/stock/RollTable'
 import { ClientReservationBadge } from '@/components/stock/ClientReservationBadge'
 import { ReservationsTricotage, type LectureTricotage } from '@/components/commandes/ReservationsTricotage'
 import { EtatPill } from '@/lib/etat-stock-fini'
-import { RollDefautsIcon, RollObservationsIcon } from '@/components/stock/RollNoteIcons'
+import { RollDefautsIcon, RollObservationsIcon, defautsFini, observationsFini } from '@/components/stock/RollNoteIcons'
 import { SendEmailDialog } from '@/components/email/SendEmailDialog'
 import { RepriseBadge } from '@/lib/etat-stock-fini'
 import { RollNotes } from '@/components/shared/RollNotes'
@@ -493,6 +493,9 @@ interface StockFiniLite {
   /** Ennoblisseur's note (separate from the visiteur's). Surfaced as a
    *  second italic line so the source of each comment stays clear. */
   observation_sst: string | null
+  /** The knitter's notes on the source écru piece(s) (#1424), read by the API. */
+  observations_tricoteur?: string | null
+  defauts_tricoteur?: string | null
   /** « Ml non facturés » + motif (components/shared/MlNonFactures). */
   ml_non_factures?: number | string | null
   ml_non_factures_motif?: string | null
@@ -3637,8 +3640,8 @@ function PiecesDrawer({
                             <BadgeEuro className="h-3.5 w-3.5" />
                           </span>
                         )}
-                        <RollObservationsIcon text={r.observations} />
-                        <RollDefautsIcon secondChoix={Number(r.second_choix) > 0} text={r.observation_sst} />
+                        <RollObservationsIcon sources={observationsFini(r)} />
+                        <RollDefautsIcon secondChoix={Number(r.second_choix) > 0} sources={defautsFini(r)} />
                       </>
                     )
                   }}

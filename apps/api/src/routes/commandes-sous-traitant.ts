@@ -55,6 +55,7 @@ import { reserverPiecesTricotees } from '../lib/repartition-tricotage.js'
 import { lectureTricotage } from '../lib/engagement-tricotage.js'
 import { convertirPartsEnFil } from '../lib/parts-tricotage.js'
 import { reservationsClient } from '../lib/reservations-client.js'
+import { notesTricoteurParFini } from '../lib/notes-tricoteur.js'
 import { horsRefParEcru, horsRefParFini, type FilHorsRef } from '../lib/hors-ref-trm.js'
 import {
   loadActions,
@@ -5933,6 +5934,9 @@ interface StockFiniLite {
   second_choix: number | null
   observations: string | null
   observation_sst: string | null
+  /** The knitter's notes on the source écru piece(s) (lib/notes-tricoteur.ts, #1424). */
+  observations_tricoteur?: string | null
+  defauts_tricoteur?: string | null
   /** Workflow state from `etat_stock_fini`:
    *    1=En Contrôle, 2=En Reprise, 3=Validé, 4=Expédié, 5=Attente de décision.
    *  New receptions enter at 1; the legacy app advances it as the roll
@@ -6073,7 +6077,7 @@ async function fetchPiecesPayload(ctx: LineContext, ligneId: number): Promise<{
   const dye = { ref: ctx.IDref_fini, coloris: ctx.IDColoris }
   // TRM-knitted pieces whose OF fed a yarn off the écru reference's sheet
   // (lib/hors-ref-trm.ts) — the reception card shows it on écru and fini.
-  const [horsRefEcru, horsRefFini, reprisesFini, suiviParLot] = await Promise.all([
+  const [horsRefEcru, horsRefFini, reprisesFini, suiviParLot, notesTricoteur] = await Promise.all([
     horsRefParEcru(allEcruIds),
     horsRefParFini(finiFixed.map((r) => Number(r.IDstock_fini) || 0)),
     // How many reprises each roll went through (lib/reprises.ts): « Repris ×N ».
@@ -6081,6 +6085,8 @@ async function fetchPiecesPayload(ctx: LineContext, ligneId: number): Promise<{
     // Each lot's sheet on Qualité › Suivi lots: the Réception tab links to it,
     // since the lot's gestures (reprise, validation) live there (LIVA #1384).
     suiviLotsDeLigne(ligneId),
+    // What the knitter said about the écru each roll was dyed from (LIVA #1424).
+    notesTricoteurParFini(finiFixed.map((r) => Number(r.IDstock_fini) || 0)),
   ])
   const linked = linkedFixed.map((r) => ({
     ...r,
@@ -6136,6 +6142,7 @@ async function fetchPiecesPayload(ctx: LineContext, ligneId: number): Promise<{
       source_ecru_ids: sources,
       source_numeros: sources.map((id) => componentNumero.get(id) ?? `#${id}`),
       hors_ref: horsRefFini.get(Number(r.IDstock_fini)) ?? [],
+      ...(notesTricoteur.get(Number(r.IDstock_fini)) ?? { observations_tricoteur: null, defauts_tricoteur: null }),
       reprises: reprisesFini.get(Number(r.IDstock_fini))?.nombre ?? 0,
       idsuivilot: suiviParLot.get(((r.lot ?? '') as string).toString().trim()) ?? 0,
     }

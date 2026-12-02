@@ -47,7 +47,7 @@ import { SendEmailDialog } from '@/components/email/SendEmailDialog'
 import { postEmail } from '@/lib/email'
 import { cn } from '@/lib/utils'
 import { SmartSearchInput, type SearchChip } from '@/components/stock/SmartSearchInput'
-import { RollDefautsIcon, RollObservationsIcon } from '@/components/stock/RollNoteIcons'
+import { RollDefautsIcon, RollObservationsIcon, defautsFini, observationsFini } from '@/components/stock/RollNoteIcons'
 import { RollTable, type RollTableColumn, type RollTableRow } from '@/components/stock/RollTable'
 import { ClientReservationBadge } from '@/components/stock/ClientReservationBadge'
 import { formatHfsqlDate, hfsqlDateToInput, inputDateToHfsql } from '@/lib/dates'
@@ -106,6 +106,9 @@ interface RouleauxLine {
   observations: string | null
   /** Écru: visitage defects; fini: the dyer's report. */
   defauts: string | null
+  /** Fini only (#1424): the knitter's notes on the source écru piece(s). */
+  observations_tricoteur?: string | null
+  defauts_tricoteur?: string | null
   /** Écru only (#1390): the dyer order the piece is affected to. */
   affectation?: RollAffectation | null
   /** #1390: the client order the piece is reserved to (screen only, never on the bon's PDF). */
@@ -158,6 +161,9 @@ interface AvailableRoll {
   second_choix: number
   observations: string | null
   defauts: string | null
+  /** Fini only (#1424): the knitter's notes on the source écru piece(s). */
+  observations_tricoteur?: string | null
+  defauts_tricoteur?: string | null
   /** Écru only (#1121): the dyer order the piece is affected to. */
   affectation?: RollAffectation | null
   /** Écru only: affected to an order whose ennoblisseur is not this bon's destination. */
@@ -225,6 +231,10 @@ interface RollInfos {
   /** #1297: read-only hover icons. */
   observations: string | null
   defauts: string | null
+  /** A fini roll (#1424): its notes are sorted by author, with the knitter's on its écru. */
+  fini?: boolean
+  observationsTricoteur?: string | null
+  defautsTricoteur?: string | null
 }
 
 /** « REF - coloris », the way an article reads on every screen. */
@@ -263,10 +273,17 @@ function rollColumns<T extends RollTableRow & RollInfos>(kind: 'ecru' | 'fini'):
 
 const rollNumeroExtra = (r: RollInfos) => (r.secondChoix ? <Badge variant="outline" className="text-[10px] py-0">2e choix</Badge> : null)
 const rollNotes = (r: RollInfos) => (
-  <>
-    <RollObservationsIcon text={r.observations} />
-    <RollDefautsIcon text={r.defauts} />
-  </>
+  r.fini ? (
+    <>
+      <RollObservationsIcon sources={observationsFini({ observations: r.observations, observations_tricoteur: r.observationsTricoteur })} />
+      <RollDefautsIcon sources={defautsFini({ observation_sst: r.defauts, defauts_tricoteur: r.defautsTricoteur })} />
+    </>
+  ) : (
+    <>
+      <RollObservationsIcon text={r.observations} />
+      <RollDefautsIcon text={r.defauts} />
+    </>
+  )
 )
 
 function RollGroupTitle({ label, count }: { label: string; count: number }) {
@@ -299,6 +316,7 @@ function BonRollTables({ lines, canRemove, onRemove, isRemoving }: {
       affectation: affectationLabel(l.affectation), affecteeAilleurs: false,
       clientNom: l.client_nom ?? null, commandeNumero: l.commande_numero ?? null,
       secondChoix: !!l.second_choix, observations: l.observations, defauts: l.defauts,
+      fini: l.type === 'fini', observationsTricoteur: l.observations_tricoteur ?? null, defautsTricoteur: l.defauts_tricoteur ?? null,
     })),
   })).filter((g) => g.rolls.length > 0)
 
@@ -1029,8 +1047,12 @@ function LineCard({
           {!isFil && !!(line as RouleauxLine).second_choix && (
             <Badge variant="outline" className="text-[10px] py-0">2e choix</Badge>
           )}
-          {!isFil && <RollDefautsIcon text={(line as RouleauxLine).defauts} />}
-          {!isFil && <RollObservationsIcon text={(line as RouleauxLine).observations} />}
+          {!isFil && (line.type === 'fini'
+            ? <RollDefautsIcon sources={defautsFini({ observation_sst: (line as RouleauxLine).defauts, defauts_tricoteur: (line as RouleauxLine).defauts_tricoteur })} />
+            : <RollDefautsIcon text={(line as RouleauxLine).defauts} />)}
+          {!isFil && (line.type === 'fini'
+            ? <RollObservationsIcon sources={observationsFini(line as RouleauxLine)} />
+            : <RollObservationsIcon text={(line as RouleauxLine).observations} />)}
           <span className="text-sm font-semibold tabular-nums">{fmtNum(line.poids, 1)} kg</span>
           {!isFil && (Number((line as RouleauxLine).metrage) || 0) > 0 && (
             <span className="text-xs text-muted-foreground tabular-nums">{fmtNum((line as RouleauxLine).metrage, 1)} Ml</span>
@@ -1251,6 +1273,9 @@ function PickerDialog({
           secondChoix: !isFil && !!roll.second_choix,
           observations: isFil ? null : roll.observations,
           defauts: isFil ? null : roll.defauts,
+          fini: l.type === 'fini',
+          observationsTricoteur: isFil ? null : roll.observations_tricoteur ?? null,
+          defautsTricoteur: isFil ? null : roll.defauts_tricoteur ?? null,
           affectation: isFil ? null : affectationLabel(roll.affectation),
           affecteeAilleurs: false,
           clientNom,
@@ -1294,6 +1319,9 @@ function PickerDialog({
       secondChoix: !isFil && !!roll.second_choix,
       observations: isFil ? null : roll.observations,
       defauts: isFil ? null : roll.defauts,
+      fini: activeTab === 'fini',
+      observationsTricoteur: isFil ? null : roll.observations_tricoteur ?? null,
+      defautsTricoteur: isFil ? null : roll.defauts_tricoteur ?? null,
       affectation: isFil ? null : affectationLabel(roll.affectation),
       affecteeAilleurs: !isFil && !!roll.affectee_ailleurs,
       clientNom,
@@ -1309,7 +1337,7 @@ function PickerDialog({
         commande: commandeNumero ? String(commandeNumero) : '',
       },
     }
-  }).filter((r) => matchesCriteria(r, liveTerms, chips)), [candidates, kind, liveTerms, chips])
+  }).filter((r) => matchesCriteria(r, liveTerms, chips)), [candidates, kind, activeTab, liveTerms, chips])
 
   // On-bon first: they're the bon's current content, the rest is what can join it.
   const rows: PickerRow[] = useMemo(() => [...onBonRows, ...availableRows], [onBonRows, availableRows])

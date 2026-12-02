@@ -39,6 +39,7 @@ import React from 'react'
 import { renderToBuffer } from '@react-pdf/renderer'
 import { query, fixEncoding } from '../lib/hfsql-auto.js'
 import { repairAliased } from './stock-fini.js'
+import { notesTricoteurParFini } from '../lib/notes-tricoteur.js'
 import { fetchDefectsByEcru, defautSummary } from './stock-ecru.js'
 import { consumedEcruIds, mergedComponentEcruIds } from '../lib/fini-sources.js'
 import { filEtmSql } from '../lib/fil-gere-etm.js'
@@ -276,6 +277,10 @@ export interface RouleauxLine {
   observations: string | null
   /** Défauts (#1297) — écru: the visitage defects, fini: the dyer's report. */
   defauts: string | null
+  /** Fini only (#1424): the knitter's notes on the source écru (lib/notes-tricoteur.ts).
+   *  SCREEN ONLY, like client_nom: internal, never printed on the bon. */
+  observations_tricoteur?: string | null
+  defauts_tricoteur?: string | null
   /** Écru only (#1390): the dyer order the piece is affected to (null when free). */
   affectation: RollAffectation | null
   /** #1390: the client order the piece is reserved to. SCREEN ONLY: the bon
@@ -352,7 +357,7 @@ export async function loadRouleauxLines(bonId: number): Promise<RouleauxLine[]> 
   ])
   const ecruFixed = await fixEncoding(ecruRaw, 'stock_ecru', 'IDstock_ecru', ['numero', 'lot', 'observations'])
   const finiFixed = await fixEncoding(finiRaw, 'stock_fini', 'IDstock_fini', ['numero', 'lot', 'observations', 'observation_sst'])
-  const defectsByEcru = await fetchDefectsByEcru(ecruIds)
+  const [defectsByEcru, notesTricoteur] = await Promise.all([fetchDefectsByEcru(ecruIds), notesTricoteurParFini(finiIds)])
   // #1390: who each piece is for — the dyer order of an écru, the client order of both.
   const [affByLine, { clientByLcc, commandeNumByLcc }] = await Promise.all([
     loadAffectations((ecruFixed as any[]).map((r) => Number(r.IDref_commande_affectation) || 0)),
@@ -446,6 +451,8 @@ export async function loadRouleauxLines(bonId: number): Promise<RouleauxLine[]> 
         second_choix: Number(r.second_choix) || 0,
         observations: textOrNull(r.observations),
         defauts: textOrNull(r.observation_sst),
+        observations_tricoteur: notesTricoteur.get(finiId)?.observations_tricoteur ?? null,
+        defauts_tricoteur: notesTricoteur.get(finiId)?.defauts_tricoteur ?? null,
         affectation: null,
         client_nom: clientByLcc.get(Number(r.IDligne_commande_client) || 0) ?? null,
         commande_numero: commandeNumByLcc.get(Number(r.IDligne_commande_client) || 0) ?? null,
@@ -956,6 +963,9 @@ interface AvailableRoll {
   /** Free-text observations and défauts, shown as hover icons in the picker (#1297). */
   observations: string | null
   defauts: string | null
+  /** Fini only (#1424): the knitter's notes on the source écru (lib/notes-tricoteur.ts). */
+  observations_tricoteur?: string | null
+  defauts_tricoteur?: string | null
   /** Écru only: the dyer order the piece is affected to (null when free). */
   affectation?: { commande: number; sst: number; sst_nom: string } | null
   /** Écru only: affected to an order whose ennoblisseur is NOT the bon's destination. */
@@ -1137,9 +1147,10 @@ export async function loadAvailableFini(sourceId: number, crit: SearchCriteria, 
     if ((Number(r.avec_teinture) || 0) === 0) washIds.push(Number(r.IDColoris) || 0)
     else dyeIds.push(Number(r.IDColoris) || 0)
   }
-  const [washCol, dyeCol, { clientByLcc, commandeNumByLcc }] = await Promise.all([
+  const [washCol, dyeCol, { clientByLcc, commandeNumByLcc }, notesTricoteur] = await Promise.all([
     loadEcruColorisMap(washIds), loadFiniColorisMap(dyeIds),
     reservationsClient((fixed as any[]).map((r) => Number(r.lcc_client) || 0)),
+    notesTricoteurParFini((fixed as any[]).map((r) => Number(r.IDstock_fini) || 0)),
   ])
   return (fixed as any[]).map((r) => {
     const colId = Number(r.IDColoris) || 0
@@ -1153,6 +1164,8 @@ export async function loadAvailableFini(sourceId: number, crit: SearchCriteria, 
       second_choix: Number(r.second_choix) || 0,
       observations: textOrNull(r.observations),
       defauts: textOrNull(r.observation_sst),
+      observations_tricoteur: notesTricoteur.get(Number(r.IDstock_fini))?.observations_tricoteur ?? null,
+      defauts_tricoteur: notesTricoteur.get(Number(r.IDstock_fini))?.defauts_tricoteur ?? null,
       client_nom: clientByLcc.get(Number(r.lcc_client) || 0) ?? null,
       commande_numero: commandeNumByLcc.get(Number(r.lcc_client) || 0) ?? null,
     }

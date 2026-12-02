@@ -75,6 +75,7 @@ import { resolveSstAdresses } from '../lib/sst-adresses.js'
 import { createKnitOrder, TRICOTAGE_MALTERRE_ID } from './commandes-sous-traitant.js'
 import { computeDateEcheance, loadEcheanceRule } from './factures.js'
 import { repairAliased, repairAllJoins } from './stock-fini.js'
+import { notesTricoteurParFini } from '../lib/notes-tricoteur.js'
 import { fetchDefectsByEcru, defautSummary, type DefautQualite } from './stock-ecru.js'
 import { adjustDiversStock, loadDiversItems, type DiversItem } from './expeditions.js'
 import { refusStockDivers, stockDiversManquant } from '../lib/stock-divers-dispo.js'
@@ -3003,6 +3004,9 @@ interface RollLite {
   observations: string | null
   /** Fini only — the ennoblisseur's defect report (stock_fini.observation_sst). */
   observation_sst: string | null
+  /** Fini only — the knitter's notes on the source écru piece(s) (lib/notes-tricoteur.ts, #1424). */
+  observations_tricoteur?: string | null
+  defauts_tricoteur?: string | null
   /** Fini only — « Ml non facturés » + motif (lib/ml-non-factures.ts). */
   ml_non_factures?: number
   ml_non_factures_motif?: string | null
@@ -3178,6 +3182,8 @@ async function fetchAffectationPayload(ctx: ClientLineContext) {
   const colNames = await resolveFiniColoris([...linkedFixed, ...availFixed].map((r: any) => Number(r.IDColoris)), avecTeinture)
   // Every roll here is of the line's reference (#1351: « Expédier dès la réception »).
   const desReception = (await refsExpedieesDesReception([ctx.refId])).has(ctx.refId)
+  // What the knitter said about each roll's écru (LIVA #1424): gone from view once dyed otherwise.
+  const notesTricoteur = await notesTricoteurParFini([...linkedFixed, ...availFixed].map((r: any) => Number(r.IDstock_fini)))
   const toRoll = (r: any): RollLite => ({
     id: Number(r.IDstock_fini),
     numero: r.numero ?? null,
@@ -3189,6 +3195,8 @@ async function fetchAffectationPayload(ctx: ClientLineContext) {
     second_choix: Number(r.second_choix) || 0,
     observations: r.observations ?? null,
     observation_sst: r.observation_sst ?? null,
+    observations_tricoteur: notesTricoteur.get(Number(r.IDstock_fini))?.observations_tricoteur ?? null,
+    defauts_tricoteur: notesTricoteur.get(Number(r.IDstock_fini))?.defauts_tricoteur ?? null,
     ml_non_factures: Number(r.ml_non_factures) || 0,
     ml_non_factures_motif: r.ml_non_factures_motif ?? null,
     etat_label: ETAT_FINI_LABELS[Number(r.IDetat_stock_fini)] ?? null,

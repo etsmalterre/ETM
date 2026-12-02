@@ -66,7 +66,7 @@ import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { PopoverSelect, SearchableCombobox } from '@/components/ui/popover-select'
 import { Tooltip } from '@/components/ui/tooltip'
-import { RollDefautsIcon, RollObservationsIcon } from '@/components/stock/RollNoteIcons'
+import { RollDefautsIcon, RollObservationsIcon, defautsFini, observationsFini } from '@/components/stock/RollNoteIcons'
 import { CaseACocher, RollTable, type RollTableColumn } from '@/components/stock/RollTable'
 import type { RollNoteDefect } from '@/components/shared/RollNotes'
 import { MasterDetailLayout } from '@/components/layout/MasterDetailLayout'
@@ -424,6 +424,9 @@ interface RollLite {
   observations: string | null
   /** Fini only — the ennoblisseur's defect report (stock_fini.observation_sst). */
   observation_sst: string | null
+  /** Fini only — the knitter's notes on the source écru piece(s) (#1424), read by the API. */
+  observations_tricoteur?: string | null
+  defauts_tricoteur?: string | null
   /** Fini only — « Ml non facturés » + motif (components/shared/MlNonFactures). */
   ml_non_factures?: number
   ml_non_factures_motif?: string | null
@@ -3560,18 +3563,22 @@ const COLONNES_AFFECTATION: RollTableColumn<RollLite>[] = [
 const etatAffectation = (kind: 'ecru' | 'fini') => (kind === 'fini' ? (r: RollLite) => (r.expedie ? null : <EtatPill libelle={r.etat_label} />) : undefined)
 
 /** A roll's notes at the end of its table row: défauts (dyer report, 2e choix), Ml non facturés, observations. */
-function RollNotes({ roll, onEditObs, onOpenMlNf, mlNfEditable = false }: {
+function RollNotes({ roll, kind, onEditObs, onOpenMlNf, mlNfEditable = false }: {
   roll: RollLite
   kind: 'ecru' | 'fini'
   onEditObs?: () => void
   onOpenMlNf?: () => void
   mlNfEditable?: boolean
 }) {
-  const obsText = roll.observations?.trim() ?? ''
+  // A fini roll's notes come from three hands (#1424): the knitter's on its écru, the dyer's, ours.
+  const obsSources = kind === 'fini' ? observationsFini(roll) : [{ label: '', text: roll.observations }]
+  const aDesObservations = obsSources.some((x) => (x.text ?? '').trim().length > 0)
   const mlNf = Number(roll.ml_non_factures) || 0
   return (
     <>
-      <RollDefautsIcon secondChoix={Number(roll.second_choix) > 0} text={(roll.observation_sst ?? '').trim()} />
+      {kind === 'fini'
+        ? <RollDefautsIcon secondChoix={Number(roll.second_choix) > 0} sources={defautsFini(roll)} />
+        : <RollDefautsIcon secondChoix={Number(roll.second_choix) > 0} text={(roll.observation_sst ?? '').trim()} />}
       {onOpenMlNf && (mlNf > 0 || mlNfEditable) && (
         <button type="button"
           title={mlNf > 0 ? `${fmtNum(mlNf, 1)} Ml non facturés${roll.ml_non_factures_motif ? ` (${roll.ml_non_factures_motif})` : ''}` : 'Saisir des Ml non facturés'}
@@ -3581,8 +3588,10 @@ function RollNotes({ roll, onEditObs, onOpenMlNf, mlNfEditable = false }: {
           <BadgeEuro className="h-3.5 w-3.5" />
         </button>
       )}
-      {obsText.length > 0 ? (
-        <RollObservationsIcon text={obsText} onClick={onEditObs} />
+      {aDesObservations ? (
+        kind === 'fini'
+          ? <RollObservationsIcon sources={obsSources} onClick={onEditObs} />
+          : <RollObservationsIcon text={roll.observations} onClick={onEditObs} />
       ) : onEditObs ? (
         <button type="button" title="Ajouter une observation" onClick={(e) => { e.stopPropagation(); onEditObs() }}
           className="h-6 w-6 rounded-md flex items-center justify-center flex-shrink-0 text-muted-foreground hover:text-blue-600 hover:bg-blue-50 transition-colors">

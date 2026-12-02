@@ -9,11 +9,59 @@ import { cn } from '@/lib/utils'
 // Both are <button>s: on the factory touchscreen a tap focuses them, which is
 // what opens the tooltip there, and the click never reaches the row behind.
 
-/** Red triangle: 2e choix and/or the defect text (fini: the dyer's report,
+/** One author's text in a tooltip (LIVA #1424): a fini roll carries notes from
+ *  several hands — the knitter's on its écru, the dyer's, Malterre's — and the
+ *  tooltip names each. */
+export interface RollNoteSource {
+  label: string
+  text?: string | null
+}
+
+const sourcesNonVides = (sources: readonly RollNoteSource[] | undefined) =>
+  (sources ?? []).map((s) => ({ label: s.label, text: (s.text ?? '').trim() })).filter((s) => s.text.length > 0)
+
+/** A fini roll's observations, by author: the knitter's on its écru, then Malterre's own note. */
+export function observationsFini(r: { observations?: string | null; observations_tricoteur?: string | null }): RollNoteSource[] {
+  return [
+    { label: 'Tricoteur', text: r.observations_tricoteur },
+    { label: 'Malterre', text: r.observations },
+  ]
+}
+
+/** A fini roll's defects, by author: the visitage of its écru, then the dyer's report. */
+export function defautsFini(r: { observation_sst?: string | null; defauts_tricoteur?: string | null }): RollNoteSource[] {
+  return [
+    { label: 'Tricoteur', text: r.defauts_tricoteur },
+    { label: 'Ennoblisseur', text: r.observation_sst },
+  ]
+}
+
+/** The tooltip's texts: bare when `text` is given, one labelled block per author otherwise. */
+function TexteNotes({ text, sources }: { text: string; sources: Array<{ label: string; text: string }> }) {
+  if (sources.length === 0) return text.length > 0 ? <p className="text-sm font-normal whitespace-pre-line">{text}</p> : null
+  return (
+    <div className="space-y-1.5">
+      {sources.map((s) => (
+        <div key={s.label}>
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground whitespace-nowrap">{s.label}</p>
+          <p className="text-sm font-normal whitespace-pre-line">{s.text}</p>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** Red triangle: 2e choix and/or the defect text (fini: by author, `defautsFini`,
  *  écru: the visitage defects). Renders nothing when there is neither. */
-export function RollDefautsIcon({ secondChoix = false, text }: { secondChoix?: boolean; text?: string | null }) {
-  const defauts = (text ?? '').trim()
-  if (!secondChoix && defauts.length === 0) return null
+export function RollDefautsIcon({ secondChoix = false, text, sources }: {
+  secondChoix?: boolean
+  text?: string | null
+  /** Several authors (a fini roll): each text under its label. */
+  sources?: readonly RollNoteSource[]
+}) {
+  const parSource = sourcesNonVides(sources)
+  const defauts = parSource.length > 0 ? '' : (text ?? '').trim()
+  if (!secondChoix && defauts.length === 0 && parSource.length === 0) return null
   return (
     <Tooltip
       side="left"
@@ -25,9 +73,7 @@ export function RollDefautsIcon({ secondChoix = false, text }: { secondChoix?: b
           {secondChoix && (
             <p className="text-xs font-bold uppercase tracking-wide text-red-700">2e choix</p>
           )}
-          {defauts.length > 0 && (
-            <p className="text-sm font-normal whitespace-pre-line">{defauts}</p>
-          )}
+          <TexteNotes text={defauts} sources={parSource} />
         </div>
       }
     >
@@ -43,12 +89,18 @@ export function RollDefautsIcon({ secondChoix = false, text }: { secondChoix?: b
   )
 }
 
-/** Blue bubble: the roll's free-text observations. `onClick` makes it the
- *  edit affordance (Clients › Commandes); without it the icon only shows the
- *  text. Renders nothing when the roll has no observations. */
-export function RollObservationsIcon({ text, onClick }: { text?: string | null; onClick?: () => void }) {
-  const obs = (text ?? '').trim()
-  if (obs.length === 0) return null
+/** Blue bubble: the roll's free-text observations (fini: by author, `observationsFini`).
+ *  `onClick` makes it the edit affordance (Clients › Commandes); without it the
+ *  icon only shows the text. Renders nothing when the roll has no observations. */
+export function RollObservationsIcon({ text, sources, onClick }: {
+  text?: string | null
+  /** Several authors (a fini roll): each text under its label. */
+  sources?: readonly RollNoteSource[]
+  onClick?: () => void
+}) {
+  const parSource = sourcesNonVides(sources)
+  const obs = parSource.length > 0 ? '' : (text ?? '').trim()
+  if (obs.length === 0 && parSource.length === 0) return null
   return (
     <Tooltip
       side="left"
@@ -57,7 +109,7 @@ export function RollObservationsIcon({ text, onClick }: { text?: string | null; 
           <p className="text-xs font-semibold uppercase tracking-wide text-blue-700 whitespace-nowrap">
             Observations
           </p>
-          <p className="text-sm font-normal whitespace-pre-line">{obs}</p>
+          <TexteNotes text={obs} sources={parSource} />
         </div>
       }
     >

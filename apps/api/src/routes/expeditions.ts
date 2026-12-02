@@ -55,6 +55,7 @@
 //    (`unshipFiniRolls`): IDligne_expedition → 0 AND état 4 → 3, keeping the
 //    commande-line affectation. Guard: scripts/check-expedition-unship.ts.
 
+import { notesTricoteurParFini } from '../lib/notes-tricoteur.js'
 import { defautSummary, fetchDefectsByEcru } from './stock-ecru.js'
 import { Router, type Request, type Response, type Router as RouterType } from 'express'
 import { z } from 'zod'
@@ -294,6 +295,11 @@ interface RollLite {
   /** Where the roll sits (0 = the factory, « Malterre »): an avis leaves from one place (lib/lieu-expedition.ts). */
   idmagasin: number; magasin_nom: string | null
   observations: string | null; etat_label: string | null
+  /** Fini only: the dyer's report (observation_sst) and the knitter's notes on the source écru
+   *  (lib/notes-tricoteur.ts, #1424) — the drawer's tooltips sort them by who wrote them. */
+  observation_sst?: string | null
+  observations_tricoteur?: string | null
+  defauts_tricoteur?: string | null
   /** Fini: only « Validé » rolls ship (#1235). Écru carries no état → true. */
   expediable: boolean
 }
@@ -1132,19 +1138,20 @@ async function buildRollPayload(expId: number, ctx: LineCtx) {
     const avec = Number(avecRows[0]?.avec_teinture) || 0
     const [onRaw, dispoRaw] = await Promise.all([
       leId > 0
-        ? query<any>(`SELECT IDstock_fini, numero, lot, poids, metrage, IDColoris, IDmagasin, second_choix, observations, IDetat_stock_fini FROM stock_fini WHERE IDligne_expedition = ${leId} ORDER BY numero`)
+        ? query<any>(`SELECT IDstock_fini, numero, lot, poids, metrage, IDColoris, IDmagasin, second_choix, observations, observation_sst, IDetat_stock_fini FROM stock_fini WHERE IDligne_expedition = ${leId} ORDER BY numero`)
         : Promise.resolve([]),
       query<any>(
-        `SELECT IDstock_fini, numero, lot, poids, metrage, IDColoris, IDmagasin, second_choix, observations, IDetat_stock_fini ` +
+        `SELECT IDstock_fini, numero, lot, poids, metrage, IDColoris, IDmagasin, second_choix, observations, observation_sst, IDetat_stock_fini ` +
           `FROM stock_fini WHERE IDligne_commande_client = ${ctx.lcc} AND (IDligne_expedition IS NULL OR IDligne_expedition = 0) ORDER BY numero`,
       ),
     ])
-    const onFixed = await fixEncoding(onRaw, 'stock_fini', 'IDstock_fini', ['numero', 'lot', 'observations'])
-    const dispoFixed = await fixEncoding(dispoRaw, 'stock_fini', 'IDstock_fini', ['numero', 'lot', 'observations'])
+    const onFixed = await fixEncoding(onRaw, 'stock_fini', 'IDstock_fini', ['numero', 'lot', 'observations', 'observation_sst'])
+    const dispoFixed = await fixEncoding(dispoRaw, 'stock_fini', 'IDstock_fini', ['numero', 'lot', 'observations', 'observation_sst'])
     const all = [...onFixed, ...dispoFixed] as any[]
-    const [mag, col] = await Promise.all([
+    const [mag, col, notesTricoteur] = await Promise.all([
       resolveMagasinNames(all.map((r) => Number(r.IDmagasin))),
       resolveFiniColoris(all.map((r) => Number(r.IDColoris)), avec),
+      notesTricoteurParFini(all.map((r) => Number(r.IDstock_fini))),
     ])
     // Every roll here is of the line's reference (#1351: « Expédier dès la réception »).
     const desReception = (await refsExpedieesDesReception([ctx.refId])).has(ctx.refId)
@@ -1154,6 +1161,9 @@ async function buildRollPayload(expId: number, ctx: LineCtx) {
       coloris_reference: col.get(Number(r.IDColoris)) ?? null,
       idmagasin: Number(r.IDmagasin) || 0, magasin_nom: mag.get(Number(r.IDmagasin) || 0) ?? null,
       second_choix: Number(r.second_choix) || 0, observations: r.observations ?? null,
+      observation_sst: r.observation_sst ?? null,
+      observations_tricoteur: notesTricoteur.get(Number(r.IDstock_fini))?.observations_tricoteur ?? null,
+      defauts_tricoteur: notesTricoteur.get(Number(r.IDstock_fini))?.defauts_tricoteur ?? null,
       etat_label: ETAT_FINI_LABELS[Number(r.IDetat_stock_fini)] ?? null,
       expediable: isFiniExpediable(r.IDetat_stock_fini, desReception),
     })
