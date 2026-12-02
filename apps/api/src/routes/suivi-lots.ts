@@ -39,7 +39,7 @@ import type { Sql } from 'postgres'
 import { sendMail } from '../lib/gmail.js'
 import { getUserEmail } from '../lib/user-emails.js'
 import {
-  cleLot, depuisEtape, etapeLot, joursOuvresDepuis, lireCommandesEnnoblissement, prealableAttendu, prealablesDetail, relanceClientDue, relanceControleDue, urgenceLot, type Prealable, type EtapeLot, type LotFait, type SoumissionFait,
+  cleLot, depuisEtape, etapeLot, etatCommande, joursOuvresDepuis, lireCommandesEnnoblissement, prealableAttendu, prealablesDetail, relanceClientDue, relanceControleDue, urgenceLot, type Prealable, type EtapeLot, type LotFait, type SoumissionFait,
 } from '../lib/cycle-ennoblissement.js'
 import { enregistrerOkRamer, enregistrerRelanceClient, mailRelanceClient, type LotARelancer, type NatureSoumission } from '../lib/soumission-lot.js'
 import { enregistrerRelanceControle, mailRelanceEnnoblisseur, type LotControleARelancer } from '../lib/relance-controle.js'
@@ -165,6 +165,23 @@ async function etapeDuLot(id: number): Promise<EtapeDuLot | null> {
   const rows = await mpsPg()<{ cmd: number }[]>`SELECT COALESCE(idcommande_sous_traitant, 0) AS cmd FROM suivilot WHERE idsuivilot = ${id}`
   if (rows.length === 0) return null
   return (await etapesDesLots([{ id, cmd: Number(rows[0].cmd) }])).get(id) ?? null
+}
+
+/** The lot's dye order when it is left « À clôturer » (every lot validated, nothing at the dyer —
+ *  etatCommande, the step Sous-traitants › Ennoblissement shows): « Valider le lot » then ASKS whether to
+ *  close it (LIVA #1427, Isabelle). Never closes by itself; best-effort, the verdict is already recorded. */
+async function commandeACloturer(idsuivilot: number): Promise<number | null> {
+  try {
+    const [s] = await mpsPg()<{ cmd: number }[]>`
+      SELECT COALESCE(idcommande_sous_traitant, 0) AS cmd FROM suivilot WHERE idsuivilot = ${idsuivilot}`
+    const cmd = Number(s?.cmd) || 0
+    if (!(cmd > 0)) return null
+    const fait = (await lireCommandesEnnoblissement([cmd])).get(cmd)
+    return fait && etatCommande(fait).etape === 'a_cloturer' ? cmd : null
+  } catch (err) {
+    console.error(`Order step after validating suivilot=${idsuivilot} failed:`, err)
+    return null
+  }
 }
 
 /** Validated lots that still owe a client its rapport de contrôle: a client
@@ -1254,7 +1271,7 @@ suiviLotsRouter.post('/:id/etat', async (req: Request, res: Response) => {
       }
     }
 
-    res.json({ ok: true })
+    res.json({ ok: true, commande_a_cloturer: await commandeACloturer(id) })
   } catch (err) {
     console.error('Error changing suivi-lot état:', err)
     res.status(500).json({ error: 'Internal server error' })
@@ -1333,7 +1350,7 @@ suiviLotsRouter.post('/:id/valider-sans-controle', async (req: Request, res: Res
       const detail = nbSecond > 0 ? `${motif} · ${nbSecond} rouleau${nbSecond > 1 ? 'x' : ''} en 2e choix` : motif
       await noterLot({ idsuivilot: id, evenement: 'valide_sans_controle', detail, par, sql: t })
     })
-    res.json({ ok: true })
+    res.json({ ok: true, commande_a_cloturer: await commandeACloturer(id) })
   } catch (err) {
     console.error('Error validating suivi-lot without controls:', err)
     res.status(500).json({ error: 'Internal server error' })

@@ -74,6 +74,7 @@ import { BoiteTirellePicker, BoiteTirelleValeur } from '@/components/qualite/Boi
 import { MasterDetailLayout } from '@/components/layout/MasterDetailLayout'
 import { useAutoSelectFirst } from '@/hooks/useAutoSelectFirst'
 import { UnsavedChangesDialog } from '@/components/shared/UnsavedChangesDialog'
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { useUnsavedGuard } from '@/hooks/useUnsavedGuard'
 import { apiFetch, API_URL } from '@/lib/api'
 import { invalidateLotQualityCaches, invalidateStockCaches, STOCK_QUERY_FRESHNESS } from '@/lib/cache-sync'
@@ -514,18 +515,31 @@ export function QualiteSuiviLots() {
     },
   })
 
+  // Validating the last open lot of a dye order leaves it « À clôturer »: the API names that order and
+  // the screen asks whether to close it (LIVA #1427). Kept apart from the selection, which moves on
+  // once the validated lot leaves « En cours ».
+  const [commandeACloturer, setCommandeACloturer] = useState<number | null>(null)
+  const clotureMut = useMutation({
+    mutationFn: (id: number) =>
+      apiFetch(`/commandes-sous-traitant/${id}/etat`, { method: 'PUT', body: JSON.stringify({ est_soldee: 1 }) }),
+    onSuccess: () => { invalidateLotQualityCaches(queryClient); setCommandeACloturer(null) },
+  })
+  const proposerCloture = useCallback((r: { commande_a_cloturer?: number | null } | undefined) => {
+    if (r?.commande_a_cloturer) { clotureMut.reset(); setCommandeACloturer(r.commande_a_cloturer) }
+  }, [clotureMut])
+
   // Reprendre asks its motif first (RepriseMotifDialog): a reprise is recorded.
   const [repriseOpen, setRepriseOpen] = useState(false)
   const etatMut = useMutation({
     mutationFn: ({ etat, motif, nature }: { etat: Etat; motif?: string; nature?: 'rame' | 'teinture' }) =>
-      apiFetch(`/suivi-lots/${selectedId}/etat`, {
+      apiFetch<{ commande_a_cloturer?: number | null }>(`/suivi-lots/${selectedId}/etat`, {
         method: 'POST',
         body: JSON.stringify({ etat, motif, nature }),
       }),
     // Valider/Reprendre changes lot état and (on Reprendre) flags the lot's
     // rolls — both surface on Sous-traitants › Commandes, so refresh both
     // screens, not just this one.
-    onSuccess: () => { invalidateLotQualityCaches(queryClient); setRepriseOpen(false) },
+    onSuccess: (r) => { invalidateLotQualityCaches(queryClient); setRepriseOpen(false); proposerCloture(r) },
   })
 
   // The client's answer to the soumission waiting for it (LIVA #1304; coloris or
@@ -553,11 +567,12 @@ export function QualiteSuiviLots() {
   const [sansControleOpen, setSansControleOpen] = useState(false)
   const sansControleMut = useMutation({
     mutationFn: (p: SansControlePayload) =>
-      apiFetch(`/suivi-lots/${selectedId}/valider-sans-controle`, { method: 'POST', body: JSON.stringify(p) }),
-    onSuccess: () => {
+      apiFetch<{ commande_a_cloturer?: number | null }>(`/suivi-lots/${selectedId}/valider-sans-controle`, { method: 'POST', body: JSON.stringify(p) }),
+    onSuccess: (r) => {
       invalidateLotQualityCaches(queryClient)
       invalidateStockCaches(queryClient)
       setSansControleOpen(false)
+      proposerCloture(r)
     },
   })
   const onGeste = useCallback((g: GesteLot) => {
@@ -806,6 +821,19 @@ export function QualiteSuiviLots() {
           onClose={() => setTableauOpen(false)}
         />
       )}
+
+      <ConfirmDialog
+        open={commandeACloturer !== null}
+        variant="default"
+        title={`Clôturer la commande ${commandeACloturer ?? ''}`}
+        description="Tous ses lots sont validés."
+        confirmLabel="Clôturer"
+        cancelLabel="Plus tard"
+        isPending={clotureMut.isPending}
+        error={clotureMut.error instanceof Error ? clotureMut.error.message : null}
+        onCancel={() => setCommandeACloturer(null)}
+        onConfirm={() => { if (commandeACloturer !== null) clotureMut.mutate(commandeACloturer) }}
+      />
 
       <RepriseMotifDialog
         open={repriseOpen}
