@@ -1257,7 +1257,124 @@ export async function transportDuBon(idbon: number, sql: Sql = mpsPg()): Promise
   return { idenvoi: Number(lien.idenvoi), statut, verrouille: statut !== 'en_preparation' && statut !== 'pret_a_partir' }
 }
 
-export const BON_VERROUILLE = 'L’enlèvement de ce bon a été demandé au transporteur (Expe) : il ne peut plus être modifié. Voyez avec la personne qui suit les transports.'
+// Where a bon stands, for Transferts › Rouleaux (Vincent 2026-12-02): ETM shows
+// what Expe knows, in two lists « En cours » / « Terminés », and does nothing
+// about it — no gesture, no red: the transports are followed in Expe.
+
+/** The step of the bon's transport, or « à faire partir » while no transport
+ *  carries it (Expe's first screen). */
+export type EtatBon = 'a_faire_partir' | StatutTransport
+export type ListeBons = 'en_cours' | 'termines'
+
+export interface SuiviBon {
+  etat: EtatBon
+  /** Its transport in Expe, null while « à faire partir ». */
+  idenvoi: number | null
+  /** A pickup was asked: the bon can no longer change. */
+  verrouille: boolean
+  /** 'YYYY-MM-DD', the day its transport was made in Expe. */
+  cree_le: string | null
+  /** Counted in Expe once the load is ready; null until then. */
+  nb_racks: number | null
+  /** 'YYYY-MM-DD', the carrier's own dates; null until typed in Expe. */
+  enlevement_prevu: string | null
+  livraison_prevue: string | null
+  /** 'YYYY-MM-DD': the day the pickup was asked, then the day a person
+   *  declared it gone / delivered. */
+  demande_le: string | null
+  parti_le: string | null
+  livre_le: string | null
+}
+
+/** null = a bon from before Expe followed the transports: nothing is known
+ *  of its trip, and nothing ever will. */
+export function etatBon(b: { date: string | null; statut: StatutTransport | null }): EtatBon | null {
+  if (b.statut) return b.statut
+  return b.date != null && b.date.slice(0, 10) >= TRANSPORTS_DEPUIS ? 'a_faire_partir' : null
+}
+
+/** « En cours » until the delivery is declared, as Expe's own two lists; a
+ *  bon from before Expe is done. */
+export function listeBon(etat: EtatBon | null): ListeBons {
+  return etat === null || etat === 'livre' ? 'termines' : 'en_cours'
+}
+
+export function suiviBon(b: {
+  date: string | null
+  idenvoi: number | null
+  cree_le: string | null
+  nb_racks: number | null
+  enlevement_prevu: string | null
+  livraison_prevue: string | null
+  faits: readonly Pick<Fait, 'type' | 'date'>[]
+}): SuiviBon | null {
+  const dansUnTransport = b.idenvoi != null
+  const statut = dansUnTransport ? statutTransport(b) : null
+  const etat = etatBon({ date: b.date, statut })
+  if (!etat) return null
+  return {
+    etat,
+    idenvoi: b.idenvoi,
+    verrouille: statut !== null && statut !== 'en_preparation' && statut !== 'pret_a_partir',
+    cree_le: dansUnTransport ? b.cree_le : null,
+    nb_racks: dansUnTransport && b.nb_racks != null && b.nb_racks > 0 ? Number(b.nb_racks) : null,
+    enlevement_prevu: dansUnTransport ? b.enlevement_prevu : null,
+    livraison_prevue: dansUnTransport ? b.livraison_prevue : null,
+    demande_le: dernier(b.faits, 'enlevement_demande')?.date ?? null,
+    parti_le: dernier(b.faits, 'parti')?.date ?? null,
+    livre_le: dernier(b.faits, 'livre')?.date ?? null,
+  }
+}
+
+/** Where each of these roll bons stands; a bon from before Expe has no entry. */
+export async function suiviDesBons(ids: readonly number[], sql: Sql = mpsPg()): Promise<Map<number, SuiviBon>> {
+  const suivis = new Map<number, SuiviBon>()
+  if (ids.length === 0) return suivis
+  const bons = await sql<{
+    id: number; date: string | null; idenvoi: number | null; cree_le: string | null; nb_racks: number | null
+    enlevement_prevu: string | null; livraison_prevue: string | null
+  }[]>`
+    SELECT b.idbon_transfert AS id, b.date::text AS date, ed.idenvoi, e.nb_racks,
+           to_char(e.cree_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS cree_le,
+           e.enlevement_prevu::text AS enlevement_prevu, e.livraison_prevue::text AS livraison_prevue
+      FROM bon_transfert b
+      LEFT JOIN envoi_document ed ON ed.type_doc = 'bon_transfert' AND ed.iddocument = b.idbon_transfert
+      LEFT JOIN envoi e ON e.id = ed.idenvoi
+     WHERE b.idbon_transfert IN ${sql([...ids])}`
+  const envois = [...new Set(bons.flatMap((b) => (b.idenvoi != null ? [Number(b.idenvoi)] : [])))]
+  const faits = envois.length === 0 ? [] : await sql<{ idenvoi: number; type: TypeFait; date: string }[]>`
+    SELECT idenvoi, type, date_fait::text AS date FROM envoi_evenement
+     WHERE idenvoi IN ${sql(envois)} AND annule_le IS NULL ORDER BY cree_le, id`
+  for (const b of bons) {
+    const idenvoi = b.idenvoi != null ? Number(b.idenvoi) : null
+    const suivi = suiviBon({
+      date: b.date, idenvoi, cree_le: b.cree_le, nb_racks: b.nb_racks,
+      enlevement_prevu: b.enlevement_prevu, livraison_prevue: b.livraison_prevue,
+      faits: idenvoi === null ? [] : faits.filter((f) => Number(f.idenvoi) === idenvoi),
+    })
+    if (suivi) suivis.set(Number(b.id), suivi)
+  }
+  return suivis
+}
+
+/** The roll bons of the list « En cours », newest first. ⚠️ The SQL twin of
+ *  `listeBon(etatBon(…))`: « à faire partir » is `listerAFairePartir`'s own
+ *  filter, « not delivered » the first line of `statutTransport`. Change them
+ *  together. */
+export async function bonsEnCours(sql: Sql = mpsPg()): Promise<number[]> {
+  const rows = await sql<{ id: number }[]>`
+    SELECT b.idbon_transfert AS id
+      FROM bon_transfert b
+      LEFT JOIN envoi_document ed ON ed.type_doc = 'bon_transfert' AND ed.iddocument = b.idbon_transfert
+     WHERE b.type_matiere = 1
+       AND CASE WHEN ed.idenvoi IS NULL THEN b.date >= ${TRANSPORTS_DEPUIS}::date
+                ELSE NOT EXISTS (SELECT 1 FROM envoi_evenement v
+                                  WHERE v.idenvoi = ed.idenvoi AND v.type = 'livre' AND v.annule_le IS NULL) END
+     ORDER BY b.idbon_transfert DESC`
+  return rows.map((r) => Number(r.id))
+}
+
+export const BON_VERROUILLE ='L’enlèvement de ce bon a été demandé au transporteur (Expe) : il ne peut plus être modifié. Voyez avec la personne qui suit les transports.'
 
 /** A bon deleted in ETM leaves its transport; a transport left without a
  *  document disappears with it. Only for a bon that is not locked. */

@@ -51,7 +51,7 @@ import { getUserEmail } from '../lib/user-emails.js'
 import { userHasPermission } from '../lib/permissions.js'
 import { isEffectiveAdmin } from '../lib/auth.js'
 import type { PermissionKey } from '../lib/permission-keys.js'
-import { BON_VERROUILLE, oublierBon, transportDuBon } from '../lib/expe-transport.js'
+import { BON_VERROUILLE, bonsEnCours, oublierBon, suiviDesBons, transportDuBon, type SuiviBon } from '../lib/expe-transport.js'
 
 export const transfertsRouter: RouterType = Router()
 
@@ -591,9 +591,24 @@ transfertsRouter.get('/', async (req: Request, res: Response) => {
     const beforeRaw = parseInt(String(req.query.before ?? ''), 10)
     const beforeSql = !q && !isNaN(beforeRaw) && beforeRaw > 0 ? ` AND IDbon_transfert < ${beforeRaw}` : ''
 
+    // Rolls only: « En cours » (still to leave or on their way, as Expe
+    // follows them) or « Terminés » (delivered, or from before Expe). Without
+    // `liste`, every bon. A transfer of yarn is never in a transport.
+    const liste = kind === 'rouleaux' && (req.query.liste === 'en_cours' || req.query.liste === 'termines') ? req.query.liste : null
+    let listeSql = ''
+    if (liste) {
+      const enCours = await bonsEnCours()
+      if (liste === 'en_cours') {
+        if (enCours.length === 0) { res.json([]); return }
+        listeSql = ` AND IDbon_transfert IN (${enCours.join(',')})`
+      } else if (enCours.length > 0) {
+        listeSql = ` AND IDbon_transfert NOT IN (${enCours.join(',')})`
+      }
+    }
+
     const heads = await query<any>(
       `SELECT TOP ${fetchCap} IDbon_transfert, IDmagasin_source, IDmagasin_destination, IDtransporteur, DATE AS dtransfert ` +
-        `FROM bon_transfert WHERE type_matiere = ${TYPE_MATIERE[kind]}${beforeSql} ORDER BY IDbon_transfert DESC`,
+        `FROM bon_transfert WHERE type_matiere = ${TYPE_MATIERE[kind]}${beforeSql}${listeSql} ORDER BY IDbon_transfert DESC`,
     )
     const ids = heads.map((h: any) => Number(h.IDbon_transfert)).filter(Boolean)
 
@@ -622,6 +637,7 @@ transfertsRouter.get('/', async (req: Request, res: Response) => {
         transporteur_nom: transNames.get(Number(h.IDtransporteur)) ?? '',
         date: h.dtransfert ?? null,
         nb_pieces: countMap.get(id) ?? 0,
+        suivi: null as SuiviBon | null,
       }
     })
     if (q) {
@@ -630,7 +646,13 @@ transfertsRouter.get('/', async (req: Request, res: Response) => {
         String(r.id).includes(q) || norm(r.source_nom).includes(nq) || norm(r.destination_nom).includes(nq) || norm(r.transporteur_nom).includes(nq),
       )
     }
-    res.json(result.slice(0, limit))
+    result = result.slice(0, limit)
+    // Where each bon stands in Expe (null: yarn, or a bon from before Expe).
+    if (kind === 'rouleaux') {
+      const suivis = await suiviDesBons(result.map((r) => r.id))
+      for (const r of result) r.suivi = suivis.get(r.id) ?? null
+    }
+    res.json(result)
   } catch (err) {
     console.error('Error fetching transferts:', err)
     res.status(500).json({ error: 'Internal server error' })
@@ -650,17 +672,20 @@ transfertsRouter.get('/:kind/:id', async (req: Request, res: Response) => {
     const h = await loadBonHead(kind, id)
     if (!h) { res.status(404).json({ error: 'Bon de transfert introuvable' }); return }
 
-    const [sstNames, transNames, adr, lines, transport] = await Promise.all([
+    const [sstNames, transNames, adr, lines, suivis] = await Promise.all([
       resolveSstNames([h.IDmagasin_source, h.IDmagasin_destination]),
       resolveTransporteurNames([h.IDtransporteur]),
       loadAdresse(h.IDadresse_destination),
       loadLines(kind, id),
-      // The transport Expe put the bon in, and whether it locks the bon.
-      kind === 'rouleaux' ? transportDuBon(id) : Promise.resolve(null),
+      // Where the bon stands in Expe, and whether its transport locks it.
+      kind === 'rouleaux' ? suiviDesBons([id]) : Promise.resolve(new Map<number, SuiviBon>()),
     ])
+    const suivi = suivis.get(id) ?? null
 
     res.json({
-      transport,
+      suivi,
+      // Read by the screens loaded before « suivi » existed (2026-12-02).
+      transport: suivi?.idenvoi != null ? { idenvoi: suivi.idenvoi, statut: suivi.etat, verrouille: suivi.verrouille } : null,
       id, kind,
       IDmagasin_source: h.IDmagasin_source,
       source_nom: magasinNom(h.IDmagasin_source, sstNames),

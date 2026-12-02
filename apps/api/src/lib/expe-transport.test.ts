@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   POIDS_RACK_VIDE_KG, actionTransport, blocage, cleTrajet, lireCreation, lireFait, lireModifTransport, placesAuSol, poidsBrut,
   changementsTransport, journalDe, statutTransport, transportDe, type DocLu, type EtatModifiable, type Fait, type TypeFait,
+  TRANSPORTS_DEPUIS, etatBon, listeBon, suiviBon,
 } from './expe-transport.js'
 
 const fait = (type: TypeFait, date = '2026-11-26'): Pick<Fait, 'type' | 'date'> => ({ type, date })
@@ -245,5 +246,40 @@ describe('journalDe', () => {
     const t = transportDe(e, [doc()], [brut({ annule_le: '2026-11-30 16:00:00' })], '2026-11-30')
     expect(t.statut).toBe('pret_a_partir')
     expect(t.journal.length).toBe(3)
+  })
+})
+
+describe('where a bon stands in ETM', () => {
+  const bon = { date: '2026-12-01', idenvoi: 1, cree_le: '2026-12-01', nb_racks: 1, enlevement_prevu: '2026-12-02', livraison_prevue: '2026-12-04' }
+  const rien = { cree_le: null, nb_racks: null, enlevement_prevu: null, livraison_prevue: null, demande_le: null, parti_le: null, livre_le: null }
+  it('is « à faire partir » while no transport carries it', () => {
+    expect(etatBon({ date: TRANSPORTS_DEPUIS, statut: null })).toBe('a_faire_partir')
+    expect(suiviBon({ ...bon, idenvoi: null, cree_le: null, nb_racks: null, enlevement_prevu: null, livraison_prevue: null, faits: [] }))
+      .toEqual({ etat: 'a_faire_partir', idenvoi: null, verrouille: false, ...rien })
+  })
+  it('knows nothing of a bon from before Expe', () => {
+    expect(etatBon({ date: '2026-11-27', statut: null })).toBeNull()
+    expect(etatBon({ date: null, statut: null })).toBeNull()
+    expect(suiviBon({ ...bon, date: '2026-11-27', idenvoi: null, faits: [] })).toBeNull()
+  })
+  it('follows its transport, whatever its date', () => {
+    expect(etatBon({ date: '2026-11-27', statut: 'en_transit' })).toBe('en_transit')
+    // Bon 4519 on 2026-12-02: asked on the 1st, gone on the 2nd.
+    expect(suiviBon({ ...bon, faits: [fait('enlevement_demande', '2026-12-01'), fait('parti', '2026-12-02')] })).toEqual({
+      etat: 'en_transit', idenvoi: 1, verrouille: true, cree_le: '2026-12-01', nb_racks: 1,
+      enlevement_prevu: '2026-12-02', livraison_prevue: '2026-12-04', demande_le: '2026-12-01', parti_le: '2026-12-02', livre_le: null,
+    })
+  })
+  it('locks the bon from the pickup request on', () => {
+    expect(suiviBon({ ...bon, nb_racks: null, faits: [] })?.verrouille).toBe(false)
+    expect(suiviBon({ ...bon, faits: [] })?.verrouille).toBe(false)
+    expect(suiviBon({ ...bon, faits: [fait('enlevement_demande')] })?.verrouille).toBe(true)
+  })
+  it('is « en cours » until delivered; a bon from before Expe is done', () => {
+    expect(listeBon('a_faire_partir')).toBe('en_cours')
+    expect(listeBon('en_preparation')).toBe('en_cours')
+    expect(listeBon('en_transit')).toBe('en_cours')
+    expect(listeBon('livre')).toBe('termines')
+    expect(listeBon(null)).toBe('termines')
   })
 })

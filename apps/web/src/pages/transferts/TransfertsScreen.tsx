@@ -53,7 +53,8 @@ import { ClientReservationBadge } from '@/components/stock/ClientReservationBadg
 import { formatHfsqlDate, hfsqlDateToInput, inputDateToHfsql } from '@/lib/dates'
 import { fmtNum } from '@/lib/format'
 import { apiFetch, API_URL } from '@/lib/api'
-import { invalidateStockCaches } from '@/lib/cache-sync'
+import { invalidateStockCaches, STOCK_QUERY_FRESHNESS } from '@/lib/cache-sync'
+import { LISTES_TRANSFERTS, ProchainesEtapesBon, SuiviBonPill, type ListeTransferts, type SuiviBon } from '@/lib/suivi-transfert'
 import { clickSelection, pruneSelection, queuedSummary } from '@/lib/transfert-picker'
 import { useHasPermission } from '@/contexts/PermissionsContext'
 
@@ -73,6 +74,9 @@ interface TransfertListRow {
   transporteur_nom: string
   date: string | null
   nb_pieces: number
+  /** Where the bon stands in Expe (rolls only); null for a bon from before
+   *  Expe followed the transports. */
+  suivi?: SuiviBon | null
 }
 
 interface AdresseLite {
@@ -144,10 +148,10 @@ interface TransfertDetail {
   date: string | null
   commentaire: string | null
   lines: TransfertLine[]
-  /** The transport Expe put the bon in (rolls only), null when none. Once its
-   *  pickup was asked to the carrier the bon no longer changes: the API
-   *  refuses every write (409 `transport_demande`). */
-  transport?: { idenvoi: number; statut: string; verrouille: boolean } | null
+  /** Where the bon stands in Expe (rolls only), null for a bon from before
+   *  Expe. Once its pickup was asked to the carrier (`verrouille`) the bon no
+   *  longer changes: the API refuses every write (409 `transport_demande`). */
+  suivi?: SuiviBon | null
 }
 
 interface AvailableRoll {
@@ -363,6 +367,11 @@ export function TransfertsScreen({ kind }: { kind: TransfertKind }) {
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
+  // Rolls: « En cours » (to leave or on their way, as Expe follows them),
+  // « Terminés » (delivered, or from before Expe) or every bon. A transfer of
+  // yarn is never in a transport: its list has no such split.
+  const [liste, setListe] = useState<ListeTransferts>('en_cours')
+  const listeKey = kind === 'rouleaux' ? liste : 'tous'
   const [isEditing, setIsEditing] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
   const [autoEditForId, setAutoEditForId] = useState<number | null>(null)
@@ -393,6 +402,7 @@ export function TransfertsScreen({ kind }: { kind: TransfertKind }) {
     setSelectedId(null)
     setSearchQuery('')
     setDebouncedQuery('')
+    setListe('en_cours')
     setIsEditing(false)
     setPickerOpen(false)
   }, [kind])
@@ -401,9 +411,12 @@ export function TransfertsScreen({ kind }: { kind: TransfertKind }) {
     data: rowPages, isLoading, isError, error, isFetching,
     fetchNextPage, hasNextPage, isFetchingNextPage,
   } = useInfiniteQuery({
-    queryKey: ['transferts', kind, debouncedQuery],
+    queryKey: ['transferts', kind, listeKey, debouncedQuery],
     queryFn: ({ pageParam }): Promise<TransfertListRow[]> =>
-      apiFetch(`/transferts?kind=${kind}&q=${encodeURIComponent(debouncedQuery)}&limit=${LIST_PAGE_SIZE}${pageParam ? `&before=${pageParam}` : ''}`),
+      apiFetch(`/transferts?kind=${kind}${listeKey !== 'tous' ? `&liste=${listeKey}` : ''}&q=${encodeURIComponent(debouncedQuery)}&limit=${LIST_PAGE_SIZE}${pageParam ? `&before=${pageParam}` : ''}`),
+    // The state of a bon is written in Expe, by someone else: never serve the
+    // 5-minute cache for it.
+    ...STOCK_QUERY_FRESHNESS,
     initialPageParam: 0,
     getNextPageParam: (lastPage: TransfertListRow[]) =>
       debouncedQuery || lastPage.length < LIST_PAGE_SIZE ? undefined : lastPage[lastPage.length - 1].id,
@@ -413,9 +426,10 @@ export function TransfertsScreen({ kind }: { kind: TransfertKind }) {
     queryKey: ['transfert', kind, selectedId],
     queryFn: () => apiFetch(`/transferts/${kind}/${selectedId}`),
     enabled: selectedId !== null,
+    ...STOCK_QUERY_FRESHNESS,
   })
   // Expe asked the carrier to pick this bon up: read-only from then on.
-  const verrouille = detail?.transport?.verrouille === true
+  const verrouille = detail?.suivi?.verrouille === true
 
   const invalidateAll = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ['transferts'] })
@@ -507,7 +521,7 @@ export function TransfertsScreen({ kind }: { kind: TransfertKind }) {
     mutationFn: (id: number) => apiFetch(`/transferts/${kind}/${id}`, { method: 'DELETE' }),
     onSuccess: (_data, deletedId) => {
       // Infinite query: the cache entry is { pages, pageParams }, not a flat array.
-      const cached = queryClient.getQueryData<{ pages: TransfertListRow[][] }>(['transferts', kind, debouncedQuery])
+      const cached = queryClient.getQueryData<{ pages: TransfertListRow[][] }>(['transferts', kind, listeKey, debouncedQuery])
       const remaining = (cached?.pages ?? []).flat().filter((r) => r.id !== deletedId)
       queryClient.invalidateQueries({ queryKey: ['transferts'] })
       // Deleting a bon sends every piece it held back to the source magasin.
@@ -536,6 +550,10 @@ export function TransfertsScreen({ kind }: { kind: TransfertKind }) {
     guard.guardAction(() => { setIsEditing(false); setPickerOpen(false); setSelectedId(id) })
   }, [guard])
 
+  const handleListe = useCallback((l: ListeTransferts) => {
+    guard.guardAction(() => { setIsEditing(false); setPickerOpen(false); setListe(l) })
+  }, [guard])
+
   const list = useMemo(() => (rowPages?.pages ?? []).flat(), [rowPages])
 
   useAutoSelectFirst({
@@ -562,6 +580,8 @@ export function TransfertsScreen({ kind }: { kind: TransfertKind }) {
             onSelect={handleSelect}
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
+            liste={liste}
+            onListeChange={handleListe}
             onNew={() => setCreateOpen(true)}
             canManage={canManage}
             isEditing={isEditing}
@@ -628,6 +648,8 @@ export function TransfertsScreen({ kind }: { kind: TransfertKind }) {
         onCreated={(newId) => {
           setCreateOpen(false)
           queryClient.invalidateQueries({ queryKey: ['transferts'] })
+          // A new bon is « à faire partir »: it lives in « En cours ».
+          setListe('en_cours')
           setSelectedId(newId)
           setAutoEditForId(newId)
         }}
@@ -665,6 +687,7 @@ function TransfertListPanel({
   kind, rows, isLoading, isError, error,
   selectedId, onSelect,
   searchQuery, onSearchChange,
+  liste, onListeChange,
   onNew, canManage, isEditing,
   hasMore, onLoadMore, isLoadingMore,
 }: {
@@ -677,6 +700,8 @@ function TransfertListPanel({
   onSelect: (id: number) => void
   searchQuery: string
   onSearchChange: (q: string) => void
+  liste: ListeTransferts
+  onListeChange: (l: ListeTransferts) => void
   onNew: () => void
   canManage: boolean
   isEditing: boolean
@@ -684,9 +709,10 @@ function TransfertListPanel({
   onLoadMore: () => void
   isLoadingMore: boolean
 }) {
+  const avecListes = kind === 'rouleaux'
   return (
     <div className="flex flex-col h-full rounded-lg border shadow-sm bg-zinc-100/80">
-      <div className="p-3 border-b rounded-t-lg bg-zinc-200/50">
+      <div className="p-3 border-b rounded-t-lg bg-zinc-200/50 space-y-2">
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <input
@@ -698,6 +724,25 @@ function TransfertListPanel({
             className="w-full h-9 pl-9 pr-3 text-sm rounded-md border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring"
           />
         </div>
+        {avecListes && (
+          <div className="flex flex-wrap gap-1">
+            {LISTES_TRANSFERTS.map((l) => (
+              <button
+                key={l.key}
+                type="button"
+                onClick={() => onListeChange(l.key)}
+                className={cn(
+                  'px-2 py-1 text-xs rounded-md transition-colors flex-grow basis-[calc(33.333%-0.25rem)]',
+                  liste === l.key
+                    ? 'bg-accent text-accent-foreground shadow-sm font-medium'
+                    : 'text-muted-foreground hover:bg-accent/10',
+                )}
+              >
+                {l.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="flex-1 overflow-auto p-3 space-y-2 scrollbar-transparent">
@@ -711,7 +756,7 @@ function TransfertListPanel({
         ) : rows.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-8 text-muted-foreground">
             <Truck className="h-12 w-12 mb-3 opacity-50" />
-            <p className="text-sm">Aucun transfert</p>
+            <p className="text-sm">{avecListes ? LISTES_TRANSFERTS.find((l) => l.key === liste)?.vide : 'Aucun transfert'}</p>
           </div>
         ) : (<>
           {rows.map((row) => {
@@ -728,6 +773,7 @@ function TransfertListPanel({
                 <div className="flex items-center gap-2">
                   <Truck className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
                   <span className="font-medium text-sm">N° {row.id}</span>
+                  {row.suivi && <SuiviBonPill suivi={row.suivi} />}
                   {row.date && <span className="ml-auto text-[11px] text-muted-foreground">{formatHfsqlDate(row.date)}</span>}
                 </div>
                 <div className="flex items-center gap-1.5 mt-1 text-xs text-muted-foreground min-w-0">
@@ -808,17 +854,7 @@ function DetailHeader({
               </h1>
               <div className="flex items-center gap-2 flex-shrink-0">
                 {transfert?.date && <Badge variant="secondary" className="text-xs">{formatHfsqlDate(transfert.date)}</Badge>}
-                {transfert?.transport && (
-                  <Badge
-                    variant="secondary"
-                    className="text-xs gap-1"
-                    title={transfert.transport.verrouille
-                      ? 'L’enlèvement de ce bon a été demandé au transporteur dans Expe : il ne peut plus être modifié.'
-                      : 'Ce bon est dans un transport en préparation dans Expe. Il reste modifiable tant que l’enlèvement n’est pas demandé.'}
-                  >
-                    <Truck className="h-3 w-3" />{transfert.transport.verrouille ? 'Enlèvement demandé' : 'Transport en préparation'}
-                  </Badge>
-                )}
+                {transfert?.suivi && <SuiviBonPill suivi={transfert.suivi} size="md" />}
                 {isEditing && (
                   <Badge className="bg-accent text-accent-foreground gap-1 shadow-sm"><Pencil className="h-3 w-3" />Mode edition</Badge>
                 )}
@@ -941,6 +977,8 @@ function LinesSection({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col">
+      {/* Where the bon stands in Expe, always in sight above its pieces. */}
+      {transfert.suivi && <ProchainesEtapesBon suivi={transfert.suivi} className="flex-shrink-0 mx-1 mt-1 mb-2" />}
       <div className={cn('flex-1 min-h-0 overflow-auto p-1 scrollbar-transparent', kind === 'rouleaux' ? 'space-y-3' : 'space-y-2')}>
         {lines.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
