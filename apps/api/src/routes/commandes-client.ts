@@ -2966,6 +2966,8 @@ interface ClientLineContext {
   kind: 'ecru' | 'fini' | 'none'
   refId: number
   coloriId: number
+  /** The line waits for its étude coloris (lib/reservation-teinture.ts). */
+  enEtude?: boolean
   unite: number
   quantite: number
 }
@@ -2973,7 +2975,7 @@ interface ClientLineContext {
 async function loadClientLineContext(commandeId: number, ligneId: number): Promise<ClientLineContext | null> {
   // IDcolori is lowercase on ligne_commande_client (not IDColoris); TYPE is reserved.
   const rows = await query<any>(
-    `SELECT IDcommande_client, TYPE AS type_kind, IDreference, IDcolori, unite, quantite
+    `SELECT IDcommande_client, TYPE AS type_kind, IDreference, IDcolori, IDetude_col AS etude_id, unite, quantite
      FROM ligne_commande_client WHERE IDligne_commande_client = ${ligneId}`,
   )
   if (rows.length === 0) return null
@@ -2987,6 +2989,7 @@ async function loadClientLineContext(commandeId: number, ligneId: number): Promi
     kind: lineStockKind(typeKind),
     refId: Number(l.IDreference) || 0,
     coloriId: Number(l.IDcolori) || 0,
+    enEtude: (Number(l.etude_id) || 0) > 0,
     unite: Number(l.unite) || 0,
     quantite: Number(l.quantite) || 0,
   }
@@ -3982,7 +3985,7 @@ commandesClientRouter.put('/:id/lignes/:ligneId/supply/ennoblissement/:sstLineId
         `SELECT IDreference, IDColoris FROM ligne_commande_sous_traitant WHERE IDligne_commande_sous_traitant = ${sstLineId}`,
       )
       const dye = { ref: Number(dyeRows[0]?.IDreference) || 0, coloris: Number(dyeRows[0]?.IDColoris) || 0 }
-      if (!reservationFitsDyeLine({ type: ctx.typeKind, ref: ctx.refId, coloris: ctx.coloriId }, dye)) {
+      if (!reservationFitsDyeLine({ type: ctx.typeKind, ref: ctx.refId, coloris: ctx.coloriId, enEtude: ctx.enEtude }, dye)) {
         res.status(409).json({ error: RESERVATION_MISFIT_ERROR, message: 'Cette commande d’ennoblissement teint une autre référence ou un autre coloris que la ligne.' })
         return
       }
@@ -4343,7 +4346,7 @@ commandesClientRouter.put('/:id/lignes/:ligneId/matiere/ecru', async (req: Reque
       const lcc = Number(x.IDligne_commande_client) || 0
       if (lcc !== 0 && lcc !== ligneId) return refus('piece_reservee', `La pièce ${nom} est réservée à une autre ligne.`)
       const dye = dyeKey.get(Number(x.IDref_commande_affectation) || 0)
-      if (dye && !reservationFitsDyeLine({ type: ctx.typeKind, ref: ctx.refId, coloris: ctx.coloriId }, dye)) {
+      if (dye && !reservationFitsDyeLine({ type: ctx.typeKind, ref: ctx.refId, coloris: ctx.coloriId, enEtude: ctx.enEtude }, dye)) {
         return refus(RESERVATION_MISFIT_ERROR, `La pièce ${nom} est sur une commande d’ennoblissement d’une autre référence ou d’un autre coloris.`)
       }
     }
@@ -4849,7 +4852,7 @@ async function autresLignesTricot(p: {
   if (ids.length === 0) return []
   // IDcolori is lowercase on ligne_commande_client (not IDColoris); TYPE is reserved.
   const lines = await query<any>(
-    `SELECT IDligne_commande_client AS lid, IDcommande_client AS cid, TYPE AS type_kind, IDreference, IDcolori, unite, quantite, date_livraison AS dl
+    `SELECT IDligne_commande_client AS lid, IDcommande_client AS cid, TYPE AS type_kind, IDreference, IDcolori, IDetude_col AS etude_id, unite, quantite, date_livraison AS dl
        FROM ligne_commande_client WHERE IDligne_commande_client IN (${ids.join(',')})`,
   )
   const coloris0 = p.ecruColoris[0] ?? 0
@@ -4858,7 +4861,8 @@ async function autresLignesTricot(p: {
     const typeKind = Number(l.type_kind) || 0
     const ctx: ClientLineContext = {
       commandeId: Number(l.cid) || 0, ligneId: Number(l.lid) || 0, typeKind, kind: lineStockKind(typeKind),
-      refId: Number(l.IDreference) || 0, coloriId: Number(l.IDcolori) || 0, unite: Number(l.unite) || 0, quantite: Number(l.quantite) || 0,
+      refId: Number(l.IDreference) || 0, coloriId: Number(l.IDcolori) || 0, enEtude: (Number(l.etude_id) || 0) > 0,
+      unite: Number(l.unite) || 0, quantite: Number(l.quantite) || 0,
     }
     if (ctx.kind === 'none') continue
     const e = await resolveTricoEcru(ctx)

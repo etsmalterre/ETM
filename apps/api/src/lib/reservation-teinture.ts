@@ -34,15 +34,22 @@ export interface ClientLineKey {
   ref: number
   /** ligne_commande_client.IDcolori */
   coloris: number
+  /** The line waits for its étude coloris (IDetude_col > 0): it has no
+   *  coloris YET, which is not « any coloris ». */
+  enEtude?: boolean
 }
 
 /** A reservation fits the dyer line when it is a fini line of the same
  *  reference and coloris. A 0 coloris on either side (old lines, before
- *  #1215 made it mandatory) does not decide. */
+ *  #1215 made it mandatory) does not decide — except on a client line waiting
+ *  for its étude coloris: its coloris is not chosen, so no dyed coloris is its
+ *  own (order 3938, 2026-12-02: piece 3578/62 reserved to the line in étude
+ *  went onto the Indigo dyer line and showed on no client line). */
 export function reservationFitsDyeLine(client: ClientLineKey, dye: DyeLineKey): boolean {
   if (client.type !== 2) return false
   if (client.ref !== dye.ref) return false
-  return client.coloris === dye.coloris || client.coloris === 0 || dye.coloris === 0
+  if (client.coloris === dye.coloris || dye.coloris === 0) return true
+  return client.coloris === 0 && !client.enEtude
 }
 
 export interface ReservationMisfit {
@@ -79,7 +86,7 @@ export async function loadClientLineKeys(lineIds: readonly number[]): Promise<Ma
   if (list.length === 0) return out
   // TYPE is a reserved word — always aliased.
   const rows = await query<Record<string, unknown>>(
-    `SELECT IDligne_commande_client, IDcommande_client, TYPE AS type_kind, IDreference, IDcolori
+    `SELECT IDligne_commande_client, IDcommande_client, TYPE AS type_kind, IDreference, IDcolori, IDetude_col AS etude_id
        FROM ligne_commande_client WHERE IDligne_commande_client IN (${list.join(',')})`,
   )
   const cmdIds = [...new Set(rows.map((r) => Number(r.IDcommande_client) || 0).filter((x) => x > 0))]
@@ -97,6 +104,7 @@ export async function loadClientLineKeys(lineIds: readonly number[]): Promise<Ma
       type: Number(r.type_kind) || 0,
       ref: Number(r.IDreference) || 0,
       coloris: Number(r.IDcolori) || 0,
+      enEtude: (Number(r.etude_id) || 0) > 0,
       commandeNumero: numByCmd.get(Number(r.IDcommande_client) || 0) ?? '?',
     })
   }

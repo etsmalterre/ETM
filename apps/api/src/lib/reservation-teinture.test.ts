@@ -56,6 +56,10 @@ describe('reservationFitsDyeLine', () => {
     expect(reservationFitsDyeLine({ type: 2, ref: 1744, coloris: 0 }, NOIR)).toBe(true)
     expect(reservationFitsDyeLine({ type: 2, ref: 1744, coloris: 5242 }, { ref: 1744, coloris: 0 })).toBe(true)
   })
+  it('refuses a line waiting for its étude coloris under a dyed coloris (order 3938, piece 3578/62)', () => {
+    expect(reservationFitsDyeLine({ type: 2, ref: 1300, coloris: 0, enEtude: true }, { ref: 1300, coloris: 5330 })).toBe(false)
+    expect(reservationFitsDyeLine({ type: 2, ref: 1300, coloris: 5330, enEtude: false }, { ref: 1300, coloris: 5330 })).toBe(true)
+  })
 })
 
 describe('findReservationMisfits', () => {
@@ -69,6 +73,19 @@ describe('findReservationMisfits', () => {
   it('ignores a piece already dyed — its pointers are history', async () => {
     consumedMock.mockResolvedValue(new Set([56099, 57011]))
     expect(await findReservationMisfits([56099, 57011, 57020], NOIR)).toEqual([])
+  })
+  it('names a piece reserved to a line in étude coloris', async () => {
+    queryMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('FROM stock_ecru')) return [{ IDstock_ecru: 58084, numero: '3578/62', IDligne_commande_client: 13423 }]
+      if (sql.includes('FROM ligne_commande_client')) {
+        return [{ IDligne_commande_client: 13423, IDcommande_client: 7284, type_kind: 2, IDreference: 1300, IDcolori: 0, etude_id: 1411 }]
+      }
+      if (sql.includes('FROM commande_client')) return [{ IDcommande_client: 7284, numero: 3938 }]
+      return []
+    })
+    expect(await findReservationMisfits([58084], { ref: 1300, coloris: 5330 })).toEqual([
+      { stockEcruId: 58084, numero: '3578/62', commandeNumero: '3938' },
+    ])
   })
   it('asks nothing for an empty list', async () => {
     expect(await findReservationMisfits([], NOIR)).toEqual([])
