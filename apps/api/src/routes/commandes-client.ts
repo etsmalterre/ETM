@@ -546,18 +546,24 @@ function pickKey(row: Record<string, unknown>, re: RegExp): unknown {
   const k = Object.keys(row).find((key) => re.test(key))
   return k ? row[k] : undefined
 }
-async function assignedRefIds(clientId: number, col: 'IDref_fini' | 'IDref_ecru'): Promise<number[]> {
+/** The client's live catalogue entries on one side (fini or écru): neither archived
+ *  nor hidden. The ids AND the selling units are read from these rows only, so an
+ *  archived entry never decides a unit (a reference archived in Ml and created
+ *  again in Kg, LIVA #1430). */
+async function assignedRefs(
+  clientId: number, col: 'IDref_fini' | 'IDref_ecru',
+): Promise<{ id: number; unite: number; IDref_fini: number }[]> {
   const rows = await query<Record<string, unknown>>(
     `SELECT * FROM designation_client WHERE IDclient = ${clientId} AND ${col} > 0`,
   )
-  const ids = new Set<number>()
+  const out: { id: number; unite: number; IDref_fini: number }[] = []
   for (const r of rows) {
     if (Number(pickKey(r, /^archiv/i)) === 1) continue // archivé
     if (Number(pickKey(r, /^cach/i)) === 1) continue   // caché
     const id = Number(r[col])
-    if (id > 0) ids.add(id)
+    if (id > 0) out.push({ id, unite: Number(r.unite) || 0, IDref_fini: Number(r.IDref_fini) || 0 })
   }
-  return [...ids]
+  return out
 }
 
 /** The coloris a client buys on a reference — its `ref_client_colori` rows under
@@ -640,14 +646,12 @@ commandesClientRouter.get('/lookups/refs-ecru', async (req: Request, res: Respon
     // it when the reference allows it (prixUnitOf), by the Kg otherwise.
     const enMl = new Set<number>()
     if (!isNaN(cid) && cid > 0) {
-      const ids = await assignedRefIds(cid, 'IDref_ecru')
+      const refs = await assignedRefs(cid, 'IDref_ecru')
+      const ids = [...new Set(refs.map((r) => r.id))]
       if (ids.length === 0) { res.json([]); return }
       idFilter = `WHERE IDref_ecru IN (${ids.join(',')})`
-      const unites = await query<{ IDref_ecru: number; unite: number | null }>(
-        `SELECT IDref_ecru, unite FROM designation_client
-          WHERE IDclient = ${cid} AND IDref_ecru IN (${ids.join(',')}) AND (IDref_fini IS NULL OR IDref_fini = 0)`,
-      )
-      for (const u of unites) if (Number(u.unite) === 3) enMl.add(Number(u.IDref_ecru))
+      // A row that also names a fini is the fini's entry, not the écru's.
+      for (const u of refs) if (u.IDref_fini === 0 && u.unite === 3) enMl.add(u.id)
     }
     const rows = await query<{
       IDref_ecru: number; reference: string | null; designation: string | null
@@ -715,13 +719,11 @@ commandesClientRouter.get('/lookups/refs-fini', async (req: Request, res: Respon
     // the designation says so (Sigvaris, #1253). The line form shows it instead of a unit picker.
     const auKg = new Set<number>()
     if (!isNaN(cid) && cid > 0) {
-      const ids = await assignedRefIds(cid, 'IDref_fini')
+      const refs = await assignedRefs(cid, 'IDref_fini')
+      const ids = [...new Set(refs.map((r) => r.id))]
       if (ids.length === 0) { res.json([]); return }
       idFilter = `WHERE IDref_fini IN (${ids.join(',')})`
-      const unites = await query<{ IDref_fini: number; unite: number | null }>(
-        `SELECT IDref_fini, unite FROM designation_client WHERE IDclient = ${cid} AND IDref_fini IN (${ids.join(',')})`,
-      )
-      for (const u of unites) if (prixUnitOf({ IDref_fini: Number(u.IDref_fini), unite: Number(u.unite) || 0 }) === 'Kg') auKg.add(Number(u.IDref_fini))
+      for (const u of refs) if (prixUnitOf({ IDref_fini: u.id, unite: u.unite }) === 'Kg') auKg.add(u.id)
     }
     const rows = await query<{
       IDref_fini: number; reference: string | null; designation: string | null; avec_teinture: number | null

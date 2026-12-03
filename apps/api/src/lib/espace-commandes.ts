@@ -15,6 +15,7 @@
 
 import { LIBELLE_COLORIS_EN_ETUDE } from './etude-ligne-client.js'
 import { query, fixEncoding } from './hfsql-auto.js'
+import { pickVal } from './accented-keys.js'
 import { stripRtf } from './rtf-utils.js'
 import { SEUIL_EXPEDIE } from './statut-ligne-client.js'
 import { commandesEnPreparation, estEnPreparation } from './preparation-commande.js'
@@ -336,9 +337,12 @@ async function libelle(table: 'mode_paiement' | 'echeance', id: number): Promise
 
 /** IDref_fini → the client's IDdesignation_client, when the client has exactly one live designation of it. */
 async function designationsParRef(idClient: number): Promise<Map<number, number>> {
-  const rows = await query<{ IDdesignation_client: number; IDref_fini: number | null }>(
-    `SELECT IDdesignation_client, IDref_fini FROM designation_client WHERE IDclient = ${idClient}`,
-  )
+  // « Live » = neither archived nor a hidden « Reference Associée » row: the portal has no page for
+  // those (isShopDesignation), so an order line must not link to one (LIVA #1430). The two flags are
+  // accented columns: read off a SELECT * by prefix, never named.
+  const rows = (await query<Record<string, unknown>>(
+    `SELECT * FROM designation_client WHERE IDclient = ${idClient}`,
+  )).filter((r) => !Number(pickVal(r, /^archiv/i)) && !Number(pickVal(r, /^cach/i)))
   const seen = new Map<number, number[]>()
   for (const r of rows) {
     const ref = Number(r.IDref_fini) || 0

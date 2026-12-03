@@ -1817,7 +1817,7 @@ interface RefColoris {
   IDref_client_colori: number; label: string; coloris_id: number; lst_tranche: string; contrat: number
   tarif_mode: TarifMode; coefficient: number; contrats: ContratTarif[]; contrat_actif: ContratTarif | null; contrat_expire: boolean
 }
-interface ClientReference { IDdesignation_client: number; client_ref: string; IDref_fini: number; IDref_ecru: number; ref_interne: string; designation: string; avec_teinture: number; soumettre: number; unite: number; rendement_vente_ecru?: number; fil_non_facture: number[]; associees: number[]; coloris: RefColoris[] }
+interface ClientReference { IDdesignation_client: number; client_ref: string; /** 1 on the « Archivées » list (LIVA #1430). */ archive?: number; /** The client ordered it at least once: its article is locked. */ commandee?: boolean; IDref_fini: number; IDref_ecru: number; ref_interne: string; designation: string; avec_teinture: number; soumettre: number; unite: number; rendement_vente_ecru?: number; fil_non_facture: number[]; associees: number[]; coloris: RefColoris[] }
 /** Unit every price of a reference is negotiated and displayed in: €/Kg on a
  *  tombé de métier (#1144) — €/Ml when its « Unité » is Ml AND the écru is sold
  *  by the metre (« Vente au mètre » on its fiche, #1355) — and on an ennobli the
@@ -1854,6 +1854,13 @@ function normSearch(s: string): string {
   return s.normalize('NFD').replace(COMBINING_MARKS, '').toLowerCase()
 }
 
+/** The Références tab lists the client's catalogue, or what was archived out of it (LIVA #1430). */
+type RefVue = 'encours' | 'archive'
+const REF_VUES: { key: RefVue; label: string }[] = [
+  { key: 'encours', label: 'En cours' },
+  { key: 'archive', label: 'Archivées' },
+]
+
 function ReferencesTab({ clientId, isEditing, canManageTarifs, canManageRefs, canManageColoris }: {
   clientId: number; isEditing: boolean; canManageTarifs: boolean; canManageRefs: boolean; canManageColoris: boolean
 }) {
@@ -1875,9 +1882,27 @@ function ReferencesTab({ clientId, isEditing, canManageTarifs, canManageRefs, ca
   const [search, setSearch] = useState('')
   // §31 in-screen drawer: the selected ref's coloris. Toggle on reclick.
   const [drawerRefId, setDrawerRefId] = useState<number | null>(null)
-  const { data, isLoading } = useQuery<ClientReference[]>({ queryKey: ['client-references', clientId], queryFn: () => apiFetch(`/clients/${clientId}/references`) })
+  const [vue, setVue] = useState<RefVue>('encours')
+  const [archiveError, setArchiveError] = useState<string | null>(null)
+  const queryClient = useQueryClient()
+  const actives = useQuery<ClientReference[]>({ queryKey: ['client-references', clientId], queryFn: () => apiFetch(`/clients/${clientId}/references`) })
+  // Fetched on the first visit of « Archivées » only; its key sits under the catalogue's,
+  // so every save that refreshes the catalogue refreshes it too.
+  const archivees = useQuery<ClientReference[]>({
+    queryKey: ['client-references', clientId, 'archivees'],
+    queryFn: () => apiFetch(`/clients/${clientId}/references?archivees=1`),
+    enabled: vue === 'archive',
+  })
+  const enArchives = vue === 'archive'
+  const { data, isLoading } = enArchives ? archivees : actives
+  const unarchiveMut = useMutation({
+    mutationFn: (did: number) => apiFetch(`/clients/${clientId}/references/${did}/unarchive`, { method: 'POST' }),
+    onMutate: () => setArchiveError(null),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['client-references', clientId] }),
+    onError: (e: Error & { body?: { message?: string } }) => setArchiveError(e.body?.message ?? 'Le désarchivage a échoué.'),
+  })
   // The tab stays mounted across client switches; don't carry the filter/drawer over.
-  useEffect(() => { setSearch(''); setDrawerRefId(null) }, [clientId])
+  useEffect(() => { setSearch(''); setDrawerRefId(null); setVue('encours'); setArchiveError(null) }, [clientId])
   // Entering edit mode reserves the card click for the settings dialog (§31.3)
   // — close the coloris drawer so it doesn't linger with no way to reopen it.
   useEffect(() => { if (canEditRefs) setDrawerRefId(null) }, [canEditRefs])
@@ -1896,7 +1921,7 @@ function ReferencesTab({ clientId, isEditing, canManageTarifs, canManageRefs, ca
   const drawerRef = drawerRefId !== null ? filtered.find((r) => r.IDdesignation_client === drawerRefId) ?? null : null
   const drawerOpen = drawerRef !== null
   const settingsExisting = settings !== null && settings.refId !== null
-    ? (data ?? []).find((r) => r.IDdesignation_client === settings.refId) ?? null
+    ? (actives.data ?? []).find((r) => r.IDdesignation_client === settings.refId) ?? null
     : null
   // Close the drawer when the search narrows its ref out of the visible list.
   useEffect(() => {
@@ -1916,15 +1941,28 @@ function ReferencesTab({ clientId, isEditing, canManageTarifs, canManageRefs, ca
 
   return (
     <>
-      {!isLoading && !!data && data.length > 0 && (
-        <div className="relative flex-shrink-0 mx-1">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <input value={search} onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filtrer (réf, désignation, coloris...)"
-            className="w-full h-9 pl-9 pr-3 text-sm rounded-md border border-input bg-white focus:outline-none focus:ring-2 focus:ring-ring" />
+      <div className="flex-shrink-0 mx-1 flex items-center gap-2">
+        {!isLoading && !!data && data.length > 0 && (
+          <div className="relative flex-1 min-w-0">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+            <input value={search} onChange={(e) => setSearch(e.target.value)}
+              placeholder="Filtrer (réf, désignation, coloris...)"
+              className="w-full h-9 pl-9 pr-3 text-sm rounded-md border border-input bg-white focus:outline-none focus:ring-2 focus:ring-ring" />
+          </div>
+        )}
+        {/* §5 segmented filter: the catalogue, or what was archived out of it. */}
+        <div className="flex gap-1 flex-shrink-0 ml-auto">
+          {REF_VUES.map((opt) => (
+            <button key={opt.key} type="button" onClick={() => { setVue(opt.key); setSearch(''); setDrawerRefId(null); setArchiveError(null) }}
+              className={cn('px-3 py-1.5 text-xs rounded-md transition-colors',
+                vue === opt.key ? 'bg-accent text-accent-foreground shadow-sm font-medium' : 'text-muted-foreground hover:bg-accent/10')}>
+              {opt.label}
+            </button>
+          ))}
         </div>
-      )}
-      {isLoading ? <SectionSpinner /> : !data || data.length === 0 ? <SectionEmpty text="Aucune référence client" />
+      </div>
+      {archiveError && <p className="flex-shrink-0 mx-1 text-sm text-destructive">{archiveError}</p>}
+      {isLoading ? <SectionSpinner /> : !data || data.length === 0 ? <SectionEmpty text={enArchives ? 'Aucune référence archivée' : 'Aucune référence client'} />
         : filtered.length === 0 ? <SectionEmpty text="Aucune référence ne correspond à la recherche" /> : (
         <div className={cn('space-y-2 p-1 scrollbar-transparent',
           // Open drawer: the band renders ONLY the selected card (exact height,
@@ -1934,21 +1972,25 @@ function ReferencesTab({ clientId, isEditing, canManageTarifs, canManageRefs, ca
             <div key={r.IDdesignation_client} data-ref-card={r.IDdesignation_client}
               // Edit mode: the card click is reserved for the settings dialog (§31.3);
               // the drawer only opens from view mode.
+              // An archived reference is read-only: in edit mode its one gesture is « Désarchiver ».
               onClick={() => {
+                if (canEditRefs && enArchives) return
                 if (canEditRefs) setSettings({ refId: r.IDdesignation_client })
                 else setDrawerRefId((prev) => (prev === r.IDdesignation_client ? null : r.IDdesignation_client))
               }}
-              title={canEditRefs ? 'Modifier la référence' : drawerRefId === r.IDdesignation_client ? 'Masquer les coloris' : 'Voir les coloris'}
-              className={cn('group rounded-lg border-l-4 border border-border/60 bg-zinc-100/80 p-3', 'border-l-amber-400/60',
-                'cursor-pointer hover:bg-zinc-100 hover:border-accent/40 transition-colors',
+              title={canEditRefs ? (enArchives ? undefined : 'Modifier la référence') : drawerRefId === r.IDdesignation_client ? 'Masquer les coloris' : 'Voir les coloris'}
+              className={cn('group rounded-lg border-l-4 border border-border/60 bg-zinc-100/80 p-3',
+                // §7 card variants: neutral amber in the catalogue, muted once archived.
+                enArchives ? 'border-l-border' : 'border-l-amber-400/60',
+                !(canEditRefs && enArchives) && 'cursor-pointer hover:bg-zinc-100 hover:border-accent/40 transition-colors',
                 drawerRefId === r.IDdesignation_client && 'ring-1 ring-accent bg-accent/[0.06] border-accent/50')}>
               <div className="flex items-center gap-2">
                 {/* Domain glyph: fini roll vs tombé de métier roll, same icons as Facturation / Expéditions (#1327) */}
-                <div className="h-7 w-7 rounded-md flex items-center justify-center flex-shrink-0 bg-amber-400/10"
+                <div className={cn('h-7 w-7 rounded-md flex items-center justify-center flex-shrink-0', enArchives ? 'bg-muted' : 'bg-amber-400/10')}
                   title={r.IDref_ecru > 0 ? 'Tombé de métier' : 'Fini'}>
                   {r.IDref_ecru > 0
-                    ? <TmRollIcon className="h-5 w-5 text-amber-600" />
-                    : <FiniRollIcon className="h-5 w-5 text-amber-600" />}
+                    ? <TmRollIcon className={cn('h-5 w-5', enArchives ? 'text-muted-foreground' : 'text-amber-600')} />
+                    : <FiniRollIcon className={cn('h-5 w-5', enArchives ? 'text-muted-foreground' : 'text-amber-600')} />}
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 min-w-0">
@@ -1977,7 +2019,16 @@ function ReferencesTab({ clientId, isEditing, canManageTarifs, canManageRefs, ca
                       <span className="text-[11px] text-muted-foreground tabular-nums flex items-center gap-1">
                         <Palette className="h-3 w-3" />{r.coloris.length}
                       </span>
-                      {canEditRefs && <Pencil className="h-3.5 w-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />}
+                      {canEditRefs && !enArchives && <Pencil className="h-3.5 w-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />}
+                      {canEditRefs && enArchives && (
+                        <Button variant="outline" size="sm" className="h-7 px-2 text-xs bg-white" title="Remettre la référence dans le catalogue du client"
+                          disabled={unarchiveMut.isPending} onClick={(e) => { e.stopPropagation(); unarchiveMut.mutate(r.IDdesignation_client) }}>
+                          {unarchiveMut.isPending && unarchiveMut.variables === r.IDdesignation_client
+                            ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                            : <ArchiveRestore className="h-3.5 w-3.5 mr-1.5" />}
+                          Désarchiver
+                        </Button>
+                      )}
                     </div>
                   </div>
                   {r.designation && <p className="text-[11px] text-muted-foreground truncate">{r.designation}</p>}
@@ -1991,15 +2042,15 @@ function ReferencesTab({ clientId, isEditing, canManageTarifs, canManageRefs, ca
         <div className="flex-1 min-h-0 flex flex-col mx-1 rounded-lg border border-border/60 overflow-hidden bg-zinc-50/80 animate-in slide-in-from-bottom-4 fade-in-0 duration-200">
           <ColorisDrawer
             refItem={drawerRef}
-            tarifEditable={isEditing && canManageTarifs}
-            onAddColoris={canAddColoris ? () => setAddColorisRefId(drawerRef.IDdesignation_client) : undefined}
+            tarifEditable={isEditing && canManageTarifs && !enArchives}
+            onAddColoris={canAddColoris && !enArchives ? () => setAddColorisRefId(drawerRef.IDdesignation_client) : undefined}
             onClose={() => setDrawerRefId(null)}
             onOpenTarif={(c) => setTarif({ rccId: c.IDref_client_colori, label: `${drawerRef.client_ref} · ${c.label}` })}
             onOpenTarifMode={(c) => setTarifMode({ coloris: c, label: `${drawerRef.client_ref} · ${c.label}`, prixUnit: prixUnitOf(drawerRef) })}
           />
         </div>
       )}
-      {canEditRefs && (
+      {canEditRefs && !enArchives && (
         <div className="flex-shrink-0 mx-1">
           <Button variant="ghost" size="sm" className="w-full text-muted-foreground hover:text-foreground" onClick={() => setSettings({ refId: null })}>
             <Plus className="h-4 w-4 mr-1.5" />Ajouter une référence
@@ -2008,7 +2059,7 @@ function ReferencesTab({ clientId, isEditing, canManageTarifs, canManageRefs, ca
       )}
       <AddColorisDialog
         open={addColorisRefId !== null}
-        refItem={addColorisRefId !== null ? (data ?? []).find((r) => r.IDdesignation_client === addColorisRefId) ?? null : null}
+        refItem={addColorisRefId !== null ? (actives.data ?? []).find((r) => r.IDdesignation_client === addColorisRefId) ?? null : null}
         clientId={clientId}
         canManageTarifs={canManageTarifs}
         onClose={() => setAddColorisRefId(null)} />
@@ -2306,17 +2357,19 @@ interface RefEcruLookup { IDref_ecru: number; reference: string; designation: st
 interface CompoFil { IDref_fil: number; reference: string }
 
 /** Two-option segmented control for small exclusive choices (Finition, Unité). */
-function SegmentedPair<T extends string | number>({ options, value, onChange }: {
+function SegmentedPair<T extends string | number>({ options, value, onChange, disabled, disabledTitle }: {
   options: { value: T; label: string }[]; value: T; onChange: (v: T) => void
+  /** Read-only: the chosen option stays readable, the other cannot be picked. */
+  disabled?: boolean; disabledTitle?: string
 }) {
   return (
-    <div className="flex gap-1">
+    <div className="flex gap-1" title={disabled ? disabledTitle : undefined}>
       {options.map((o) => (
-        <button key={String(o.value)} type="button" onClick={() => onChange(o.value)}
-          className={cn('flex-1 px-3 py-1.5 text-xs rounded-md transition-colors whitespace-nowrap',
+        <button key={String(o.value)} type="button" disabled={disabled} onClick={() => onChange(o.value)}
+          className={cn('flex-1 px-3 py-1.5 text-xs rounded-md transition-colors whitespace-nowrap disabled:cursor-not-allowed',
             value === o.value
-              ? 'bg-accent text-accent-foreground shadow-sm font-medium'
-              : 'bg-zinc-100 text-muted-foreground hover:bg-accent/10')}>
+              ? cn('bg-accent text-accent-foreground shadow-sm font-medium', disabled && 'opacity-60')
+              : cn('bg-zinc-100 text-muted-foreground', disabled ? 'opacity-50' : 'hover:bg-accent/10'))}>
           {o.label}
         </button>
       ))}
@@ -2438,6 +2491,11 @@ function RefSettingsDialog({ open, existing, clientId, onClose, canManageTarifs,
   // always ordered (and dyed) along with a molleton.
   const [checkedAssociees, setCheckedAssociees] = useState<Set<number>>(new Set())
   const [error, setError] = useState<string | null>(null)
+  // « Archiver » (LIVA #1430): a §33 confirm over this dialog, which shows the server's refusal.
+  const [archiveOpen, setArchiveOpen] = useState(false)
+  const [archiveError, setArchiveError] = useState<string | null>(null)
+  // The server said an open order carries the reference: asking again changes nothing.
+  const [archiveRefuse, setArchiveRefuse] = useState(false)
 
   const originalRefId = existing ? (existing.IDref_fini > 0 ? existing.IDref_fini : existing.IDref_ecru) : 0
 
@@ -2451,6 +2509,9 @@ function RefSettingsDialog({ open, existing, clientId, onClose, canManageTarifs,
     if (!open) return
     setTab('infos')
     setError(null)
+    setArchiveOpen(false)
+    setArchiveError(null)
+    setArchiveRefuse(false)
     if (existing) {
       setNom(existing.client_ref)
       setFinition(existing.IDref_ecru > 0 ? 'tm' : 'ennobli')
@@ -2552,9 +2613,27 @@ function RefSettingsDialog({ open, existing, clientId, onClose, canManageTarifs,
     ),
   })
 
+  const archiveMut = useMutation({
+    mutationFn: () => apiFetch(`/clients/${clientId}/references/${existing?.IDdesignation_client}/archive`, { method: 'POST' }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['client-references', clientId] })
+      setArchiveOpen(false)
+      onClose()
+    },
+    // 409 commande_en_cours names the orders that still carry the reference.
+    onError: (e: Error & { body?: { error?: string; message?: string } }) => {
+      setArchiveError(e.body?.message ?? 'L’archivage a échoué.')
+      setArchiveRefuse(e.body?.error === 'commande_en_cours')
+    },
+  })
+
   const canSave = nom.trim().length > 0 && refId > 0 && !saveMut.isPending
+  // Once the client ordered it, the reference keeps its article (the server refuses too, 409 article_commande).
+  const articleVerrouille = !isNew && !!existing.commandee
+  const ARTICLE_VERROUILLE = 'Référence déjà commandée par le client : son article ne change plus'
 
   return (
+    <>
     <Dialog open={open} onOpenChange={() => onClose()}>
       <DialogContent className="max-w-xl max-h-[85vh] flex flex-col" onClose={onClose}>
         <DialogHeader>
@@ -2591,7 +2670,7 @@ function RefSettingsDialog({ open, existing, clientId, onClose, canManageTarifs,
             <div className="space-y-1">
               <label className="text-xs font-medium text-muted-foreground">Finition</label>
               <SegmentedPair options={[{ value: 'tm', label: 'Tombé de métier' }, { value: 'ennobli', label: 'Ennobli' }]}
-                value={finition} onChange={handleFinitionChange} />
+                value={finition} onChange={handleFinitionChange} disabled={articleVerrouille} disabledTitle={ARTICLE_VERROUILLE} />
             </div>
             <div className="space-y-1">
               <label className="text-xs font-medium text-muted-foreground">Unité</label>
@@ -2618,6 +2697,7 @@ function RefSettingsDialog({ open, existing, clientId, onClose, canManageTarifs,
                 getSecondary={(r: RefFiniLookup) => r.designation}
                 placeholder="Rechercher une référence finie"
                 loading={finiQ.isLoading}
+                disabled={articleVerrouille}
               />
             ) : (
               <SearchableCombobox
@@ -2629,7 +2709,14 @@ function RefSettingsDialog({ open, existing, clientId, onClose, canManageTarifs,
                 getSecondary={(r: RefEcruLookup) => r.designation}
                 placeholder="Rechercher une référence écrue"
                 loading={ecruQ.isLoading}
+                disabled={articleVerrouille}
               />
+            )}
+            {articleVerrouille && (
+              <p className="text-[11px] text-muted-foreground">
+                Déjà commandée par le client : la finition et la référence interne ne changent plus.
+                Pour un autre article, créez une nouvelle référence et archivez celle-ci.
+              </p>
             )}
           </div>
 
@@ -2667,6 +2754,11 @@ function RefSettingsDialog({ open, existing, clientId, onClose, canManageTarifs,
                 emptyText="Aucun coloris dans le catalogue de cette référence"
                 isLoading={colorisQ.isLoading} />
             )}
+            {!isNew && refId > 0 && coloris.length > 0 && (
+              <p className="text-[11px] text-muted-foreground">
+                Un coloris décoché est archivé, pas supprimé : son tarif et ses contrats sont gardés, et il revient en le recochant.
+              </p>
+            )}
           </div>
 
           {/* Associated refs (legacy "référence associée" list): shown only when the
@@ -2702,6 +2794,12 @@ function RefSettingsDialog({ open, existing, clientId, onClose, canManageTarifs,
           {error && <p className="text-sm text-destructive">{error}</p>}
         </div>
         <DialogFooter className="mt-4">
+          {!isNew && (
+            <Button variant="outline" className="sm:mr-auto" title="Retirer la référence du catalogue du client"
+              onClick={() => { setArchiveError(null); setArchiveRefuse(false); setArchiveOpen(true) }}>
+              <Archive className="h-4 w-4 mr-2" />Archiver
+            </Button>
+          )}
           <Button variant="outline" onClick={onClose}>Annuler</Button>
           <Button onClick={() => saveMut.mutate()} disabled={!canSave}>
             {saveMut.isPending ? 'Enregistrement...' : 'Enregistrer'}
@@ -2709,6 +2807,19 @@ function RefSettingsDialog({ open, existing, clientId, onClose, canManageTarifs,
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <ConfirmDialog
+      open={archiveOpen}
+      variant="default"
+      title="Archiver la référence"
+      description={`« ${existing?.client_ref ?? ''} » ne sera plus proposée à la saisie des commandes et des devis, et ne sera plus visible dans l’espace client. Vous pourrez la désarchiver à tout moment.`}
+      confirmLabel="Archiver"
+      isPending={archiveMut.isPending}
+      error={archiveError}
+      confirmDisabled={archiveRefuse}
+      onCancel={() => setArchiveOpen(false)}
+      onConfirm={() => { setArchiveError(null); archiveMut.mutate() }}
+    />
+    </>
   )
 }
 

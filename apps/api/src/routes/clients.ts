@@ -52,6 +52,10 @@ import { parseAssocieeCsv } from '../lib/refs-associees.js'
 import { statsClient, type StatsLigne } from '../lib/stats-client.js'
 import { retirerAccesClient } from '../lib/espace-client-acces.js'
 import { nomUtilisateur } from '../lib/stock-fini-mesures.js'
+import {
+  archiverRefClient, cleArticle, colorisBloquants, commandesBloquantes, lignesOuvertes, MESSAGE_ARTICLE_COMMANDE,
+  messageRefusColoris, messageRefusUnite, refsCommandees,
+} from '../lib/archive-ref-client.js'
 
 export const clientsRouter: RouterType = Router()
 
@@ -825,10 +829,14 @@ clientsRouter.get('/:id/references', async (req: Request, res: Response) => {
     // designation_client tolerates SELECT * (verified). archivé is accented → prune in JS.
     const dRows = await query<Record<string, unknown>>(`SELECT * FROM designation_client WHERE IDclient = ${id} ORDER BY designation`)
     const dFixed = await fixEncoding(dRows, 'designation_client', 'IDdesignation_client', ['designation'])
-    const active = dFixed.filter((r) => !numOf(pick(r, 'archivé', 'archiv')))
+    const estArchivee = (r: Record<string, unknown>) => !!numOf(pick(r, 'archivé', 'archiv'))
+    const active = dFixed.filter((r) => !estArchivee(r))
+    // `?archivees=1` lists the archived references instead (LIVA #1430): the
+    // « Archivées » filter of the tab, where one is brought back.
+    const archivees = req.query.archivees === '1'
     // caché=1 rows are the hidden "Reference Associée" markers a parent ref
     // creates when linking an associated ref — never list them as entries.
-    const desigs = active.filter((r) => !numOf(pick(r, 'caché', 'cach')))
+    const desigs = dFixed.filter((r) => estArchivee(r) === archivees && !numOf(pick(r, 'caché', 'cach')))
     if (desigs.length === 0) { res.json([]); return }
     // did → IDref_fini over ALL active rows (hidden ones included) so a parent's
     // associee CSV (child designation ids) resolves to the linked ref_fini ids.
@@ -871,6 +879,8 @@ clientsRouter.get('/:id/references', async (req: Request, res: Response) => {
 
     // Écrus sold by the metre (LIVA #1355): their Ml designations price in Ml.
     const rendementsEcru = await loadRendementsVenteEcru(desigs.map((r) => numOf(r.IDref_fini) > 0 ? 0 : numOf(r.IDref_ecru)))
+    // An article the client ever ordered is locked on its reference (LIVA #1430).
+    const commandees = await refsCommandees(id)
     const out = desigs.map((r) => {
       const idFini = numOf(r.IDref_fini)
       const idEcru = numOf(r.IDref_ecru)
@@ -879,6 +889,9 @@ clientsRouter.get('/:id/references', async (req: Request, res: Response) => {
       return {
         IDdesignation_client: numOf(r.IDdesignation_client),
         client_ref: strOf(r.designation) ?? '',
+        archive: archivees ? 1 : 0,
+        /** The client ordered it at least once: finition and internal reference no longer change. */
+        commandee: commandees.has(cleArticle({ IDref_fini: idFini, IDref_ecru: idEcru })),
         IDref_fini: idFini,
         IDref_ecru: idEcru,
         ref_interne: idFini > 0 ? (rf?.reference ?? '') : (re?.reference ?? ''),
@@ -1199,6 +1212,14 @@ clientsRouter.put('/:id/references/:did', async (req: Request, res: Response) =>
     if (rows.length === 0) { res.status(404).json({ error: 'Reference not found' }); return }
     const original = normalizeDesignationRow(rows[0])
 
+    // What the client's orders lock on a reference (LIVA #1430, lib/archive-ref-client.ts).
+    // Every check runs before the first write.
+    const articleChange = b.IDref_fini !== original.IDref_fini || b.IDref_ecru !== original.IDref_ecru
+    if (articleChange && (await refsCommandees(id)).has(cleArticle(original))) {
+      res.status(409).json({ error: 'article_commande', message: MESSAGE_ARTICLE_COMMANDE })
+      return
+    }
+
     // A contract's prices are typed in the reference's selling unit: flipping
     // Ml ↔ Kg under one would silently re-read 12 €/Ml as 12 €/Kg (#1253).
     const auMetre = async (refEcru: number) => refEcru > 0 && await loadRendementVenteEcru(refEcru) > 0
@@ -1210,6 +1231,35 @@ clientsRouter.put('/:id/references/:did', async (req: Request, res: Response) =>
         message: 'Cette référence a des contrats tarifaires négociés dans son unité actuelle : l’unité de vente ne peut pas changer.',
       })
       return
+    }
+    const col = await rccColorisColumn(b.IDref_fini)
+    if (!articleChange) {
+      const ouvertes = await lignesOuvertes(id)
+      if (uniteAvant !== uniteApres) {
+        const numeros = commandesBloquantes(original, ouvertes)
+        if (numeros.length > 0) {
+          res.status(409).json({ error: 'unite_commande_en_cours', message: messageRefusUnite(numeros), commandes: numeros })
+          return
+        }
+      }
+      // The coloris this save would archive (same reading as syncRccRows), kept
+      // to the reference's own catalog: an id of the other one is another coloris.
+      const voulus = new Set(b.coloris)
+      const retires = (await readRccRows(did))
+        .filter((r) => r.archive === 0 && (r.IDref_fini_colori > 0 ? 'IDref_fini_colori' : 'IDcolori_ecru') === col)
+        .map((r) => (col === 'IDref_fini_colori' ? r.IDref_fini_colori : r.IDcolori_ecru))
+        .filter((c) => !voulus.has(c))
+      const bloques = colorisBloquants(original, retires, ouvertes)
+      if (bloques.coloris.length > 0) {
+        const libelles = await mapSimpleRef(col === 'IDref_fini_colori' ? 'ref_fini_colori' : 'colori_ecru', col, bloques.coloris)
+        res.status(409).json({
+          error: 'coloris_en_commande',
+          message: messageRefusColoris(bloques.coloris.map((c) => libelles.get(c) || `n° ${c}`), bloques.numeros),
+          commandes: bloques.numeros,
+          coloris: bloques.coloris,
+        })
+        return
+      }
     }
 
     // Replace the row (accented fil_non_facturé can't be named in an UPDATE);
@@ -1232,7 +1282,6 @@ clientsRouter.put('/:id/references/:did', async (req: Request, res: Response) =>
       throw err
     }
 
-    const col = await rccColorisColumn(b.IDref_fini)
     const delta = await syncRccRows(did, col, b.coloris)
     // Always reconcile (deletes unlinked hidden children when the user
     // unchecks a ref or switches the designation to a TM/écru ref).
@@ -1244,6 +1293,29 @@ clientsRouter.put('/:id/references/:did', async (req: Request, res: Response) =>
     res.status(500).json({ error: 'Internal server error' })
   }
 })
+
+// POST /api/clients/:id/references/:did/archive | unarchive: the reference leaves
+// (or rejoins) the client's catalogue: order entry, negotiated price, espace client.
+// Refused while an order that is not « soldée » carries it (lib/archive-ref-client.ts).
+for (const [chemin, archive] of [['archive', true], ['unarchive', false]] as const) {
+  clientsRouter.post(`/:id/references/:did/${chemin}`, async (req: Request, res: Response) => {
+    try {
+      if (req.userId === undefined) { res.status(401).json({ error: 'not authenticated' }); return }
+      const allowedRefs = await userHasPermission(req.userId, isEffectiveAdmin(req), 'gestion_references')
+      if (!allowedRefs) { res.status(403).json({ error: 'permission denied: gestion_references' }); return }
+      const id = parseInt(req.params.id, 10)
+      const did = parseInt(req.params.did, 10)
+      if (isNaN(id) || isNaN(did)) { res.status(400).json({ error: 'Invalid ID' }); return }
+      const r = await archiverRefClient(id, did, archive)
+      if (r.ok) { res.json({ ok: true }); return }
+      if (r.raison === 'introuvable') { res.status(404).json({ error: 'Reference not found' }); return }
+      res.status(409).json({ error: r.raison, message: r.message, commandes: r.numeros })
+    } catch (err) {
+      console.error(`Error on client reference ${chemin}:`, err)
+      res.status(500).json({ error: 'Internal server error' })
+    }
+  })
+}
 
 /** Whether any coloris of a client reference carries a contract (any state). */
 async function designationHasContrat(did: number): Promise<boolean> {
