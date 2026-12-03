@@ -6,7 +6,7 @@
 //
 //   GET    /api/rh/acces                         — anyone: may I?
 //   GET    /api/rh/employes
-//   POST   /api/rh/employes        { prenom, nom }
+//   POST   /api/rh/employes        { prenom, nom, societe }
 //   GET    /api/rh/employes/:id
 //   PUT    /api/rh/employes/:id
 //   DELETE /api/rh/employes/:id
@@ -48,6 +48,7 @@ import {
   lirePiece,
   chaineComplete,
   RectificatifInvalide,
+  SOCIETES_RH,
 } from '../lib/rh-store.js'
 import { TYPES_EVENEMENT, verifierChaine } from '../lib/rh-suivi.js'
 import { renderToBuffer } from '@react-pdf/renderer'
@@ -109,7 +110,15 @@ rhRouter.get('/employes/:id', h(async (req, res) => {
   res.json(e)
 }))
 
-const CreateSchema = z.object({ prenom: z.string().trim().min(1).max(100), nom: z.string().trim().max(100).default('') })
+// `societe` is optional on both writes: a console bundle from before
+// 2026-12-03 does not send it (a new fiche is then TRM's, the column's default;
+// a saved one stays where it is).
+const SOCIETE = z.enum(SOCIETES_RH)
+const CreateSchema = z.object({
+  prenom: z.string().trim().min(1).max(100),
+  nom: z.string().trim().max(100).default(''),
+  societe: SOCIETE.default('trm'),
+})
 
 rhRouter.post('/employes', h(async (req, res) => {
   const parsed = CreateSchema.safeParse(req.body)
@@ -117,7 +126,7 @@ rhRouter.post('/employes', h(async (req, res) => {
     res.status(400).json({ error: 'Validation failed', issues: parsed.error.issues })
     return
   }
-  const id = await creerEmploye(parsed.data.prenom, parsed.data.nom, req.personneRh!.cle)
+  const id = await creerEmploye(parsed.data.prenom, parsed.data.nom, parsed.data.societe, req.personneRh!.cle)
   await journaliser(req.personneRh!.cle, 'creation_employe', String(id))
   res.status(201).json({ id })
 }))
@@ -132,6 +141,7 @@ const UpdateSchema = z.object({
   dateNaissance: DATE,
   idutilisateur: z.number().int().positive().nullable(),
   heuresContrat: z.number().positive().max(60),
+  societe: SOCIETE.optional(),
 })
 
 rhRouter.put('/employes/:id', h(async (req, res) => {

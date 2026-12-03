@@ -228,7 +228,8 @@ async function main() {
   for (const e of EMPLOYES) {
     let id = existants.find((x) => x.idutilisateur === e.idutilisateur || x.prenom.toLowerCase() === e.prenom.toLowerCase())?.id
     if (!id) {
-      id = await creerEmploye(e.prenom, e.nom, 'import')
+      // The sheet's two people are ETS Malterre's.
+      id = await creerEmploye(e.prenom, e.nom, 'etm', 'import')
       const cur = (await lireEmploye(id))!
       await modifierEmploye(id, { ...cur, poste: e.poste, idutilisateur: e.idutilisateur }, 'import')
       console.log(`${e.prenom}: fiche créée (#${id})`)

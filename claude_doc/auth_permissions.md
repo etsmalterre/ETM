@@ -137,7 +137,8 @@ each section keeps its app's rights.
   belongs to a company), a `poste` never enters, an `appareils` account holds nothing.
 - **Inside**: Utilisateurs = the effective admin; RH = `screen_rh` (ETM store, still on the
   Écrans axis as a `console: true` menu of `screen-keys.ts`, drawn in the console's Écrans
-  tab; its code RH was removed 2026-10-27); Agents IA / Automates / Outils = membership alone (decision
+  tab; its code RH was removed 2026-10-27; one grant for its ETM and TRM tabs, which only
+  pick whose employees are listed, 2026-12-03); Agents IA / Automates / Outils = membership alone (decision
   2026-10-27: their old grants `screen_agents_ia`, `screen_settings` are no longer storable
   and are dropped at the next save of a user's keys); writes = each company's action keys,
   the TRM sections reading TRM's store (`PermissionsProvider path="/permissions-trm"`).

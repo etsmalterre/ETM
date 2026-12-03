@@ -125,6 +125,14 @@ export const MIGRATIONS: string[] = [
   // `automatisable`). 2026-09-28.
   `ALTER TABLE charge_tache ADD COLUMN IF NOT EXISTS part_automatisable smallint
      CHECK (part_automatisable BETWEEN 0 AND 100);`,
+  // Slot 5 — the company an employee belongs to (2026-12-03): RH lists ETM's
+  // people and TRM's under two tabs. Most are TRM's, hence the default; the two
+  // of ETM are set here by first name (Vincent's split) and any fiche is moved
+  // from the screen afterwards (field « Société »).
+  `ALTER TABLE employe ADD COLUMN IF NOT EXISTS societe text NOT NULL DEFAULT 'trm'
+     CHECK (societe IN ('etm', 'trm'));
+   UPDATE employe SET societe = 'etm'
+     WHERE prenom ILIKE 'pierre%emmanuel%' OR prenom ILIKE 'la_ti_ia%';`,
 ]
 
 function db(): Sql {
@@ -182,10 +190,15 @@ export async function journaliser(personne: string, action: string, detail?: str
 
 // ── Employees ────────────────────────────────────────────
 
+/** The company an employee belongs to: ETS Malterre or Tricotage Malterre. */
+export type SocieteRh = 'etm' | 'trm'
+export const SOCIETES_RH = ['etm', 'trm'] as const
+
 export interface Employe {
   id: number
   prenom: string
   nom: string
+  societe: SocieteRh
   poste: string
   email: string
   /** YYYY-MM-DD or null */
@@ -201,6 +214,7 @@ interface EmployeRow {
   id: number
   prenom: string
   nom: string
+  societe: SocieteRh
   poste: string
   email: string
   date_embauche: string | null
@@ -215,6 +229,7 @@ function versEmploye(r: EmployeRow): Employe {
     id: r.id,
     prenom: r.prenom,
     nom: r.nom,
+    societe: r.societe,
     poste: r.poste,
     email: r.email,
     dateEmbauche: r.date_embauche,
@@ -226,7 +241,7 @@ function versEmploye(r: EmployeRow): Employe {
 }
 
 // Dates come back as text (to_char) so no timezone ever shifts a birthday.
-const COLONNES_EMPLOYE = `id, prenom, nom, poste, email,
+const COLONNES_EMPLOYE = `id, prenom, nom, societe, poste, email,
   to_char(date_embauche, 'YYYY-MM-DD') AS date_embauche,
   to_char(date_naissance, 'YYYY-MM-DD') AS date_naissance,
   idutilisateur, heures_contrat, photo_maj`
@@ -243,10 +258,10 @@ export async function lireEmploye(id: number): Promise<Employe | null> {
   return rows[0] ? versEmploye(rows[0]) : null
 }
 
-export async function creerEmploye(prenom: string, nom: string, par: string): Promise<number> {
+export async function creerEmploye(prenom: string, nom: string, societe: SocieteRh, par: string): Promise<number> {
   const s = await conn()
   const [row] = await s<{ id: number }[]>`
-    INSERT INTO employe (prenom, nom, modifie_par) VALUES (${prenom}, ${nom}, ${par}) RETURNING id`
+    INSERT INTO employe (prenom, nom, societe, modifie_par) VALUES (${prenom}, ${nom}, ${societe}, ${par}) RETURNING id`
   return row.id
 }
 
@@ -259,6 +274,8 @@ export interface ChampsEmploye {
   dateNaissance: string | null
   idutilisateur: number | null
   heuresContrat: number
+  /** Omitted = the employee stays in their company. */
+  societe?: SocieteRh
 }
 
 export async function modifierEmploye(id: number, c: ChampsEmploye, par: string): Promise<boolean> {
@@ -268,6 +285,7 @@ export async function modifierEmploye(id: number, c: ChampsEmploye, par: string)
       prenom = ${c.prenom}, nom = ${c.nom}, poste = ${c.poste}, email = ${c.email},
       date_embauche = ${c.dateEmbauche}, date_naissance = ${c.dateNaissance},
       idutilisateur = ${c.idutilisateur}, heures_contrat = ${c.heuresContrat},
+      societe = COALESCE(${c.societe ?? null}, societe),
       modifie_le = now(), modifie_par = ${par}
     WHERE id = ${id}`
   return r.count > 0

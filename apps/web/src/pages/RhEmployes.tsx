@@ -1,7 +1,12 @@
 // RH › Employés — who works here: identity, photo, hire date, birthday.
-// Fiche layout (mps_designer §4). Vincent and Isabelle only, behind the code
-// RH (components/rh/RhGate.tsx, apps/api/src/lib/rh-acces.ts). Data in the
-// PostgreSQL database `rh` (apps/api/src/lib/rh-store.ts), never in HFSQL.
+// Fiche layout (mps_designer §4). Behind the RH grant (components/rh/RhGate.tsx,
+// apps/api/src/lib/rh-acces.ts). Data in the PostgreSQL database `rh`
+// (apps/api/src/lib/rh-store.ts), never in HFSQL.
+//
+// One screen for both companies (2026-12-03): the console shows it under an
+// ETM tab and a TRM tab, each with `societe`, and the list then holds that
+// company's employees only. A fiche created there belongs to it; the field
+// « Société » moves a fiche to the other one.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -23,7 +28,7 @@ import { Avatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { SearchableCombobox } from '@/components/ui/popover-select'
+import { PopoverSelect, SearchableCombobox } from '@/components/ui/popover-select'
 import { MasterDetailLayout } from '@/components/layout/MasterDetailLayout'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { UnsavedChangesDialog } from '@/components/shared/UnsavedChangesDialog'
@@ -42,17 +47,23 @@ import {
   initiales,
   joursAvantAnniversaire,
   nomComplet,
+  nomSociete,
   photoUrl,
+  SOCIETES_RH,
   type Employe,
+  type SocieteRh,
 } from '@/lib/rh'
 
 const inputClass = 'w-full h-8 px-2.5 text-sm rounded-md border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring'
 const editSectionClass = 'border-l-4 border-l-accent/70 bg-accent/[0.03]'
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024
+// PopoverSelect is keyed by number: the company's IDsociete (1 = ETM, 2 = TRM).
+const OPTIONS_SOCIETE = SOCIETES_RH.map((x) => ({ id: x.id, primary: x.nom }))
 
 interface Draft {
   prenom: string
   nom: string
+  societe: SocieteRh
   poste: string
   email: string
   dateEmbauche: string
@@ -65,6 +76,7 @@ function draftDe(e: Employe): Draft {
   return {
     prenom: e.prenom,
     nom: e.nom,
+    societe: e.societe,
     poste: e.poste,
     email: e.email,
     dateEmbauche: e.dateEmbauche ?? '',
@@ -80,17 +92,19 @@ interface UtilisateurErp {
   nom: string | null
 }
 
-export function RhEmployes() {
+/** `societe`: the company whose employees are listed (the console's ETM and
+ *  TRM tabs). Omitted = everyone. */
+export function RhEmployes({ societe }: { societe?: SocieteRh }) {
   return (
     <RhGate>
-      <RhEmployesScreen />
+      <RhEmployesScreen societe={societe} />
     </RhGate>
   )
 }
 
-function RhEmployesScreen() {
+function RhEmployesScreen({ societe }: { societe?: SocieteRh }) {
   const queryClient = useQueryClient()
-  const [selectedId, setSelectedId] = useEmployeSelection()
+  const [selectedId, setSelectedId] = useEmployeSelection(societe)
   const [searchQuery, setSearchQuery] = useState('')
   const [isEditing, setIsEditing] = useState(false)
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -100,7 +114,12 @@ function RhEmployesScreen() {
   const originalRef = useRef<Draft | null>(null)
 
   const { data: employes, isLoading, isError } = useEmployes()
-  const filtered = useMemo(() => filtrerEmployes(employes, searchQuery), [employes, searchQuery])
+  // One list in the cache for both companies: the tab only narrows it.
+  const deLaSociete = useCallback(
+    (liste: Employe[] | undefined) => (societe ? liste?.filter((e) => e.societe === societe) : liste),
+    [societe],
+  )
+  const filtered = useMemo(() => filtrerEmployes(deLaSociete(employes), searchQuery), [employes, deLaSociete, searchQuery])
 
   useAutoSelectFirst({
     rows: filtered,
@@ -154,6 +173,7 @@ function RhEmployesScreen() {
         body: JSON.stringify({
           prenom: draft.prenom.trim(),
           nom: draft.nom.trim(),
+          societe: draft.societe,
           poste: draft.poste.trim(),
           email: draft.email.trim(),
           dateEmbauche: draft.dateEmbauche || null,
@@ -176,7 +196,10 @@ function RhEmployesScreen() {
   })
 
   const createMutation = useMutation({
-    mutationFn: () => apiFetch<{ id: number }>('/rh/employes', { method: 'POST', body: JSON.stringify({ prenom: 'Nouvel employé', nom: '' }) }),
+    mutationFn: () => apiFetch<{ id: number }>('/rh/employes', {
+      method: 'POST',
+      body: JSON.stringify({ prenom: 'Nouvel employé', nom: '', societe: societe ?? 'etm' }),
+    }),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['rh', 'employes'] })
       setSelectedId(data.id)
@@ -188,7 +211,7 @@ function RhEmployesScreen() {
     mutationFn: (id: number) => apiFetch(`/rh/employes/${id}`, { method: 'DELETE' }),
     onSuccess: (_d, deletedId) => {
       const cached = queryClient.getQueryData<Employe[]>(['rh', 'employes']) ?? []
-      const remaining = filtrerEmployes(cached, searchQuery).filter((e) => e.id !== deletedId)
+      const remaining = filtrerEmployes(deLaSociete(cached), searchQuery).filter((e) => e.id !== deletedId)
       queryClient.invalidateQueries({ queryKey: ['rh', 'employes'] })
       setConfirmDelete(false)
       setSelectedId(remaining[0]?.id ?? null)
@@ -475,6 +498,17 @@ function DetailMain({ employe, isLoading, hasSelection, isEditing, draft, onDraf
                 <Field label="Heures par semaine (contrat)">
                   <input className={inputClass} inputMode="decimal" value={draft.heuresContrat} onChange={(e) => onDraft('heuresContrat', e.target.value)} />
                 </Field>
+                <Field label="Société">
+                  <PopoverSelect
+                    hideEmpty
+                    options={OPTIONS_SOCIETE}
+                    value={SOCIETES_RH.find((x) => x.code === draft.societe)?.id ?? 0}
+                    onChange={(id) => {
+                      const choisie = SOCIETES_RH.find((x) => x.id === id)
+                      if (choisie) onDraft('societe', choisie.code)
+                    }}
+                  />
+                </Field>
               </div>
             ) : (
               <div className="space-y-3">
@@ -496,6 +530,7 @@ function DetailMain({ employe, isLoading, hasSelection, isEditing, draft, onDraf
                   highlight={anniv !== null && anniv <= 7}
                 />
                 <div className="divide-y divide-border/50">
+                  <KV label="Société">{nomSociete(employe.societe)}</KV>
                   <KV label="Contrat">{fmtHeures(employe.heuresContrat)} par semaine</KV>
                 </div>
               </div>

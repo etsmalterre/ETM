@@ -169,7 +169,7 @@ export const SCREEN_MENUS: readonly MenuDef[] = [
     label: 'Réseau',
     screens: [{ href: '/reseau/entreprises', label: 'Entreprises' }],
   },
-  // RH — HR data (birthdays, photos, workload). In the Console Administration
+  // RH — HR data (birthdays, photos, suivi). In the Console Administration
   // since 2026-10-27 (`console: true`: not a menu of the ERP's navigation),
   // granted person by person (seed: false), and here too the curtain is the
   // lock: every /rh route checks this grant (peutOuvrirRh, lib/rh-acces.ts)
@@ -183,7 +183,6 @@ export const SCREEN_MENUS: readonly MenuDef[] = [
     label: 'RH',
     screens: [
       { href: '/rh/employes', label: 'Employés' },
-      { href: '/rh/charge', label: 'Charge de travail' },
     ],
     seed: false,
     console: true,

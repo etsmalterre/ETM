@@ -5,7 +5,7 @@ import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { apiFetch } from '@/lib/api'
 import { cn } from '@/lib/utils'
-import { initiales, nomComplet, photoUrl, type Employe } from '@/lib/rh'
+import { initiales, nomComplet, photoUrl, type Employe, type SocieteRh } from '@/lib/rh'
 
 export function useEmployes() {
   return useQuery<Employe[]>({ queryKey: ['rh', 'employes'], queryFn: () => apiFetch('/rh/employes'), retry: false })
@@ -13,12 +13,14 @@ export function useEmployes() {
 
 const STORAGE_KEY = 'rh-employe'
 
-/** The selected employee, shared by Employés and Charge de travail so moving
- *  between the two tabs keeps the same person. Per-tab convenience only. */
-export function useEmployeSelection(): [number | null, (id: number | null) => void] {
+/** The selected employee, remembered for the browser tab so coming back to RH
+ *  opens the same person. One memory per company (the console's ETM / TRM
+ *  tabs): the other company's list does not hold that person. */
+export function useEmployeSelection(societe?: SocieteRh): [number | null, (id: number | null) => void] {
+  const cle = societe ? `${STORAGE_KEY}-${societe}` : STORAGE_KEY
   const [id, setId] = useState<number | null>(() => {
     try {
-      const v = Number(sessionStorage.getItem(STORAGE_KEY))
+      const v = Number(sessionStorage.getItem(cle))
       return v > 0 ? v : null
     } catch {
       return null
@@ -27,10 +29,10 @@ export function useEmployeSelection(): [number | null, (id: number | null) => vo
   const select = useCallback((next: number | null) => {
     setId(next)
     try {
-      if (next) sessionStorage.setItem(STORAGE_KEY, String(next))
-      else sessionStorage.removeItem(STORAGE_KEY)
+      if (next) sessionStorage.setItem(cle, String(next))
+      else sessionStorage.removeItem(cle)
     } catch { /* storage unavailable — selection just isn't remembered */ }
-  }, [])
+  }, [cle])
   return [id, select]
 }
 
@@ -49,7 +51,7 @@ export function EmployeList({ employes, isLoading, isError, selectedId, onSelect
   onSelect: (id: number) => void
   searchQuery: string
   onSearchChange: (q: string) => void
-  /** Omitted = no « Nouveau » (the workload screen creates no employee). */
+  /** Omitted = no « Nouveau ». */
   onNew?: () => void
   isCreating?: boolean
   isEditing: boolean

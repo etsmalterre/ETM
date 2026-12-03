@@ -55,11 +55,12 @@ export function personneRh(u: { prenom?: string | null; nom?: string | null }): 
 }
 
 export const RH_MENU = '/rh'
-export const RH_ECRANS = ['/rh/employes', '/rh/charge'] as const
+// One screen since 2026-12-03: « Charge de travail » left the console.
+export const RH_ECRANS = ['/rh/employes'] as const
 
 /** The first lock: the RH menu granted in Écrans (admins always pass) with at
- *  least one of its screens left visible — hiding both is revoking the menu,
- *  the same rule the navigation applies. Read on every request, never cached:
+ *  least one of its screens left visible — hiding them all is revoking the
+ *  menu, the same rule the navigation applies. Read on every request, never cached:
  *  a withdrawal takes effect at once. */
 export async function peutOuvrirRh(userId: number | undefined, admin: boolean): Promise<boolean> {
   if (!userId) return false
