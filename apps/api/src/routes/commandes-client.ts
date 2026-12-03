@@ -60,6 +60,7 @@ import { buildDonationValeurData, type DonationValeurPdfData } from '../lib/dona
 import { attachDonationSql, detachDonationSql, planDonationSet } from '../lib/donation-pieces.js'
 import { FINI_EXPEDIABLE_SQL, finiNonValideRefus, isFiniExpediable, refsExpedieesDesReception } from '../lib/fini-expediable.js'
 import { LIEU_MALTERRE, refusLieuExpedition } from '../lib/lieu-expedition.js'
+import { cloturerCommande, lireALiberer } from '../lib/cloture-commande-client.js'
 import { calcLignePriceClient, expiredContractMessage } from '../lib/pricing-ligne-client.js'
 import { cotesARevoir, appliquerReprix } from '../lib/reprix-associes.js'
 import { prixUnitOf, resolveLigneTarifMode } from '../lib/tarif-client.js'
@@ -2222,7 +2223,15 @@ commandesClientRouter.put('/:id', async (req: Request, res: Response) => {
     if (d.commentaire_interne !== undefined) sets.push(`commentaire_interne = ${sqlText(d.commentaire_interne)}`)
     if (d.remise !== undefined) sets.push(`remise = ${Number(d.remise) || 0}`)
     if (d.frais_port !== undefined) sets.push(`frais_port = ${Number(d.frais_port) || 0}`)
-    if (d.est_soldee !== undefined) sets.push(`est_soldee = ${d.est_soldee}`)
+    // Closing has ONE door, PUT /:id/etat: its own permission, and the pieces still reserved in stock
+    // (lib/cloture-commande-client.ts). This route never moves the state (it took it without either check).
+    if (d.est_soldee !== undefined) {
+      const actuel = await loadCommandeSoldee(id)
+      if (actuel !== null && d.est_soldee !== (actuel === 1 ? 1 : 0)) {
+        res.status(409).json({ error: 'etat_par_cloture', message: 'L’état de la commande se change par « Clôturer » / « Rouvrir », au pied de la fiche.' })
+        return
+      }
+    }
     if (d.donation !== undefined) {
       // Permission-gated: only 403 when the value actually changes, so a
       // client echoing the current flag alongside other header edits passes.
@@ -2312,8 +2321,16 @@ commandesClientRouter.put('/:id/etat', async (req: Request, res: Response) => {
     const allowed = await userHasPermission(req.userId, isEffectiveAdmin(req), 'cloture_commande_client')
     if (!allowed) { res.status(403).json({ error: 'permission denied: cloture_commande_client' }); return }
     const est = Number(req.body?.est_soldee) === 1 ? 1 : 0
-    await query(`UPDATE commande_client SET est_soldee = ${est} WHERE IDcommande_client = ${id}`)
-    res.json({ ok: true, est_soldee: est })
+    // Never closed while pieces in stock are still reserved to it (#1433): 409 with the pieces, and
+    // `liberer` (the pieces the refusal showed) releases them with the closing. Reopening is free.
+    if (est === 1) {
+      const r = await cloturerCommande(id, lireALiberer(req.body?.liberer))
+      if (!r.ok) { res.status(409).json(r.refus); return }
+      res.json({ ok: true, est_soldee: 1, liberees: r.liberees })
+      return
+    }
+    await query(`UPDATE commande_client SET est_soldee = 0 WHERE IDcommande_client = ${id}`)
+    res.json({ ok: true, est_soldee: 0 })
   } catch (err) {
     console.error('Error toggling commande-client etat:', err)
     res.status(500).json({ error: 'Internal server error' })

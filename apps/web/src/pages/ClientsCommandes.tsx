@@ -83,6 +83,7 @@ import { apiFetch, API_URL } from '@/lib/api'
 import { invalidateCommandeClientCaches, invalidateStockCaches, invalidateSstCommandeCaches } from '@/lib/cache-sync'
 import { postEmail } from '@/lib/email'
 import { EtatPill } from '@/lib/etat-stock-fini'
+import { ClotureRefuseeDialog, estRefusCloture, piecesALiberer, type RefusCloture } from '@/components/commandes/ClotureRefusee'
 import { AvancementPill, EtatLigneTag, StatutLignePill, STATUT_LIGNE_META, type EtatLigneClient, type StatutLigneClient } from '@/lib/statut-ligne-client'
 import { SmartSearchInput, filterRowsByTags, type SearchTagDef } from '@/components/stock/SmartSearchInput'
 import { EtiquettesSpTab } from '@/components/etiquettes/EtiquettesSpTab'
@@ -921,12 +922,27 @@ export function ClientsCommandes() {
     onDiscard: () => { setIsEditing(false) },
   })
 
+  // « Clôturer » is refused while pieces in stock are still reserved to the order (#1433): the API's
+  // 409 carries them, the dialog shows them and sends them back to release them with the closing.
+  const [clotureRefus, setClotureRefus] = useState<RefusCloture | null>(null)
+  const [clotureErreur, setClotureErreur] = useState<string | null>(null)
   const toggleEtatMut = useMutation({
-    mutationFn: (newEtat: number) => apiFetch(`/commandes-client/${selectedId}/etat`, {
+    mutationFn: (p: { etat: number; liberer?: { fini: number[]; ecru: number[] } }) => apiFetch(`/commandes-client/${selectedId}/etat`, {
       method: 'PUT',
-      body: JSON.stringify({ est_soldee: newEtat }),
+      body: JSON.stringify({ est_soldee: p.etat, ...(p.liberer ? { liberer: p.liberer } : {}) }),
     }),
-    onSuccess: invalidateAll,
+    onSuccess: (_data, p) => {
+      setClotureRefus(null)
+      setClotureErreur(null)
+      invalidateAll()
+      // Released pieces are free stock again, on every stock screen.
+      if (p.liberer) invalidateStockCaches(queryClient)
+    },
+    onError: (e: unknown, p) => {
+      const corps = (e as { body?: unknown })?.body
+      if (estRefusCloture(corps)) { setClotureRefus(corps); setClotureErreur(null); return }
+      if (p.liberer) setClotureErreur((corps as { message?: string } | undefined)?.message ?? 'La clôture a échoué.')
+    },
   })
 
   const handleSelect = useCallback((id: number) => {
@@ -1083,7 +1099,7 @@ export function ClientsCommandes() {
             editExpedition={editExpedition} onEditExpeditionChange={setEditExpedition}
             editIDAdresseFacturation={editIDAdresseFacturation} onEditIDAdresseFacturationChange={setEditIDAdresseFacturation}
             editIDAdresseLivraison={editIDAdresseLivraison} onEditIDAdresseLivraisonChange={setEditIDAdresseLivraison}
-            onToggleEtat={() => toggleEtatMut.mutate(detail?.est_soldee === 1 ? 0 : 1)}
+            onToggleEtat={() => toggleEtatMut.mutate({ etat: detail?.est_soldee === 1 ? 0 : 1 })}
             isTogglingEtat={toggleEtatMut.isPending}
           />
         ) : null}
@@ -1113,6 +1129,16 @@ export function ClientsCommandes() {
           onMutationSuccess={invalidateAll}
         />
       )}
+
+      <ClotureRefuseeDialog
+        refus={clotureRefus}
+        numero={detail?.numero}
+        client={detail?.client_nom}
+        isPending={toggleEtatMut.isPending}
+        error={clotureErreur}
+        onCancel={() => { setClotureRefus(null); setClotureErreur(null) }}
+        onConfirm={() => { if (clotureRefus) toggleEtatMut.mutate({ etat: 1, liberer: piecesALiberer(clotureRefus) }) }}
+      />
 
       <ConfirmDialog
         open={deleteCommandeConfirmOpen}
