@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { AlertCircle, IdCard, Loader2, Plus, Search } from 'lucide-react'
 import { Avatar } from '@/components/ui/avatar'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { apiFetch } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -43,7 +44,22 @@ export function filtrerEmployes(employes: Employe[] | undefined, q: string): Emp
   return employes.filter((e) => `${nomComplet(e)} ${e.poste}`.toLowerCase().includes(s))
 }
 
-export function EmployeList({ employes, isLoading, isError, selectedId, onSelect, searchQuery, onSearchChange, onNew, isCreating, isEditing }: {
+/** The list's §5 filter: who is still here, who left, everyone. */
+export type FiltreEtat = 'actifs' | 'archives' | 'tous'
+
+const FILTRES_ETAT: { key: FiltreEtat; label: string }[] = [
+  { key: 'actifs', label: 'Actifs' },
+  { key: 'archives', label: 'Archivés' },
+  { key: 'tous', label: 'Tous' },
+]
+
+/** Archived = the API's `archive` (departure date reached), never a rule of its own here. */
+export function filtrerParEtat(employes: Employe[] | undefined, filtre: FiltreEtat): Employe[] | undefined {
+  if (!employes || filtre === 'tous') return employes
+  return employes.filter((e) => (filtre === 'archives' ? e.archive : !e.archive))
+}
+
+export function EmployeList({ employes, isLoading, isError, selectedId, onSelect, searchQuery, onSearchChange, filtre, onFiltreChange, onNew, isCreating, isEditing }: {
   employes: Employe[]
   isLoading: boolean
   isError: boolean
@@ -51,6 +67,8 @@ export function EmployeList({ employes, isLoading, isError, selectedId, onSelect
   onSelect: (id: number) => void
   searchQuery: string
   onSearchChange: (q: string) => void
+  filtre: FiltreEtat
+  onFiltreChange: (f: FiltreEtat) => void
   /** Omitted = no « Nouveau ». */
   onNew?: () => void
   isCreating?: boolean
@@ -58,7 +76,7 @@ export function EmployeList({ employes, isLoading, isError, selectedId, onSelect
 }) {
   return (
     <div className="flex flex-col h-full rounded-lg border shadow-sm bg-zinc-100/80">
-      <div className="p-3 border-b rounded-t-lg bg-zinc-200/50">
+      <div className="p-3 border-b rounded-t-lg bg-zinc-200/50 space-y-2">
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <input
@@ -69,6 +87,21 @@ export function EmployeList({ employes, isLoading, isError, selectedId, onSelect
             autoComplete="off"
             className="w-full h-9 pl-9 pr-3 text-sm rounded-md border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring"
           />
+        </div>
+        <div className="flex flex-wrap gap-1">
+          {FILTRES_ETAT.map((opt) => (
+            <button
+              key={opt.key}
+              type="button"
+              onClick={() => onFiltreChange(opt.key)}
+              className={cn(
+                'px-2 py-1 text-xs rounded-md transition-colors flex-grow basis-[calc(33.333%-0.25rem)]',
+                filtre === opt.key ? 'bg-accent text-accent-foreground shadow-sm font-medium' : 'text-muted-foreground hover:bg-accent/10',
+              )}
+            >
+              {opt.label}
+            </button>
+          ))}
         </div>
       </div>
       <div className="flex-1 overflow-auto p-3 space-y-2 scrollbar-transparent">
@@ -82,7 +115,7 @@ export function EmployeList({ employes, isLoading, isError, selectedId, onSelect
         ) : employes.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-8 text-muted-foreground">
             <IdCard className="h-12 w-12 mb-3 opacity-50" />
-            <p className="text-sm">Aucun employé</p>
+            <p className="text-sm">{filtre === 'archives' ? 'Aucun employé archivé' : 'Aucun employé'}</p>
           </div>
         ) : (
           employes.map((e) => (
@@ -95,10 +128,14 @@ export function EmployeList({ employes, isLoading, isError, selectedId, onSelect
               )}
             >
               <Avatar className="h-9 w-9 text-xs" src={photoUrl(e)} alt={nomComplet(e)} fallback={initiales(e)} />
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <p className="font-medium text-sm truncate">{nomComplet(e)}</p>
                 {e.poste && <p className="text-xs text-muted-foreground truncate">{e.poste}</p>}
               </div>
+              {/* Told apart only where both are listed (« Tous », or a search). */}
+              {e.archive && filtre !== 'archives' && (
+                <Badge variant="outline" className="text-[10px] py-0 text-muted-foreground flex-shrink-0">Archivé</Badge>
+              )}
             </div>
           ))
         )}

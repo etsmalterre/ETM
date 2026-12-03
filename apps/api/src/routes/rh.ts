@@ -10,7 +10,13 @@
 //   GET    /api/rh/employes/:id
 //   PUT    /api/rh/employes/:id
 //   DELETE /api/rh/employes/:id
+//   PUT    /api/rh/employes/:id/depart   { dateDepart }    « Archiver » (a date) / « Désarchiver » (null)
 //   GET|PUT|DELETE /api/rh/employes/:id/photo
+//   GET    /api/rh/employes/:id/documents                 never the bytes
+//   POST   /api/rh/employes/:id/documents    multipart    `fichier` + `libelle`
+//   GET    /api/rh/employes/:id/documents/:did            the file
+//   PUT    /api/rh/employes/:id/documents/:did  { libelle }
+//   DELETE /api/rh/employes/:id/documents/:did
 //   GET    /api/rh/employes/:id/charge[?version=]
 //   POST   /api/rh/employes/:id/charge   { dateReleve, note, taches[] }
 //   DELETE /api/rh/employes/:id/charge/:versionId
@@ -36,8 +42,15 @@ import {
   creerEmploye,
   modifierEmploye,
   supprimerEmploye,
+  ecrireDepart,
   lirePhoto,
   ecrirePhoto,
+  listerDocuments,
+  compterDocuments,
+  ajouterDocument,
+  lireDocument,
+  renommerDocument,
+  supprimerDocument,
   listerVersions,
   versionsCompletes,
   enregistrerVersion,
@@ -51,6 +64,15 @@ import {
   SOCIETES_RH,
 } from '../lib/rh-store.js'
 import { TYPES_EVENEMENT, verifierChaine } from '../lib/rh-suivi.js'
+import { MESSAGE_DEPART_AVANT_EMBAUCHE, aujourdhuiParis, refusDepart } from '../lib/rh-depart.js'
+import {
+  MAX_DOCUMENT_BYTES,
+  MAX_LIBELLE,
+  MESSAGES_REFUS_DOCUMENT,
+  afficheEnLigne,
+  libelleDocument,
+  refusAjoutDocument,
+} from '../lib/rh-documents.js'
 import { renderToBuffer } from '@react-pdf/renderer'
 import React from 'react'
 import { SuiviRhPdf } from '../lib/pdf/SuiviRhPdf.js'
@@ -60,6 +82,9 @@ import { INDICATEURS, volumesPour } from '../lib/rh-indicateurs.js'
 export const rhRouter: RouterType = Router()
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } })
+
+/** multer reads filenames as latin1; browsers send UTF-8. */
+const nomFichier = (f: Express.Multer.File) => Buffer.from(f.originalname, 'latin1').toString('utf8')
 
 /** Wrap a handler: RhIndisponible → 503, anything else → 500. */
 function h(fn: (req: Request, res: Response) => Promise<void>) {
@@ -142,7 +167,19 @@ const UpdateSchema = z.object({
   idutilisateur: z.number().int().positive().nullable(),
   heuresContrat: z.number().positive().max(60),
   societe: SOCIETE.optional(),
+  // Optional like `societe`: a console bundle from before 2026-12-03 does not
+  // send it, and the departure date then stays as it is.
+  dateDepart: DATE.optional(),
 })
+
+/** 400 in the shape of a validation failure, so the fiche names the field. */
+function refuserDepart(res: Response): void {
+  res.status(400).json({
+    error: 'depart_avant_embauche',
+    message: MESSAGE_DEPART_AVANT_EMBAUCHE,
+    issues: [{ path: ['dateDepart'], message: MESSAGE_DEPART_AVANT_EMBAUCHE }],
+  })
+}
 
 rhRouter.put('/employes/:id', h(async (req, res) => {
   const id = idParam(req)
@@ -151,11 +188,47 @@ rhRouter.put('/employes/:id', h(async (req, res) => {
     res.status(400).json({ error: 'Validation failed', issues: parsed.success ? undefined : parsed.error.issues })
     return
   }
+  const actuel = await lireEmploye(id)
+  if (!actuel) {
+    res.status(404).json({ error: 'Not found' })
+    return
+  }
+  const depart = parsed.data.dateDepart === undefined ? actuel.dateDepart : parsed.data.dateDepart
+  if (refusDepart(parsed.data.dateEmbauche, depart)) {
+    refuserDepart(res)
+    return
+  }
   if (!(await modifierEmploye(id, parsed.data, req.personneRh!.cle))) {
     res.status(404).json({ error: 'Not found' })
     return
   }
   await journaliser(req.personneRh!.cle, 'modification_employe', String(id))
+  res.json(await lireEmploye(id))
+}))
+
+// The departure date alone: « Archiver » sends a date, « Désarchiver » null.
+// Archived = that date is today or earlier (lib/rh-depart.ts); a date to come
+// is accepted and keeps the fiche active until then.
+const DepartSchema = z.object({ dateDepart: DATE })
+
+rhRouter.put('/employes/:id/depart', h(async (req, res) => {
+  const id = idParam(req)
+  const parsed = DepartSchema.safeParse(req.body)
+  if (!id || !parsed.success) {
+    res.status(400).json({ error: 'Validation failed', issues: parsed.success ? undefined : parsed.error.issues })
+    return
+  }
+  const employe = await lireEmploye(id)
+  if (!employe) {
+    res.status(404).json({ error: 'Not found' })
+    return
+  }
+  if (refusDepart(employe.dateEmbauche, parsed.data.dateDepart)) {
+    refuserDepart(res)
+    return
+  }
+  await ecrireDepart(id, parsed.data.dateDepart, req.personneRh!.cle)
+  await journaliser(req.personneRh!.cle, 'depart_employe', `${id}:${parsed.data.dateDepart ?? 'efface'}`)
   res.json(await lireEmploye(id))
 }))
 
@@ -169,11 +242,14 @@ rhRouter.delete('/employes/:id', h(async (req, res) => {
     })
     return
   }
+  // The documents go with the fiche (CASCADE), like the photo and the relevés:
+  // the journal keeps how many were lost.
+  const documents = id ? await compterDocuments(id) : 0
   if (!id || !(await supprimerEmploye(id))) {
     res.status(404).json({ error: 'Not found' })
     return
   }
-  await journaliser(req.personneRh!.cle, 'suppression_employe', String(id))
+  await journaliser(req.personneRh!.cle, 'suppression_employe', documents > 0 ? `${id}:${documents} documents` : String(id))
   res.json({ ok: true })
 }))
 
@@ -225,6 +301,114 @@ rhRouter.delete('/employes/:id/photo', h(async (req, res) => {
   const id = idParam(req)
   if (id) await ecrirePhoto(id, null, req.personneRh!.cle)
   res.json({ photoMaj: null })
+}))
+
+// ── Documents (ordinary files of a fiche, lib/rh-documents.ts) ──
+// Unlike the Suivi they can be renamed and deleted. Bytes in PostgreSQL only.
+
+const uploadDocument = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_DOCUMENT_BYTES, files: 1 } })
+
+const didParam = (req: Request) => {
+  const did = Number(req.params.did)
+  return Number.isInteger(did) && did > 0 ? did : null
+}
+
+rhRouter.get('/employes/:id/documents', h(async (req, res) => {
+  const id = idParam(req)
+  if (!id || !(await lireEmploye(id))) {
+    res.status(404).json({ error: 'Not found' })
+    return
+  }
+  res.json(await listerDocuments(id))
+}))
+
+rhRouter.post('/employes/:id/documents', (req, res, next) => {
+  uploadDocument.single('fichier')(req, res, (err: unknown) => {
+    if (err) {
+      const trop = err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE'
+      res.status(400).json({
+        error: 'document_invalide',
+        message: trop ? MESSAGES_REFUS_DOCUMENT.trop_lourd : 'Document refusé (un seul fichier à la fois).',
+      })
+      return
+    }
+    next()
+  })
+}, h(async (req, res) => {
+  const id = idParam(req)
+  if (!id || !(await lireEmploye(id))) {
+    res.status(404).json({ error: 'Not found' })
+    return
+  }
+  const refus = refusAjoutDocument(await compterDocuments(id), req.file?.buffer.length ?? 0)
+  if (refus || !req.file) {
+    const code = refus ?? 'fichier_manquant'
+    res.status(code === 'trop_de_documents' ? 409 : 400).json({ error: code, message: MESSAGES_REFUS_DOCUMENT[code] })
+    return
+  }
+  const nom = nomFichier(req.file).slice(0, 200)
+  const doc = await ajouterDocument(id, {
+    libelle: libelleDocument(typeof req.body?.libelle === 'string' ? req.body.libelle : '', nom),
+    nomFichier: nom,
+    typeMime: req.file.mimetype || 'application/octet-stream',
+    contenu: req.file.buffer,
+  }, req.personneRh!.label)
+  await journaliser(req.personneRh!.cle, 'ajout_document', `${id}:${doc.id}:${doc.sha256}`)
+  res.status(201).json(doc)
+}))
+
+rhRouter.get('/employes/:id/documents/:did', h(async (req, res) => {
+  const id = idParam(req)
+  const did = didParam(req)
+  const doc = id && did ? await lireDocument(id, did) : null
+  if (!doc) {
+    res.status(404).json({ error: 'Not found' })
+    return
+  }
+  await journaliser(req.personneRh!.cle, 'consultation_document', `${id}:${did}`)
+  const inline = afficheEnLigne(doc.typeMime)
+  res.setHeader('Content-Type', inline ? doc.typeMime : 'application/octet-stream')
+  res.setHeader(
+    'Content-Disposition',
+    `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(doc.nomFichier)}`,
+  )
+  // Personal data: never kept by a shared cache, nor by the browser.
+  res.setHeader('Cache-Control', 'private, no-store')
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  // The fiche shows it in a viewer (an iframe from the web app's origin).
+  res.removeHeader('X-Frame-Options')
+  res.removeHeader('Content-Security-Policy')
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin')
+  res.end(doc.contenu)
+}))
+
+const LibelleSchema = z.object({ libelle: z.string().trim().min(1).max(MAX_LIBELLE) })
+
+rhRouter.put('/employes/:id/documents/:did', h(async (req, res) => {
+  const id = idParam(req)
+  const did = didParam(req)
+  const parsed = LibelleSchema.safeParse(req.body)
+  if (!id || !did || !parsed.success) {
+    res.status(400).json({ error: 'Validation failed', issues: parsed.success ? undefined : parsed.error.issues })
+    return
+  }
+  if (!(await renommerDocument(id, did, parsed.data.libelle))) {
+    res.status(404).json({ error: 'Not found' })
+    return
+  }
+  await journaliser(req.personneRh!.cle, 'renommage_document', `${id}:${did}`)
+  res.json({ ok: true })
+}))
+
+rhRouter.delete('/employes/:id/documents/:did', h(async (req, res) => {
+  const id = idParam(req)
+  const did = didParam(req)
+  if (!id || !did || !(await supprimerDocument(id, did))) {
+    res.status(404).json({ error: 'Not found' })
+    return
+  }
+  await journaliser(req.personneRh!.cle, 'suppression_document', `${id}:${did}`)
+  res.json({ ok: true })
 }))
 
 // ── Workload ─────────────────────────────────────────────
@@ -357,9 +541,6 @@ const EvenementSchema = z.object({
   rectifie: z.number().int().positive().nullable().default(null),
 })
 
-/** multer reads filenames as latin1; browsers send UTF-8. */
-const nomFichier = (f: Express.Multer.File) => Buffer.from(f.originalname, 'latin1').toString('utf8')
-
 rhRouter.get('/employes/:id/evenements', h(async (req, res) => {
   const id = idParam(req)
   if (!id || !(await lireEmploye(id))) {
@@ -395,7 +576,7 @@ rhRouter.post('/employes/:id/evenements', (req, res, next) => {
     return
   }
   // Today in France, not UTC — just after midnight the UTC date is still yesterday.
-  const aujourdhui = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date())
+  const aujourdhui = aujourdhuiParis()
   if (parsed.data.dateEvenement > aujourdhui) {
     res.status(400).json({ error: 'date_future', message: 'La date de l’événement ne peut pas être dans le futur.' })
     return
@@ -470,7 +651,7 @@ rhRouter.get('/employes/:id/evenements/:eid/pieces/:pid', h(async (req, res) => 
   }
   await journaliser(req.personneRh!.cle, 'consultation_piece', `${id}:${eid}:${pid}`)
   // Only types a browser renders safely are shown inline; everything else downloads.
-  const inline = piece.typeMime === 'application/pdf' || /^image\/(png|jpeg|gif|webp)$/.test(piece.typeMime)
+  const inline = afficheEnLigne(piece.typeMime)
   res.setHeader('Content-Type', inline ? piece.typeMime : 'application/octet-stream')
   res.setHeader(
     'Content-Disposition',

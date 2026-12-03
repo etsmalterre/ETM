@@ -27,9 +27,40 @@ export interface Employe {
   /** YYYY-MM-DD */
   dateEmbauche: string | null
   dateNaissance: string | null
+  /** YYYY-MM-DD: the day the employee left, or will leave. */
+  dateDepart: string | null
+  /** Left already (the departure date is today or earlier), computed by the
+   *  API: apps/api/src/lib/rh-depart.ts. Never derive it here. */
+  archive: boolean
   idutilisateur: number | null
   heuresContrat: number
   photoMaj: string | null
+}
+
+// ── Documents (apps/api/src/lib/rh-documents.ts) ──
+
+export interface DocumentRh {
+  id: number
+  libelle: string
+  nomFichier: string
+  typeMime: string
+  taille: number
+  sha256: string
+  /** ISO, server time */
+  ajouteLe: string
+  ajoutePar: string
+}
+
+/** Mirror of the API's limit for one file. */
+export const MAX_DOCUMENT_BYTES = 15 * 1024 * 1024
+
+export function documentUrl(idemploye: number, d: Pick<DocumentRh, 'id'>): string {
+  return `${API_URL}/rh/employes/${idemploye}/documents/${d.id}`
+}
+
+/** What the API serves inline, hence what the viewer can show (`afficheEnLigne`). */
+export function documentAffichable(typeMime: string): boolean {
+  return typeMime === 'application/pdf' || /^image\/(png|jpeg|gif|webp)$/.test(typeMime)
 }
 
 // ── Suivi (append-only record, apps/api/src/lib/rh-suivi.ts) ──
@@ -137,6 +168,12 @@ export function joursAvantAnniversaire(d: string | null, today = new Date()): nu
   let next = new Date(t0.getFullYear(), m - 1, j)
   if (next < t0) next = new Date(t0.getFullYear() + 1, m - 1, j)
   return Math.round((next.getTime() - t0.getTime()) / 86_400_000)
+}
+
+/** A YYYY-MM-DD date as a local Date, for `ecart()` and friends. */
+export function dateLocale(d: string): Date {
+  const { y, m, j } = parseIso(d)
+  return new Date(y, m - 1, j)
 }
 
 export function todayIso(today = new Date()): string {

@@ -1,4 +1,5 @@
-// RH data: employees, their workload versions, the RH codes and a journal.
+// RH data: employees, their documents, their Suivi, their workload versions,
+// the RH codes and a journal.
 //
 // Stored in PostgreSQL, database `rh` (dev twin `rh_dev`), role `rh_api` —
 // windev_migration docs/plan.md D9: data WinDev never had is born in
@@ -10,6 +11,7 @@
 import postgres from 'postgres'
 import type { TacheCharge, VersionCharge } from './rh-charge.js'
 import { hashEvenement, sha256, type EvenementScelle, type MaillonChaine } from './rh-suivi.js'
+import { aujourdhuiParis, estArchive } from './rh-depart.js'
 
 type Sql = ReturnType<typeof postgres>
 
@@ -133,6 +135,27 @@ export const MIGRATIONS: string[] = [
      CHECK (societe IN ('etm', 'trm'));
    UPDATE employe SET societe = 'etm'
      WHERE prenom ILIKE 'pierre%emmanuel%' OR prenom ILIKE 'la_ti_ia%';`,
+  // Slot 6: the departure of an employee and the documents of a fiche
+  // (2026-12-03). `date_depart` is the ONE source of truth of the archive
+  // (lib/rh-depart.ts): no flag beside it. `employe_document` holds ordinary
+  // documents (lib/rh-documents.ts): no append-only trigger, and they go with
+  // the fiche (CASCADE, as the photo and the relevés do; a fiche with a Suivi
+  // cannot be deleted anyway). Additive and idempotent: rh_dev is shared with
+  // the API of master.
+  `ALTER TABLE employe ADD COLUMN IF NOT EXISTS date_depart date;
+   CREATE TABLE IF NOT EXISTS employe_document (
+     id           serial PRIMARY KEY,
+     idemploye    integer NOT NULL REFERENCES employe (id) ON DELETE CASCADE,
+     libelle      text NOT NULL,
+     nom_fichier  text NOT NULL,
+     type_mime    text NOT NULL,
+     taille       integer NOT NULL,
+     sha256       text NOT NULL,
+     contenu      bytea NOT NULL,
+     ajoute_le    timestamptz NOT NULL DEFAULT now(),
+     ajoute_par   text NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS employe_document_employe ON employe_document (idemploye);`,
 ]
 
 function db(): Sql {
@@ -204,6 +227,11 @@ export interface Employe {
   /** YYYY-MM-DD or null */
   dateEmbauche: string | null
   dateNaissance: string | null
+  /** YYYY-MM-DD or null: the day the employee left, or will leave. */
+  dateDepart: string | null
+  /** Left already: `dateDepart` is today or earlier in Paris (lib/rh-depart.ts).
+   *  Computed at read time, never stored. */
+  archive: boolean
   idutilisateur: number | null
   heuresContrat: number
   /** ISO timestamp of the photo, null = no photo (also the cache-buster). */
@@ -219,6 +247,7 @@ interface EmployeRow {
   email: string
   date_embauche: string | null
   date_naissance: string | null
+  date_depart: string | null
   idutilisateur: number | null
   heures_contrat: string
   photo_maj: Date | null
@@ -234,6 +263,8 @@ function versEmploye(r: EmployeRow): Employe {
     email: r.email,
     dateEmbauche: r.date_embauche,
     dateNaissance: r.date_naissance,
+    dateDepart: r.date_depart,
+    archive: estArchive(r.date_depart, aujourdhuiParis()),
     idutilisateur: r.idutilisateur,
     heuresContrat: Number(r.heures_contrat),
     photoMaj: r.photo_maj ? r.photo_maj.toISOString() : null,
@@ -244,6 +275,7 @@ function versEmploye(r: EmployeRow): Employe {
 const COLONNES_EMPLOYE = `id, prenom, nom, societe, poste, email,
   to_char(date_embauche, 'YYYY-MM-DD') AS date_embauche,
   to_char(date_naissance, 'YYYY-MM-DD') AS date_naissance,
+  to_char(date_depart, 'YYYY-MM-DD') AS date_depart,
   idutilisateur, heures_contrat, photo_maj`
 
 export async function listerEmployes(): Promise<Employe[]> {
@@ -276,6 +308,8 @@ export interface ChampsEmploye {
   heuresContrat: number
   /** Omitted = the employee stays in their company. */
   societe?: SocieteRh
+  /** Omitted = the departure date is left as it is; null clears it. */
+  dateDepart?: string | null
 }
 
 export async function modifierEmploye(id: number, c: ChampsEmploye, par: string): Promise<boolean> {
@@ -286,7 +320,17 @@ export async function modifierEmploye(id: number, c: ChampsEmploye, par: string)
       date_embauche = ${c.dateEmbauche}, date_naissance = ${c.dateNaissance},
       idutilisateur = ${c.idutilisateur}, heures_contrat = ${c.heuresContrat},
       societe = COALESCE(${c.societe ?? null}, societe),
+      date_depart = ${c.dateDepart === undefined ? s`date_depart` : c.dateDepart},
       modifie_le = now(), modifie_par = ${par}
+    WHERE id = ${id}`
+  return r.count > 0
+}
+
+/** Write the departure date alone (« Archiver » / « Désarchiver »); null clears it. */
+export async function ecrireDepart(id: number, dateDepart: string | null, par: string): Promise<boolean> {
+  const s = await conn()
+  const r = await s`
+    UPDATE employe SET date_depart = ${dateDepart}, modifie_le = now(), modifie_par = ${par}
     WHERE id = ${id}`
   return r.count > 0
 }
@@ -310,6 +354,98 @@ export async function ecrirePhoto(id: number, jpeg: Buffer | null, par: string):
       modifie_le = now(), modifie_par = ${par}
     WHERE id = ${id} RETURNING photo_maj`
   return row?.photo_maj ? row.photo_maj.toISOString() : null
+}
+
+// ── Documents (ordinary files of a fiche, lib/rh-documents.ts) ──
+
+export interface DocumentRh {
+  id: number
+  libelle: string
+  nomFichier: string
+  typeMime: string
+  taille: number
+  sha256: string
+  /** ISO timestamp */
+  ajouteLe: string
+  ajoutePar: string
+}
+
+interface DocumentRow {
+  id: number
+  libelle: string
+  nom_fichier: string
+  type_mime: string
+  taille: number
+  sha256: string
+  ajoute_le: Date
+  ajoute_par: string
+}
+
+function versDocument(r: DocumentRow): DocumentRh {
+  return {
+    id: r.id,
+    libelle: r.libelle,
+    nomFichier: r.nom_fichier,
+    typeMime: r.type_mime,
+    taille: r.taille,
+    sha256: r.sha256,
+    ajouteLe: r.ajoute_le.toISOString(),
+    ajoutePar: r.ajoute_par,
+  }
+}
+
+/** A fiche's documents, newest first. Never the bytes. */
+export async function listerDocuments(idemploye: number): Promise<DocumentRh[]> {
+  const s = await conn()
+  const rows = await s<DocumentRow[]>`
+    SELECT id, libelle, nom_fichier, type_mime, taille, sha256, ajoute_le, ajoute_par
+    FROM employe_document WHERE idemploye = ${idemploye} ORDER BY ajoute_le DESC, id DESC`
+  return rows.map(versDocument)
+}
+
+export async function compterDocuments(idemploye: number): Promise<number> {
+  const s = await conn()
+  const [row] = await s<{ n: string }[]>`SELECT count(*) AS n FROM employe_document WHERE idemploye = ${idemploye}`
+  return Number(row.n)
+}
+
+export async function ajouterDocument(
+  idemploye: number,
+  d: { libelle: string; nomFichier: string; typeMime: string; contenu: Buffer },
+  par: string,
+): Promise<DocumentRh> {
+  const s = await conn()
+  const [row] = await s<DocumentRow[]>`
+    INSERT INTO employe_document (idemploye, libelle, nom_fichier, type_mime, taille, sha256, contenu, ajoute_par)
+    VALUES (${idemploye}, ${d.libelle}, ${d.nomFichier}, ${d.typeMime}, ${d.contenu.length}, ${sha256(d.contenu)},
+            ${d.contenu}, ${par})
+    RETURNING id, libelle, nom_fichier, type_mime, taille, sha256, ajoute_le, ajoute_par`
+  return versDocument(row)
+}
+
+/** One document with its bytes. Scoped to the fiche: another employee's id is a miss. */
+export async function lireDocument(
+  idemploye: number,
+  iddocument: number,
+): Promise<{ nomFichier: string; typeMime: string; contenu: Buffer } | null> {
+  const s = await conn()
+  const [row] = await s<Array<{ nom_fichier: string; type_mime: string; contenu: Buffer }>>`
+    SELECT nom_fichier, type_mime, contenu FROM employe_document
+    WHERE id = ${iddocument} AND idemploye = ${idemploye}`
+  return row ? { nomFichier: row.nom_fichier, typeMime: row.type_mime, contenu: row.contenu } : null
+}
+
+export async function renommerDocument(idemploye: number, iddocument: number, libelle: string): Promise<boolean> {
+  const s = await conn()
+  const r = await s`
+    UPDATE employe_document SET libelle = ${libelle} WHERE id = ${iddocument} AND idemploye = ${idemploye}`
+  return r.count > 0
+}
+
+export async function supprimerDocument(idemploye: number, iddocument: number): Promise<boolean> {
+  const s = await conn()
+  const r = await s`DELETE FROM employe_document WHERE id = ${iddocument} AND idemploye = ${idemploye}`
+  return r.count > 0
 }
 
 // ── Workload versions ────────────────────────────────────
