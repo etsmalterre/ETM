@@ -5615,7 +5615,7 @@ async function besoinsFilDeLigne(ctx: ClientLineContext) {
  *  in the line's dim: the scarcest yarn of the recipe decides (a line has its matter only when
  *  every yarn is there). The order screen's gauge shows it as its last stage, « Fil réservé ».
  *  Reservations a knitting order took are counted through its affectation, never here. */
-async function filReserveParLigne(
+export async function filReserveParLigne(
   lignes: { id: number; typeKind: number; refId: number; coloriId: number; unite: number }[],
 ): Promise<Map<number, number>> {
   const out = new Map<number, number>()

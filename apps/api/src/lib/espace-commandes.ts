@@ -9,6 +9,11 @@
 //    roll reservations / magasins, and the LINE commentaire (staff shorthand: « en stt », « S LE 09/01 » — the
 //    confirmation PDF doesn't print it). The ORDER commentaire is the customer-facing one: the PDF prints it.
 //
+// Shown since 2026-12-03 (Vincent): where the matter of a line stands, as the QUANTITIES of the order screen's gauge
+// (`avancement`: shipped, ready, at the dyer, on the knitting machines, yarn reserved) — figures only. What stays
+// out: who knits or dyes, their dates and urgencies, the earliest date and its margin, the line's red / amber
+// colour (our to-do list, not the order's state), launch dates, yarn orders.
+//
 // Status: ETM's only order status is est_soldee, closed by hand. The customer sees what actually shipped
 // (statutCommande below). « Expédié » is ETM's own figure (lineReservationAggregates: rolls of the line with
 // état Expédié or on a shipment; divers: the expedition_divers ledger). Donation orders are not the customer's.
@@ -23,6 +28,7 @@ import { withAdresseADefinir, isAdresseADefinir } from './adresse-a-definir.js'
 import {
   diversKey,
   diversShippedByArticle,
+  filReserveParLigne,
   lineDim,
   lineReservationAggregates,
   resolveColorisLabel,
@@ -31,6 +37,7 @@ import {
   resolveRefLabel,
   resolveTransporteurNamesCC,
   uniteLabel,
+  type AgregatLigne,
   buildClientPdfData,
   renderClientPdfBuffer,
 } from '../routes/commandes-client.js'
@@ -58,6 +65,38 @@ export function statutCommande(estSoldee: boolean, lignes: StatutLigne[]): Statu
   if (lignes.length > 0 && lignes.every((s) => s === 'expediee')) return 'expediee'
   if (lignes.some((s) => s === 'partielle' || s === 'expediee')) return 'partielle'
   return 'en_cours'
+}
+
+/** Where the matter of a line stands, in the line's unit: one figure per stage, the furthest along first — the
+ *  segments of its gauge. */
+export interface AvancementLigne {
+  expedie: number
+  /** in stock, validated: ready to ship */
+  pret: number
+  /** at the dyer, quality control included */
+  ennoblissement: number
+  /** on a knitting order, still to knit */
+  tricotage: number
+  /** yarn reserved for the line, as the fabric it will make */
+  fil: number
+}
+
+const round1 = (v: number) => Math.round(Math.max(0, v) * 10) / 10
+
+/** The customer's gauge from ETM's figures. The yarn reserved carries a margin for knitting defects and can go
+ *  beyond the line (the order screen shows it, 2026-10-26): here it stops at what the other stages leave of the
+ *  quantity — a customer reads « 1 537 ml » on a 1 440 ml line as a mistake. */
+export function avancementLigne(
+  quantite: number, expedie: number, etapes: { pret: number; ennoblissement: number; tricotage: number }, fil: number,
+): AvancementLigne {
+  const avant = expedie + etapes.pret + etapes.ennoblissement + etapes.tricotage
+  return {
+    expedie: round1(expedie),
+    pret: round1(etapes.pret),
+    ennoblissement: round1(etapes.ennoblissement),
+    tricotage: round1(etapes.tricotage),
+    fil: round1(Math.min(fil, quantite - avant)),
+  }
 }
 
 /** HFSQL YYYYMMDD → YYYY-MM-DD; anything else (empty, 0, garbage) → null. */
@@ -129,6 +168,8 @@ export interface LigneCommande {
   /** Shipped so far, in the line's unit; null when it can't be measured. */
   expedie: number | null
   statut: StatutLigne
+  /** The stages of the line's matter; null for a divers line, a line in U or m², and on a closed order. */
+  avancement: AvancementLigne | null
 }
 
 export interface Expedition {
@@ -186,8 +227,9 @@ interface LigneRow {
 const LIGNE_COLS = `IDligne_commande_client, IDcommande_client, TYPE AS type_kind, IDreference, IDcolori,
   IDVariation1, IDVariation2, quantite, unite, prix, date_livraison, IDetude_col`
 
-/** Shipped quantity per line id, in the line's own unit (null = not measurable). */
-async function expedieParLigne(lignes: LigneRow[]): Promise<Map<number, number | null>> {
+/** Shipped quantity per line id, in the line's own unit (null = not measurable); `agregats` (the order screen's
+ *  gauge aggregates of the roll lines) is filled on the way for who needs the other stages. */
+async function expedieParLigne(lignes: LigneRow[], agregats?: Map<number, AgregatLigne>): Promise<Map<number, number | null>> {
   const out = new Map<number, number | null>()
   if (lignes.length === 0) return out
   const agg = await lineReservationAggregates(lignes.filter((l) => Number(l.type_kind) !== 3).map((l) => ({
@@ -195,6 +237,7 @@ async function expedieParLigne(lignes: LigneRow[]): Promise<Map<number, number |
     typeKind: Number(l.type_kind) || 0,
     refId: Number(l.IDreference) || 0,
   })))
+  if (agregats) for (const [id, a] of agg) agregats.set(id, a)
   const commandesDivers = Array.from(new Set(lignes.filter((l) => Number(l.type_kind) === 3).map((l) => Number(l.IDcommande_client))))
   const divers = new Map<number, Map<string, number>>()
   for (const id of commandesDivers) divers.set(id, await diversShippedByArticle(id))
@@ -454,9 +497,18 @@ export async function commandeClient(idClient: number, idCommande: number): Prom
   const lignes = lignesRaw
   const soldee = Number(h.est_soldee) === 1
 
-  const [maps, expedie, designations, variations, livraison, facturation, modePaiement, echeance, exp] = await Promise.all([
+  // The gauge's stages (order screen: `avancement`), open orders only: a closed one has nothing left to follow.
+  const mesurable = (l: LigneRow) => Number(l.type_kind) !== 3 && (Number(l.unite) === 1 || Number(l.unite) === 3)
+  const agregats = new Map<number, AgregatLigne>()
+  const [maps, expedie, fil, designations, variations, livraison, facturation, modePaiement, echeance, exp] = await Promise.all([
     resolveLineLabels(lignes.map((l) => ({ IDreference: l.IDreference, IDcolori: l.IDcolori, type_kind: Number(l.type_kind) || 0 }))),
-    expedieParLigne(lignes),
+    expedieParLigne(lignes, agregats),
+    soldee
+      ? new Map<number, number>()
+      : filReserveParLigne(lignes.filter(mesurable).map((l) => ({
+        id: Number(l.IDligne_commande_client), typeKind: Number(l.type_kind) || 0, refId: Number(l.IDreference) || 0,
+        coloriId: Number(l.IDcolori) || 0, unite: Number(l.unite) || 0,
+      }))),
     designationsParRef(idClient),
     resolveDiversVariations(lignes.filter((l) => Number(l.type_kind) === 3).flatMap((l) => [Number(l.IDVariation1) || 0, Number(l.IDVariation2) || 0])),
     lireAdresse(Number(h.IDadresse_livraison) || 0),
@@ -493,6 +545,16 @@ export async function commandeClient(idClient: number, idCommande: number): Prom
       expeditionPrevue: isoDate(l.date_livraison),
       expedie: e,
       statut: soldee && statutLigne(quantite, e) !== 'expediee' ? 'soldee' : statutLigne(quantite, e),
+      avancement: (() => {
+        const a = agregats.get(Number(l.IDligne_commande_client))
+        if (soldee || e === null || !mesurable(l)) return null
+        const m = lineDim(Number(l.unite)) === 'metrage'
+        return avancementLigne(quantite, e, {
+          pret: a ? (m ? a.pret_metrage : a.pret_poids) : 0,
+          ennoblissement: a ? (m ? a.enno_metrage : a.enno_poids) : 0,
+          tricotage: a ? (m ? a.trico_metrage : a.trico_poids) : 0,
+        }, fil.get(Number(l.IDligne_commande_client)) ?? 0)
+      })(),
     }
   })
   const statuts = lignesOut.map((l) => l.statut)

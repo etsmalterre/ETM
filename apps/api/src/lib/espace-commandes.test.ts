@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isoDate, statutCommande, statutLigne } from './espace-commandes.js'
+import { avancementLigne, isoDate, statutCommande, statutLigne } from './espace-commandes.js'
 
 describe('statutLigne', () => {
   it('reads nothing shipped as « à venir », including an unmeasurable line', () => {
@@ -33,5 +33,18 @@ describe('isoDate', () => {
     expect(isoDate('')).toBeNull()
     expect(isoDate('00000000')).toBeNull()
     expect(isoDate(null)).toBeNull()
+  })
+})
+
+describe('avancementLigne', () => {
+  it('gives each stage in the line unit, rounded to the decimetre', () => {
+    expect(avancementLigne(1430, 10, { pret: 853.94, ennoblissement: 908.26, tricotage: 0 }, 0))
+      .toEqual({ expedie: 10, pret: 853.9, ennoblissement: 908.3, tricotage: 0, fil: 0 })
+  })
+  it('stops the yarn reserved at what the other stages leave of the quantity', () => {
+    // 660 kg of yarn reserved make ~1 537 ml for a 1 440 ml line: the customer reads 1 440.
+    expect(avancementLigne(1440, 0, { pret: 0, ennoblissement: 0, tricotage: 0 }, 1537).fil).toBe(1440)
+    expect(avancementLigne(1440, 0, { pret: 0, ennoblissement: 0, tricotage: 1000 }, 1537).fil).toBe(440)
+    expect(avancementLigne(1440, 800, { pret: 700, ennoblissement: 0, tricotage: 0 }, 300).fil).toBe(0)
   })
 })
