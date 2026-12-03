@@ -1675,6 +1675,8 @@ export async function lineReservationAggregates(
   }
   for (const a of out.values()) {
     for (const k of Object.keys(a) as (keyof AgregatLigne)[]) { const v = a[k]; if (k !== 'nb_rolls' && typeof v === 'number') (a as any)[k] = round2c(v) }
+    // The écru at each dyer is a share of ecru_metrage / ecru_poids: same precision (order 3945).
+    for (const c of Object.values(a.ecru_chez_sst)) { c.metrage = round2c(c.metrage); c.poids = round2c(c.poids) }
   }
   return out
 }

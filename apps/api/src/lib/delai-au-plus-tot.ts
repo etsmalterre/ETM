@@ -154,11 +154,22 @@ export interface MatiereChezPartenaire { quantite: number; partenaire: string | 
 
 const pos = (x: number) => (Number.isFinite(x) && x > 0 ? x : 0)
 
+/** Below this (Ml or kg) a quantity is a rounding residue, not matter: the figures come in rounded
+ *  to the centimetre or not, and are subtracted as floats. Order 3945 (2026-12-03): 339,14 Ml of
+ *  écru against 339,1356 at the dyer left 4 mm « free », a step of its own at the dyer's standard
+ *  that ended last and hid the dyer's order, its délai and the urgency asked. */
+export const RESIDU = 0.05
+
 export function delaiAuPlusTot(e: EntreeDelai): DelaiAuPlusTot | null {
   let reste = pos(e.quantite)
   if (reste <= 0) return null
   // Cascade, most advanced matter first, as the gauge reads it (lib/besoin-stades.ts).
-  const prendre = (x: number) => { const p = Math.min(reste, pos(x)); reste -= p; return p }
+  const prendre = (x: number) => {
+    const p = Math.min(reste, pos(x))
+    reste -= p
+    if (reste < RESIDU) reste = 0
+    return p
+  }
   let enControle = 0
   if (e.kind === 'fini') {
     const nc = Math.min(pos(e.finiEnControle ?? 0), pos(e.fini))
@@ -177,6 +188,7 @@ export function delaiAuPlusTot(e: EntreeDelai): DelaiAuPlusTot | null {
     ecruLibre -= q
     chezEnno.push({ ...m, quantite: q })
   }
+  if (ecruLibre < RESIDU) ecruLibre = 0
   const tricotage = prendre(e.tricotage)
   const fil = prendre(e.fil)
   const rien = reste <= pos(e.quantite) * (1 - SEUIL_EXPEDIE) + 1e-9 ? 0 : reste

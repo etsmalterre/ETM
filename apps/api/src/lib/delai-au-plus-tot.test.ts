@@ -187,6 +187,30 @@ describe('délai au plus tôt (doctrine des délais §5 ter)', () => {
       // A date wished already passed: the step ends today at best.
       expect(chez({ urgence: { ...urgence, dateSouhaitee: '20261120' } }).etapes[0]).toMatchObject({ au: '20261124', jours: 0 })
     })
+    it('a rounding residue is not free écru: the dyer’s order decides, with its urgency (order 3945)', () => {
+      // Thursday 03/12: 339,14 Ml of écru on the line, counted 339,1356 at MATEL (délai 22/12, asked
+      // for 20/12). The 4 mm between the two made a step « to launch » at the standard, ending last.
+      const urgence = { demandeeLe: '20261203', reponseAttendue: '20261207', aRelancer: false, dateSouhaitee: '20261220' }
+      const d = delaiAuPlusTot(base({
+        quantite: 347, aujourdhui: '20261203', ecru: 339.14, enCours: true,
+        ecruChezEnnoblisseur: [{ quantite: 339.1356, partenaire: 'MATEL', delai: '20261222', engagement: '20261222', urgence }],
+      }))!
+      expect(d.etapes.map((x) => x.libelle)).toEqual(['Ennoblissement', 'Contrôle qualité'])
+      expect(d.etapes[0]).toMatchObject({ au: '20261220', estime: true, partenaire: 'MATEL', delai: '20261222', urgence })
+      // Écru really free beside the dyer's order still has its own step, at the standard.
+      const libre = delaiAuPlusTot(base({
+        quantite: 347, aujourdhui: '20261203', ecru: 339.14, enCours: true,
+        ecruChezEnnoblisseur: [{ quantite: 300, partenaire: 'MATEL', delai: '20261222', urgence }],
+      }))!
+      expect(libre.etapes[0]).toMatchObject({ libelle: 'Ennoblissement', au: '20261224' })
+      expect(libre.etapes[0].partenaire).toBeUndefined()
+    })
+    it('a float residue of the cascade is not matter still to knit', () => {
+      // 347,3 − 100,1 − 247,2 leaves 2.8e-14 in floats: no knitting step for it.
+      expect(347.3 - 100.1 - 247.2).toBeGreaterThan(0)
+      const d = delaiAuPlusTot(base({ quantite: 347.3, fini: 100.1, ecru: 247.2, tricotage: 50, enCours: true }))!
+      expect(d.etapes.map((x) => x.libelle)).toEqual(['Ennoblissement', 'Contrôle qualité'])
+    })
     it('préparation keeps the reserve', () => {
       const d = delaiAuPlusTot(base({ ecru: 1000, ecruChezEnnoblisseur: [{ quantite: 1000, partenaire: 'MATEL', delai: '20261110' }] }))!
       expect(d.etapes.at(-1)!.libelle).toBe('Réserve Malterre')
