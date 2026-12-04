@@ -13,10 +13,16 @@
 //   PUT    /api/rh/employes/:id/depart   { dateDepart }    « Archiver » (a date) / « Désarchiver » (null)
 //   GET|PUT|DELETE /api/rh/employes/:id/photo
 //   GET    /api/rh/employes/:id/documents                 never the bytes
-//   POST   /api/rh/employes/:id/documents    multipart    `fichier` + `libelle`
+//   POST   /api/rh/employes/:id/documents    multipart    `fichier` + `libelle` (+ `categorie` = contrat, else an ordinary document)
 //   GET    /api/rh/employes/:id/documents/:did            the file
 //   PUT    /api/rh/employes/:id/documents/:did  { libelle }
 //   DELETE /api/rh/employes/:id/documents/:did
+//   GET    /api/rh/employes/:id/arrets                    { arrets (with their avis), joursDouzeMois }
+//   POST   /api/rh/employes/:id/arrets       multipart    `donnees` (JSON) + optional `fichier` (the avis)
+//   PUT    /api/rh/employes/:id/arrets/:aid  { nature, dateDebut, dateFin, note }   a correction
+//   POST   /api/rh/employes/:id/arrets/:aid/prolongation  multipart  `donnees` { dateFin } + optional `fichier`
+//   POST   /api/rh/employes/:id/arrets/:aid/documents     multipart  `fichier` + `libelle`: one more avis
+//   DELETE /api/rh/employes/:id/arrets/:aid               its avis stay on the fiche
 //   GET    /api/rh/employes/:id/charge[?version=]
 //   POST   /api/rh/employes/:id/charge   { dateReleve, note, taches[] }
 //   DELETE /api/rh/employes/:id/charge/:versionId
@@ -51,6 +57,16 @@ import {
   lireDocument,
   renommerDocument,
   supprimerDocument,
+  listerArrets,
+  compterArrets,
+  creerArret,
+  modifierArret,
+  prolongerArret,
+  joindreAvis,
+  supprimerArret,
+  ArretRefuse,
+  type AvisArret,
+  type ChampsArret,
   listerVersions,
   versionsCompletes,
   enregistrerVersion,
@@ -70,12 +86,25 @@ import {
   MAX_LIBELLE,
   MESSAGES_REFUS_DOCUMENT,
   afficheEnLigne,
+  categorieDocument,
   libelleDocument,
   refusAjoutDocument,
 } from '../lib/rh-documents.js'
+import {
+  MAX_NOTE_ARRET,
+  MESSAGES_REFUS_ARRET,
+  NATURES_ARRET,
+  etatArret,
+  joursArret,
+  joursDouzeMois,
+  libelleAvis,
+  trierArrets,
+  type NatureArret,
+} from '../lib/rh-arrets.js'
 import { renderToBuffer } from '@react-pdf/renderer'
 import React from 'react'
 import { SuiviRhPdf } from '../lib/pdf/SuiviRhPdf.js'
+import { monterEntretiens } from './rh-entretiens.js'
 import { normaliserTache, estMesuree, heuresSemaine, totauxSimples, evolutionMensuelle, moisListe, volumeLisse, lundiDe } from '../lib/rh-charge.js'
 import { INDICATEURS, volumesPour } from '../lib/rh-indicateurs.js'
 
@@ -164,12 +193,29 @@ const UpdateSchema = z.object({
   email: z.union([z.literal(''), z.string().trim().email().max(200)]),
   dateEmbauche: DATE,
   dateNaissance: DATE,
-  idutilisateur: z.number().int().positive().nullable(),
-  heuresContrat: z.number().positive().max(60),
+  // Optional since 2026-12-04: « Compte ETM » left the fiche (Vincent: « retire
+  // la carte compte etm »). Omitted = the link is left as it is; a number or
+  // null still writes it (a console bundle from before, the import script).
+  idutilisateur: z.number().int().positive().nullable().optional(),
+  // Optional since 2026-12-04: the fiche no longer shows nor sends the contract
+  // hours nor the company (Vincent: « Supprimer ces champs »). Both columns
+  // stay; a console bundle from before still sends them and they are written.
+  heuresContrat: z.number().positive().max(60).optional(),
   societe: SOCIETE.optional(),
   // Optional like `societe`: a console bundle from before 2026-12-03 does not
   // send it, and the departure date then stays as it is.
   dateDepart: DATE.optional(),
+  // Contact details (2026-12-04), optional for the same reason: omitted = left
+  // as it is, '' = cleared. Light checks only: an e-mail looks like one, a
+  // phone is free text (spaces, dots, +33), no format on the address. Their
+  // values never go to `rh.journal`: the journal line stays the fiche's id.
+  emailPerso: z.union([z.literal(''), z.string().trim().email().max(200)]).optional(),
+  telephone: z.string().trim().max(30).optional(),
+  adresse: z.string().trim().max(200).optional(),
+  codePostal: z.string().trim().max(10).optional(),
+  ville: z.string().trim().max(100).optional(),
+  urgenceNom: z.string().trim().max(100).optional(),
+  urgenceTelephone: z.string().trim().max(30).optional(),
 })
 
 /** 400 in the shape of a validation failure, so the fiche names the field. */
@@ -242,14 +288,16 @@ rhRouter.delete('/employes/:id', h(async (req, res) => {
     })
     return
   }
-  // The documents go with the fiche (CASCADE), like the photo and the relevés:
-  // the journal keeps how many were lost.
+  // The documents and the arrêts de travail go with the fiche (CASCADE), like
+  // the photo and the relevés: the journal keeps how many were lost.
   const documents = id ? await compterDocuments(id) : 0
+  const arrets = id ? await compterArrets(id) : 0
   if (!id || !(await supprimerEmploye(id))) {
     res.status(404).json({ error: 'Not found' })
     return
   }
-  await journaliser(req.personneRh!.cle, 'suppression_employe', documents > 0 ? `${id}:${documents} documents` : String(id))
+  const perdus = [documents > 0 ? `${documents} documents` : '', arrets > 0 ? `${arrets} arrets` : ''].filter(Boolean)
+  await journaliser(req.personneRh!.cle, 'suppression_employe', perdus.length > 0 ? `${id}:${perdus.join(', ')}` : String(id))
   res.json({ ok: true })
 }))
 
@@ -322,7 +370,9 @@ rhRouter.get('/employes/:id/documents', h(async (req, res) => {
   res.json(await listerDocuments(id))
 }))
 
-rhRouter.post('/employes/:id/documents', (req, res, next) => {
+/** One file in the field `fichier`, with the document limits. Shared by the
+ *  documents of a fiche and the avis of an arrêt, which are documents too. */
+function recevoirFichier(req: Request, res: Response, next: NextFunction): void {
   uploadDocument.single('fichier')(req, res, (err: unknown) => {
     if (err) {
       const trop = err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE'
@@ -334,7 +384,9 @@ rhRouter.post('/employes/:id/documents', (req, res, next) => {
     }
     next()
   })
-}, h(async (req, res) => {
+}
+
+rhRouter.post('/employes/:id/documents', recevoirFichier, h(async (req, res) => {
   const id = idParam(req)
   if (!id || !(await lireEmploye(id))) {
     res.status(404).json({ error: 'Not found' })
@@ -352,8 +404,10 @@ rhRouter.post('/employes/:id/documents', (req, res, next) => {
     nomFichier: nom,
     typeMime: req.file.mimetype || 'application/octet-stream',
     contenu: req.file.buffer,
+    // « Contrat » tab = a contract; anything else, or nothing, an ordinary document.
+    categorie: categorieDocument(req.body?.categorie),
   }, req.personneRh!.label)
-  await journaliser(req.personneRh!.cle, 'ajout_document', `${id}:${doc.id}:${doc.sha256}`)
+  await journaliser(req.personneRh!.cle, 'ajout_document', `${id}:${doc.id}:${doc.sha256}${doc.categorie === 'contrat' ? ':contrat' : ''}`)
   res.status(201).json(doc)
 }))
 
@@ -410,6 +464,175 @@ rhRouter.delete('/employes/:id/documents/:did', h(async (req, res) => {
   await journaliser(req.personneRh!.cle, 'suppression_document', `${id}:${did}`)
   res.json({ ok: true })
 }))
+
+// ── Arrêts de travail (lib/rh-arrets.ts) ─────────────────
+// An object of its own on the fiche: dates and a nature, NEVER a medical
+// reason. Its avis are documents of the fiche (above), attached to it. Every
+// write is scoped to the fiche and journaled; « en arrêt » is computed here.
+
+const aidParam = (req: Request) => {
+  const aid = Number(req.params.aid)
+  return Number.isInteger(aid) && aid > 0 ? aid : null
+}
+
+const JOUR = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+const NATURES = NATURES_ARRET.map((n) => n.cle) as [NatureArret, ...NatureArret[]]
+const ArretSchema = z.object({
+  nature: z.enum(NATURES),
+  dateDebut: JOUR,
+  dateFin: JOUR,
+  note: z.string().trim().max(MAX_NOTE_ARRET).default(''),
+})
+const ProlongationSchema = z.object({ dateFin: JOUR })
+
+/** The JSON part of a multipart body (`donnees`), or null. */
+function donnees(req: Request): unknown {
+  try { return JSON.parse(String(req.body?.donnees ?? '')) } catch { return null }
+}
+
+/** The file of the request as an avis, or null when none was sent. */
+function avisRecu(req: Request, libelleParDefaut: string): AvisArret | null {
+  if (!req.file || req.file.buffer.length === 0) return null
+  const saisi = typeof req.body?.libelle === 'string' ? req.body.libelle.trim() : ''
+  return {
+    libelle: (saisi || libelleParDefaut).slice(0, MAX_LIBELLE),
+    nomFichier: nomFichier(req.file).slice(0, 200),
+    typeMime: req.file.mimetype || 'application/octet-stream',
+    contenu: req.file.buffer,
+  }
+}
+
+/** Answer a refused write on an arrêt; anything else goes on to h(). */
+function repondreRefusArret(res: Response, err: unknown): void {
+  if (!(err instanceof ArretRefuse)) throw err
+  if (err.code === 'introuvable') {
+    res.status(404).json({ error: 'Not found' })
+    return
+  }
+  if (err.code === 'fichier_manquant' || err.code === 'trop_de_documents') {
+    res.status(err.code === 'trop_de_documents' ? 409 : 400).json({ error: err.code, message: MESSAGES_REFUS_DOCUMENT[err.code] })
+    return
+  }
+  res.status(err.code === 'chevauchement' ? 409 : 400).json({ error: err.code, message: MESSAGES_REFUS_ARRET[err.code] })
+}
+
+/** The arrêts of a fiche as the card shows them: ordered, each with its state
+ *  and its days, plus the total over the last twelve months. */
+async function arretsDeLaFiche(idemploye: number) {
+  const aujourdhui = aujourdhuiParis()
+  const arrets = await listerArrets(idemploye)
+  return {
+    arrets: trierArrets(arrets, aujourdhui).map((a) => ({ ...a, etat: etatArret(a, aujourdhui), jours: joursArret(a) })),
+    joursDouzeMois: joursDouzeMois(arrets, aujourdhui),
+  }
+}
+
+rhRouter.get('/employes/:id/arrets', h(async (req, res) => {
+  const id = idParam(req)
+  if (!id || !(await lireEmploye(id))) {
+    res.status(404).json({ error: 'Not found' })
+    return
+  }
+  res.json(await arretsDeLaFiche(id))
+}))
+
+rhRouter.post('/employes/:id/arrets', recevoirFichier, h(async (req, res) => {
+  const id = idParam(req)
+  const parsed = ArretSchema.safeParse(donnees(req))
+  if (!id || !parsed.success) {
+    res.status(400).json({ error: 'Validation failed', issues: parsed.success ? undefined : parsed.error.issues })
+    return
+  }
+  const c: ChampsArret = parsed.data
+  try {
+    const aid = await creerArret(id, c, avisRecu(req, libelleAvis('initial', c)), req.personneRh!.label)
+    await journaliser(req.personneRh!.cle, 'creation_arret', `${id}:${aid}:${c.nature} ${c.dateDebut} -> ${c.dateFin}`)
+    res.status(201).json({ id: aid })
+  } catch (err) {
+    repondreRefusArret(res, err)
+  }
+}))
+
+rhRouter.put('/employes/:id/arrets/:aid', h(async (req, res) => {
+  const id = idParam(req)
+  const aid = aidParam(req)
+  const parsed = ArretSchema.safeParse(req.body)
+  if (!id || !aid || !parsed.success) {
+    res.status(400).json({ error: 'Validation failed', issues: parsed.success ? undefined : parsed.error.issues })
+    return
+  }
+  const c: ChampsArret = parsed.data
+  try {
+    const avant = await modifierArret(id, aid, c, req.personneRh!.label)
+    await journaliser(
+      req.personneRh!.cle,
+      'modification_arret',
+      `${id}:${aid}:${avant.nature} ${avant.dateDebut} -> ${avant.dateFin} => ${c.nature} ${c.dateDebut} -> ${c.dateFin}`,
+    )
+    res.json({ ok: true })
+  } catch (err) {
+    repondreRefusArret(res, err)
+  }
+}))
+
+// A prolongation pushes the end of the SAME arrêt and attaches the new avis:
+// never a second row. The journal keeps the end it had.
+rhRouter.post('/employes/:id/arrets/:aid/prolongation', recevoirFichier, h(async (req, res) => {
+  const id = idParam(req)
+  const aid = aidParam(req)
+  const parsed = ProlongationSchema.safeParse(donnees(req))
+  if (!id || !aid || !parsed.success) {
+    res.status(400).json({ error: 'Validation failed', issues: parsed.success ? undefined : parsed.error.issues })
+    return
+  }
+  const { dateFin } = parsed.data
+  try {
+    const avis = avisRecu(req, libelleAvis('prolongation', { dateDebut: dateFin, dateFin }))
+    const { ancienneFin } = await prolongerArret(id, aid, dateFin, avis, req.personneRh!.label)
+    await journaliser(req.personneRh!.cle, 'prolongation_arret', `${id}:${aid}:fin ${ancienneFin} => ${dateFin}`)
+    res.json({ ok: true })
+  } catch (err) {
+    repondreRefusArret(res, err)
+  }
+}))
+
+rhRouter.post('/employes/:id/arrets/:aid/documents', recevoirFichier, h(async (req, res) => {
+  const id = idParam(req)
+  const aid = aidParam(req)
+  // The label falls back on the file name, as for any document of the fiche.
+  const avis = req.file ? avisRecu(req, libelleDocument('', nomFichier(req.file))) : null
+  if (!id || !aid || !avis) {
+    res.status(400).json({ error: 'fichier_manquant', message: MESSAGES_REFUS_DOCUMENT.fichier_manquant })
+    return
+  }
+  try {
+    const doc = await joindreAvis(id, aid, avis, req.personneRh!.label)
+    await journaliser(req.personneRh!.cle, 'ajout_avis_arret', `${id}:${aid}:${doc.id}:${doc.sha256}`)
+    res.status(201).json({ id: doc.id })
+  } catch (err) {
+    repondreRefusArret(res, err)
+  }
+}))
+
+rhRouter.delete('/employes/:id/arrets/:aid', h(async (req, res) => {
+  const id = idParam(req)
+  const aid = aidParam(req)
+  const supprime = id && aid ? await supprimerArret(id, aid) : null
+  if (!supprime) {
+    res.status(404).json({ error: 'Not found' })
+    return
+  }
+  await journaliser(
+    req.personneRh!.cle,
+    'suppression_arret',
+    `${id}:${aid}:${supprime.dateDebut} -> ${supprime.dateFin}${supprime.documents > 0 ? `, ${supprime.documents} documents gardes` : ''}`,
+  )
+  res.json({ ok: true })
+}))
+
+// ── Entretiens (individual interview campaigns, routes/rh-entretiens.ts) ──
+// On this router, so behind requireRh() like everything above.
+monterEntretiens(rhRouter, { h, recevoirFichier, nomFichier })
 
 // ── Workload ─────────────────────────────────────────────
 

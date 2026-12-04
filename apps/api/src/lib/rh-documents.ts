@@ -22,6 +22,21 @@ export function libelleDocument(libelle: string | null | undefined, nomFichier: 
   return (sansExtension || nomFichier.trim() || 'Document').slice(0, MAX_LIBELLE)
 }
 
+/** Where a document is filed on the fiche (Vincent, 2026-12-04: « dans contrat
+ *  je veux pouvoir charger des contrats et l'onglet documents sert à charger
+ *  tous autres documents »): `contrat` = the employment contract and its
+ *  avenants, loaded and listed in the « Contrat » tab; `autre` = everything
+ *  else, in « Documents ». One list, one limit (MAX_DOCUMENTS) for both. The
+ *  avis of an arrêt is always `autre`. */
+export const CATEGORIES_DOCUMENT = ['autre', 'contrat'] as const
+export type CategorieDocument = (typeof CATEGORIES_DOCUMENT)[number]
+
+/** The category a request names; anything else (a console bundle from before
+ *  the categories sends none) is an ordinary document. */
+export function categorieDocument(v: unknown): CategorieDocument {
+  return v === 'contrat' ? 'contrat' : 'autre'
+}
+
 export type RefusDocument = 'fichier_manquant' | 'trop_de_documents'
 
 /** Why a new document is refused, or null. `dejaLa` = documents on the fiche. */

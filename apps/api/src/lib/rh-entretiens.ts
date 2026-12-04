@@ -1,0 +1,163 @@
+// RH › Entretiens: the individual interview campaigns. Pure rules; storage in
+// rh-entretiens-store.ts (rh-store migration 8), routes in
+// routes/rh-entretiens.ts, documents in pdf/EntretienPdf.tsx.
+//
+// Twice a year every employee of a company has an individual interview. A
+// campaign (« entretien ») holds what is said to everybody, the general
+// points, and for each participant what is said to that person, the personal
+// points. Each part prints as one document per employee, with a signature box.
+//
+// - The signed scan goes to the employee's SUIVI (lib/rh-suivi.ts), never to
+//   the Documents tab: dropping it adds an « Entretien » event whose content is
+//   the text of the points as printed and whose attachment is the scan, through
+//   the Suivi's own writer (hash chain, append-only). A wrong scan is replaced
+//   the Suivi's way: a rectificatif carrying the new file.
+// - The text freezes with the signature: the general points once one
+//   participant's general part is signed, a participant's personal points once
+//   that personal part is signed. The campaign's title, type and period, which
+//   print on every document, freeze with the first signature too.
+// - A status names where a part stands, never an action that is due: there is
+//   no deadline here, so nothing is ever red nor amber.
+
+export const TYPES_ENTRETIEN = [
+  { cle: 'obligatoire', label: 'Obligatoire' },
+  { cle: 'complementaire', label: 'Complémentaire' },
+] as const
+
+export type TypeEntretien = (typeof TYPES_ENTRETIEN)[number]['cle']
+
+export const PARTIES = [
+  { cle: 'generale', label: 'Partie générale' },
+  { cle: 'personnelle', label: 'Partie personnelle' },
+] as const
+
+export type PartieEntretien = (typeof PARTIES)[number]['cle']
+
+export function libellePartie(cle: PartieEntretien): string {
+  return PARTIES.find((p) => p.cle === cle)!.label
+}
+
+export const MAX_TITRE_ENTRETIEN = 120
+export const MAX_PERIODE = 60
+export const MAX_POINTS = 30
+export const MAX_TITRE_POINT = 200
+export const MAX_TEXTE_POINT = 5000
+/** The text of a part becomes the content of a Suivi event: the Suivi's own limit. */
+export const MAX_TEXTE_PARTIE = 20000
+/** The signed scan is an attachment of the Suivi: its own limit. */
+export const MAX_SCAN_BYTES = 15 * 1024 * 1024
+
+/** A point to go through: a title and a text, plain text both. */
+export interface PointEntretien {
+  titre: string
+  texte: string
+}
+
+/** Trimmed points, the wholly empty ones dropped: what is stored and printed. */
+export function nettoyerPoints(points: PointEntretien[]): PointEntretien[] {
+  return points
+    .map((p) => ({ titre: p.titre.trim(), texte: p.texte.replace(/\r\n/g, '\n').trim() }))
+    .filter((p) => p.titre !== '' || p.texte !== '')
+}
+
+/** The text of a part as printed, numbered: also the content of its Suivi event. */
+export function texteDesPoints(points: PointEntretien[]): string {
+  return points
+    .map((p, i) => [`${i + 1}. ${p.titre}`.trimEnd(), p.texte].filter((l) => l !== '').join('\n'))
+    .join('\n\n')
+}
+
+export type RefusPoints = 'trop_de_points' | 'point_trop_long' | 'partie_trop_longue'
+
+/** Why a part's points are refused, or null. Expects cleaned points. */
+export function refusPoints(points: PointEntretien[]): RefusPoints | null {
+  if (points.length > MAX_POINTS) return 'trop_de_points'
+  if (points.some((p) => p.titre.length > MAX_TITRE_POINT || p.texte.length > MAX_TEXTE_POINT)) return 'point_trop_long'
+  return texteDesPoints(points).length > MAX_TEXTE_PARTIE ? 'partie_trop_longue' : null
+}
+
+/** Where a part stands for one participant. A state, never an action due. */
+export type StatutPartie = 'a_preparer' | 'a_signer' | 'signe'
+
+export function statutPartie(nbPoints: number, signe: boolean): StatutPartie {
+  if (signe) return 'signe'
+  return nbPoints > 0 ? 'a_signer' : 'a_preparer'
+}
+
+/** A participant is done once the general part is signed and no personal part
+ *  waits for a signature (a personal part without a point is not printed). */
+export function participantSigne(generale: StatutPartie, personnelle: StatutPartie): boolean {
+  return generale === 'signe' && personnelle !== 'a_signer'
+}
+
+/** The campaign as named on its documents and in the Suivi. */
+export function intituleEntretien(titre: string, periode: string): string {
+  return periode.trim() ? `${titre.trim()}, ${periode.trim()}` : titre.trim()
+}
+
+/** The title of the Suivi event of a signed part (200 characters, the Suivi's limit). */
+export function titreEvenement(titre: string, periode: string, partie: PartieEntretien): string {
+  return `${intituleEntretien(titre, periode)} : ${libellePartie(partie).toLowerCase()}`.slice(0, 200)
+}
+
+/** The rectificatif that replaces a wrong scan. */
+export function evenementDeRemplacement(titre: string, periode: string, partie: PartieEntretien, idRemplace: number) {
+  return {
+    titre: `Rectificatif : ${titreEvenement(titre, periode, partie)}`.slice(0, 200),
+    contenu: `Remplace le document signé joint à l’événement N° ${idRemplace}.`,
+  }
+}
+
+const SCANS_ACCEPTES = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp'])
+
+export type RefusSignature = 'partie_vide' | 'date_invalide' | 'date_future' | 'fichier_manquant' | 'fichier_refuse'
+
+/** Why a signed scan is refused, or null. `statut` = the part's own status. */
+export function refusSignature(s: {
+  statut: StatutPartie
+  /** YYYY-MM-DD, the day of the interview. */
+  dateEntretien: string
+  /** YYYY-MM-DD, Paris. */
+  aujourdhui: string
+  fichier: { typeMime: string; taille: number } | null
+}): RefusSignature | null {
+  if (s.statut === 'a_preparer') return 'partie_vide'
+  const d = new Date(`${s.dateEntretien}T00:00:00Z`)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s.dateEntretien) || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== s.dateEntretien) {
+    return 'date_invalide'
+  }
+  if (s.dateEntretien > s.aujourdhui) return 'date_future'
+  if (!s.fichier || s.fichier.taille === 0) return 'fichier_manquant'
+  return SCANS_ACCEPTES.has(s.fichier.typeMime) ? null : 'fichier_refuse'
+}
+
+export type RefusEntretien =
+  | RefusPoints
+  | RefusSignature
+  | 'introuvable'
+  | 'entretien_signe'
+  | 'partie_signee'
+  | 'participant_signe'
+  | 'deja_participant'
+  | 'autre_societe'
+
+export const MESSAGES_REFUS_ENTRETIEN: Record<Exclude<RefusEntretien, 'introuvable'>, string> = {
+  trop_de_points: `Une partie compte ${MAX_POINTS} points au maximum.`,
+  point_trop_long: 'Un point est trop long.',
+  partie_trop_longue: 'Le texte de cette partie est trop long.',
+  partie_vide: 'Cette partie n’a aucun point : il n’y a pas de document à signer.',
+  date_invalide: 'La date de l’entretien n’est pas valide.',
+  date_future: 'La date de l’entretien ne peut pas être dans le futur.',
+  fichier_manquant: 'Aucun fichier reçu, ou le fichier est vide.',
+  fichier_refuse: 'Le document signé doit être un PDF ou une image.',
+  entretien_signe: 'Un document de cet entretien est signé : il ne peut plus être modifié ni supprimé.',
+  partie_signee: 'Cette partie est signée : son texte est figé.',
+  participant_signe: 'Ce participant a un document signé : il ne peut plus être retiré.',
+  deja_participant: 'Cette personne participe déjà à cet entretien.',
+  autre_societe: 'Cette personne n’appartient pas à la société de cet entretien.',
+}
+
+/** A refusal that says the state changed under the request (409), not that the request is wrong (400). */
+export function estConflit(code: RefusEntretien): boolean {
+  return ['entretien_signe', 'partie_signee', 'participant_signe', 'deja_participant'].includes(code)
+}

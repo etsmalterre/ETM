@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_DOCUMENTS, MAX_LIBELLE, afficheEnLigne, libelleDocument, refusAjoutDocument } from './rh-documents.js'
+import { MAX_DOCUMENTS, MAX_LIBELLE, afficheEnLigne, categorieDocument, libelleDocument, refusAjoutDocument } from './rh-documents.js'
 
 describe('libellé d’un document', () => {
   it('keeps what was typed, trimmed', () => {
@@ -32,6 +32,20 @@ describe('ajout d’un document', () => {
   it('refuses beyond the cap of a fiche', () => {
     expect(refusAjoutDocument(MAX_DOCUMENTS - 1, 1200)).toBeNull()
     expect(refusAjoutDocument(MAX_DOCUMENTS, 1200)).toBe('trop_de_documents')
+  })
+})
+
+describe('catégorie d’un document', () => {
+  it('un contrat seulement quand la requête le dit', () => {
+    expect(categorieDocument('contrat')).toBe('contrat')
+    expect(categorieDocument('autre')).toBe('autre')
+  })
+
+  it('sans catégorie, ou une inconnue : un document ordinaire', () => {
+    expect(categorieDocument(undefined)).toBe('autre')
+    expect(categorieDocument('')).toBe('autre')
+    expect(categorieDocument('Contrat')).toBe('autre')
+    expect(categorieDocument(1)).toBe('autre')
   })
 })
 

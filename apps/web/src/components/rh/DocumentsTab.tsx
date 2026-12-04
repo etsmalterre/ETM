@@ -1,5 +1,10 @@
-// RH › Employés › right panel › « Documents »: the files kept on a fiche
-// (contract, avenant, diploma, attestation…). Ordinary documents: a label can
+// RH › Employés › right panel: the files kept on a fiche, in two tabs since
+// 2026-12-04 (Vincent: « dans contrat je veux pouvoir charger des contrats et
+// l'onglet documents sert à charger tous autres documents »). « Contrat »
+// lists and loads the contracts and avenants (`categorie` = contrat),
+// « Documents » everything else (diploma, attestation, the avis of an arrêt…).
+// ONE component for both, `DocumentsTab` with its `categorie`: same cards,
+// same dialogs, same rules, same limit for the fiche. A label can
 // be changed and a document deleted, in edit mode only; what must stand as
 // evidence goes to the Suivi (SuiviCard.tsx), which is append-only.
 // Rules and limits: apps/api/src/lib/rh-documents.ts. Each change is saved at
@@ -11,10 +16,11 @@ import { AlertCircle, FileText, ImageIcon, Loader2, Pencil, Plus, Trash2, Upload
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
+import { FileDropZone } from '@/components/shared/FileDropZone'
 import { apiFetch, API_URL } from '@/lib/api'
 import { formatFileSize } from '@/lib/email'
 import { cn } from '@/lib/utils'
-import { MAX_DOCUMENT_BYTES, documentAffichable, documentUrl, type DocumentRh } from '@/lib/rh'
+import { MAX_DOCUMENT_BYTES, documentAffichable, documentUrl, formatDateFr, type CategorieDocument, type DocumentRh } from '@/lib/rh'
 
 const inputClass = 'w-full h-8 px-2.5 text-sm rounded-md border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring'
 const editSectionClass = 'border-l-4 border-l-accent/70 bg-accent/[0.03]'
@@ -33,15 +39,57 @@ export function useDocumentsRh(employeId: number | null, enabled = true) {
 
 const sansExtension = (nom: string) => nom.replace(/\.[A-Za-z0-9]{1,8}$/, '').trim() || nom
 
-export function DocumentsTab({ employeId, isEditing }: { employeId: number; isEditing: boolean }) {
+/** What differs between the two lists: their words only. */
+const TEXTES: Record<CategorieDocument, {
+  aucun: string; exemples: string; ajouter: string; exemple: string
+  renommer: string; supprimer: string; nomDu: string
+  deposer: string; modifierPourDeposer: string
+}> = {
+  autre: {
+    aucun: 'Aucun document',
+    exemples: 'Diplômes, attestations, courriers…',
+    ajouter: 'Ajouter un document',
+    exemple: 'Ex. Attestation de formation',
+    renommer: 'Renommer le document',
+    supprimer: 'Supprimer le document',
+    nomDu: 'Nom du document',
+    deposer: 'Déposer pour ajouter aux documents',
+    modifierPourDeposer: '« Modifier » pour ajouter un document',
+  },
+  contrat: {
+    aucun: 'Aucun contrat',
+    exemples: 'Contrat de travail, avenants…',
+    ajouter: 'Ajouter un contrat',
+    exemple: 'Ex. Contrat de travail',
+    renommer: 'Renommer le contrat',
+    supprimer: 'Supprimer le contrat',
+    nomDu: 'Nom du contrat',
+    deposer: 'Déposer pour ajouter aux contrats',
+    modifierPourDeposer: '« Modifier » pour ajouter un contrat',
+  },
+}
+
+/** The documents of one category: `contrat` in the « Contrat » tab, `autre`
+ *  (the default) in « Documents ». Both read the fiche's one list. */
+export function DocumentsTab({ employeId, isEditing, categorie = 'autre' }: {
+  employeId: number
+  isEditing: boolean
+  categorie?: CategorieDocument
+}) {
   const queryClient = useQueryClient()
-  const { data, isLoading, isError } = useDocumentsRh(employeId)
+  const { data: tous, isLoading, isError } = useDocumentsRh(employeId)
+  const data = tous?.filter((d) => d.categorie === categorie)
+  const textes = TEXTES[categorie]
   const [vu, setVu] = useState<DocumentRh | null>(null)
   const [renomme, setRenomme] = useState<DocumentRh | null>(null)
   const [ajoutOuvert, setAjoutOuvert] = useState(false)
   const [aSupprimer, setASupprimer] = useState<DocumentRh | null>(null)
 
-  const rafraichir = () => queryClient.invalidateQueries({ queryKey: cleDocuments(employeId) })
+  const rafraichir = () => {
+    queryClient.invalidateQueries({ queryKey: cleDocuments(employeId) })
+    // An avis renamed or deleted here is also listed on its arrêt (ArretsCard.tsx, `cleArrets`).
+    queryClient.invalidateQueries({ queryKey: ['rh', 'employe', employeId, 'arrets'] })
+  }
 
   const suppression = useMutation({
     mutationFn: (d: DocumentRh) => apiFetch(`/rh/employes/${employeId}/documents/${d.id}`, { method: 'DELETE' }),
@@ -51,9 +99,7 @@ export function DocumentsTab({ employeId, isEditing }: { employeId: number; isEd
   // View mode opens the document; edit mode opens its label (§8.3).
   const ouvrir = (d: DocumentRh) => {
     if (isEditing) { setRenomme(d); return }
-    if (documentAffichable(d.typeMime)) setVu(d)
-    // Anything a browser does not render safely is served as a download.
-    else window.open(documentUrl(employeId, d), '_blank', 'noopener')
+    ouvrirDocument(employeId, d, setVu)
   }
 
   return (
@@ -71,9 +117,9 @@ export function DocumentsTab({ employeId, isEditing }: { employeId: number; isEd
       {!isLoading && !isError && !data?.length && (
         <div className="flex flex-col items-center justify-center py-8 text-muted-foreground">
           <FileText className="h-10 w-10 mb-3 opacity-40" />
-          <p className="text-sm font-medium">Aucun document</p>
+          <p className="text-sm font-medium">{textes.aucun}</p>
           <p className="text-[11px] mt-1 text-center">
-            Contrat, avenants, diplômes, attestations…{!isEditing && ' « Modifier » pour en ajouter.'}
+            {textes.exemples}{!isEditing && ' « Modifier » pour en ajouter.'}
           </p>
         </div>
       )}
@@ -84,7 +130,7 @@ export function DocumentsTab({ employeId, isEditing }: { employeId: number; isEd
           <div
             key={d.id}
             onClick={() => ouvrir(d)}
-            title={isEditing ? 'Renommer le document' : 'Ouvrir le document'}
+            title={isEditing ? textes.renommer : 'Ouvrir le document'}
             className={cn(
               'group p-3 rounded-lg border bg-card shadow-sm cursor-pointer hover:border-accent/40 transition-colors',
               isEditing && editSectionClass,
@@ -113,22 +159,28 @@ export function DocumentsTab({ employeId, isEditing }: { employeId: number; isEd
             <p className="text-[11px] text-muted-foreground mt-2 ml-9 truncate">
               Ajouté le {new Date(d.ajouteLe).toLocaleDateString('fr-FR')} par {d.ajoutePar}
             </p>
+            {/* An avis of an arrêt de travail (ArretsCard.tsx): also listed on its arrêt. */}
+            {d.arret && (
+              <p className="text-[11px] text-muted-foreground ml-9 truncate">
+                Arrêt de travail du {formatDateFr(d.arret.dateDebut)} au {formatDateFr(d.arret.dateFin)}
+              </p>
+            )}
           </div>
         )
       })}
 
       {isEditing && !isLoading && !isError && (
         <Button variant="ghost" size="sm" className="w-full text-muted-foreground hover:text-foreground" onClick={() => setAjoutOuvert(true)}>
-          <Plus className="h-4 w-4 mr-1.5" />Ajouter un document
+          <Plus className="h-4 w-4 mr-1.5" />{textes.ajouter}
         </Button>
       )}
 
       <DocumentViewer employeId={employeId} document={vu} onClose={() => setVu(null)} />
-      <AjoutDialog employeId={employeId} open={ajoutOuvert} onClose={() => setAjoutOuvert(false)} onAjoute={rafraichir} />
+      <AjoutDialog employeId={employeId} open={ajoutOuvert} onClose={() => setAjoutOuvert(false)} onAjoute={rafraichir} categorie={categorie} />
       <RenommerDialog employeId={employeId} document={renomme} onClose={() => setRenomme(null)} onRenomme={rafraichir} />
       <ConfirmDialog
         open={aSupprimer !== null}
-        title="Supprimer le document"
+        title={textes.supprimer}
         description={aSupprimer ? `« ${aSupprimer.libelle} » (${aSupprimer.nomFichier}) sera supprimé de la fiche. Cette action est irréversible.` : undefined}
         isPending={suppression.isPending}
         error={suppression.error ? ((suppression.error as Error & { body?: { message?: string } }).body?.message ?? 'La suppression a échoué.') : null}
@@ -141,18 +193,66 @@ export function DocumentsTab({ employeId, isEditing }: { employeId: number; isEd
 
 // ── Viewer: a PDF or an image, without chrome (§18.B) ──
 
-function DocumentViewer({ employeId, document: d, onClose }: { employeId: number; document: DocumentRh | null; onClose: () => void }) {
-  if (!d) return null
-  const url = documentUrl(employeId, d)
+/** Opens a document where the fiche can show it, else downloads it. Shared
+ *  with the avis of an arrêt (ArretsCard.tsx): one viewer for both. */
+export function ouvrirDocument(employeId: number, d: DocumentRh, voir: (d: DocumentRh) => void): void {
+  if (documentAffichable(d.typeMime)) voir(d)
+  // Anything a browser does not render safely is served as a download.
+  else window.open(documentUrl(employeId, d), '_blank', 'noopener')
+}
+
+export function DocumentViewer({ employeId, document: d, onClose }: { employeId: number; document: DocumentRh | null; onClose: () => void }) {
+  return <FichierViewer fichier={d ? { url: documentUrl(employeId, d), typeMime: d.typeMime, titre: d.libelle } : null} onClose={onClose} />
+}
+
+/** The fiche's one viewer, for any file it serves: a document, an avis, the
+ *  signed scan of an interview (EntretiensCard.tsx). A PDF or an image only:
+ *  the caller checks `documentAffichable` first. */
+export function FichierViewer({ fichier: f, onClose }: {
+  fichier: { url: string; typeMime: string; titre: string } | null
+  onClose: () => void
+}) {
+  // § 18.B / § 21: asked with a HEAD first, so a file that is gone shows a
+  // sentence, never the API's JSON inside a frame.
+  const [etat, setEtat] = useState<'verification' | 'ok' | 'absent'>('verification')
+  const url = f?.url
+  useEffect(() => {
+    if (!url) return
+    let actif = true
+    setEtat('verification')
+    fetch(url, { method: 'HEAD', credentials: 'include' })
+      .then((r) => { if (actif) setEtat(r.ok ? 'ok' : 'absent') })
+      .catch(() => { if (actif) setEtat('absent') })
+    return () => { actif = false }
+  }, [url])
+
+  if (!f || etat === 'verification') return null
+  if (etat === 'absent') {
+    return (
+      <Dialog open onOpenChange={() => onClose()}>
+        <DialogContent className="max-w-sm" onClose={onClose}>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <AlertCircle className="h-5 w-5 text-accent" />Fichier introuvable
+            </DialogTitle>
+          </DialogHeader>
+          <p className="mt-4 text-sm text-muted-foreground">« {f.titre} » n’a pas pu être ouvert.</p>
+          <DialogFooter className="mt-4">
+            <Button variant="outline" onClick={onClose}><X className="h-3.5 w-3.5 mr-1.5" />Fermer</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    )
+  }
   return (
     <Dialog open onOpenChange={() => onClose()}>
-      {d.typeMime === 'application/pdf' ? (
+      {f.typeMime === 'application/pdf' ? (
         <div className="relative z-50 w-[60vw] max-w-3xl h-[95vh]" onClick={(e) => e.stopPropagation()}>
-          <iframe src={`${url}#view=FitH`} className="w-full h-full rounded-lg bg-white" title={d.libelle} />
+          <iframe src={`${f.url}#view=FitH`} className="w-full h-full rounded-lg bg-white" title={f.titre} />
         </div>
       ) : (
         <div className="relative z-50 max-w-[90vw] max-h-[95vh] flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
-          <img src={url} alt={d.libelle} className="max-w-full max-h-[95vh] object-contain rounded-lg bg-white" />
+          <img src={f.url} alt={f.titre} className="max-w-full max-h-[95vh] object-contain rounded-lg bg-white" />
         </div>
       )}
     </Dialog>
@@ -161,12 +261,41 @@ function DocumentViewer({ employeId, document: d, onClose }: { employeId: number
 
 // ── Add: one file and its label ────────────────────────
 
-function AjoutDialog({ employeId, open, onClose, onAjoute }: {
+/** What the browser can refuse before sending; the API checks again. */
+function refusFichier(f: File): string | null {
+  if (f.size === 0) return 'Ce fichier est vide.'
+  if (f.size > MAX_DOCUMENT_BYTES) return `« ${f.name} » dépasse 15 Mo.`
+  return null
+}
+
+/** The ONE way a file reaches a fiche, from the dialog and from a drop.
+ *  Throws an Error carrying the API's own sentence. */
+async function envoyerDocument(employeId: number, fichier: File, libelle: string, ou: { arretId?: number; categorie?: CategorieDocument }): Promise<void> {
+  const fd = new FormData()
+  fd.append('fichier', fichier)
+  fd.append('libelle', libelle.trim())
+  if (!ou.arretId) fd.append('categorie', ou.categorie ?? 'autre')
+  // Multipart: the browser sets the boundary, so not apiFetch (JSON only).
+  const cible = ou.arretId ? `arrets/${ou.arretId}/documents` : 'documents'
+  const res = await fetch(`${API_URL}/rh/employes/${employeId}/${cible}`, { method: 'POST', body: fd, credentials: 'include' })
+  if (!res.ok) {
+    const body = await res.json().catch(() => null)
+    throw new Error(body?.message ?? `Erreur HTTP ${res.status}`)
+  }
+}
+
+/** `arretId`: the file is an avis of that arrêt de travail (ArretsCard.tsx).
+ *  It is stored as a document of the fiche all the same. `categorie`: the tab
+ *  it is added from; an avis is never a contract. */
+export function AjoutDialog({ employeId, open, onClose, onAjoute, arretId, categorie = 'autre' }: {
   employeId: number
   open: boolean
   onClose: () => void
   onAjoute: () => void
+  arretId?: number
+  categorie?: CategorieDocument
 }) {
+  const textes = TEXTES[categorie]
   const fileRef = useRef<HTMLInputElement | null>(null)
   const [fichier, setFichier] = useState<File | null>(null)
   const [libelle, setLibelle] = useState('')
@@ -183,16 +312,7 @@ function AjoutDialog({ employeId, open, onClose, onAjoute }: {
   const envoi = useMutation({
     mutationFn: async () => {
       if (!fichier) throw new Error('Choisissez un fichier.')
-      const fd = new FormData()
-      fd.append('fichier', fichier)
-      fd.append('libelle', libelle.trim())
-      // Multipart: the browser sets the boundary, so not apiFetch (JSON only).
-      const res = await fetch(`${API_URL}/rh/employes/${employeId}/documents`, { method: 'POST', body: fd, credentials: 'include' })
-      if (!res.ok) {
-        const body = await res.json().catch(() => null)
-        throw new Error(body?.message ?? `Erreur HTTP ${res.status}`)
-      }
-      return res.json()
+      await envoyerDocument(employeId, fichier, libelle, { arretId, categorie })
     },
     onSuccess: () => { onAjoute(); onClose() },
     onError: (err) => setErreur(err instanceof Error ? err.message : 'L’ajout a échoué.'),
@@ -201,8 +321,8 @@ function AjoutDialog({ employeId, open, onClose, onAjoute }: {
   const choisir = (f: File | undefined) => {
     if (!f) return
     setErreur(null)
-    if (f.size === 0) { setErreur('Ce fichier est vide.'); return }
-    if (f.size > MAX_DOCUMENT_BYTES) { setErreur(`« ${f.name} » dépasse 15 Mo.`); return }
+    const refus = refusFichier(f)
+    if (refus) { setErreur(refus); return }
     setFichier(f)
     // The label follows the file until the person types their own.
     if (!libelle.trim() || (fichier && libelle === sansExtension(fichier.name))) setLibelle(sansExtension(f.name))
@@ -215,7 +335,7 @@ function AjoutDialog({ employeId, open, onClose, onAjoute }: {
       <DialogContent className="max-w-md" onClose={fermer}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Plus className="h-5 w-5 text-accent" />Ajouter un document
+            <Plus className="h-5 w-5 text-accent" />{arretId ? 'Joindre un avis' : textes.ajouter}
           </DialogTitle>
         </DialogHeader>
         <div className="mt-4 space-y-3">
@@ -238,12 +358,18 @@ function AjoutDialog({ employeId, open, onClose, onAjoute }: {
                 <span className="truncate">{fichier ? fichier.name : 'Choisir un fichier'}</span>
                 {fichier && <span className="text-muted-foreground flex-shrink-0 ml-auto">{formatFileSize(fichier.size)}</span>}
               </button>
+              {/* § 22: a picked file can be cleared. */}
+              {fichier && (
+                <Button variant="ghost" size="sm" className="h-8 px-2 flex-shrink-0" title="Retirer le fichier" onClick={() => setFichier(null)}>
+                  <X className="h-3.5 w-3.5" />
+                </Button>
+              )}
             </div>
             <p className="text-[11px] text-muted-foreground">15 Mo au maximum. Un PDF ou une image s’ouvre dans la fiche, un autre fichier se télécharge.</p>
           </div>
           <div className="space-y-1">
-            <label className="text-xs font-medium text-muted-foreground">Nom du document</label>
-            <input className={inputClass} value={libelle} maxLength={200} onChange={(e) => setLibelle(e.target.value)} placeholder="Ex. Contrat de travail" />
+            <label className="text-xs font-medium text-muted-foreground">{arretId ? 'Nom du document' : textes.nomDu}</label>
+            <input className={inputClass} value={libelle} maxLength={200} onChange={(e) => setLibelle(e.target.value)} placeholder={arretId ? 'Ex. Avis de prolongation' : textes.exemple} />
           </div>
           {erreur && (
             <p className="text-xs text-destructive flex items-center gap-1"><AlertCircle className="h-3 w-3 flex-shrink-0" />{erreur}</p>
@@ -258,6 +384,77 @@ function AjoutDialog({ employeId, open, onClose, onAjoute }: {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+// ── Drop: files dragged onto a tab ─────────────────────
+
+/** Wraps a tab's content so files dropped on it are added to the fiche in
+ *  `categorie`, each exactly as « Ajouter » would (same route, same checks, the
+ *  label from the file name). The button stays: a drop is one more way in.
+ *  Like the button, only in edit mode. Several files: one after the other, a
+ *  refusal never loses the others, and the refused ones are named. Wired on
+ *  « Contrat » only (Vincent 2026-12-04: « on peut glisser/déposer dans
+ *  contrat »); another tab takes it by wrapping its content the same way. */
+export function DepotDocuments({ employeId, isEditing, categorie, children }: {
+  employeId: number
+  isEditing: boolean
+  categorie: CategorieDocument
+  children: React.ReactNode
+}) {
+  const queryClient = useQueryClient()
+  const textes = TEXTES[categorie]
+  const [enCours, setEnCours] = useState(false)
+  const [refuses, setRefuses] = useState<Array<{ nom: string; raison: string }>>([])
+
+  const deposer = async (fichiers: File[]) => {
+    if (enCours) return
+    setEnCours(true)
+    setRefuses([])
+    const rates: Array<{ nom: string; raison: string }> = []
+    for (const f of fichiers) {
+      const refus = refusFichier(f)
+      if (refus) { rates.push({ nom: f.name, raison: f.size === 0 ? refus : 'Plus de 15 Mo.' }); continue }
+      try {
+        await envoyerDocument(employeId, f, sansExtension(f.name), { categorie })
+      } catch (err) {
+        rates.push({ nom: f.name, raison: err instanceof Error ? err.message : 'L’ajout a échoué.' })
+      }
+    }
+    queryClient.invalidateQueries({ queryKey: cleDocuments(employeId) })
+    setRefuses(rates)
+    setEnCours(false)
+  }
+
+  return (
+    <FileDropZone
+      className="min-h-full space-y-2"
+      enabled={isEditing && !enCours}
+      message={textes.deposer}
+      disabledMessage={enCours ? undefined : textes.modifierPourDeposer}
+      onFiles={deposer}
+    >
+      {children}
+      {enCours && (
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />Ajout en cours…</p>
+      )}
+      {refuses.length > 0 && (
+        <div className="p-3 rounded-lg border bg-card shadow-sm">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="h-3.5 w-3.5 mt-0.5 flex-shrink-0 text-destructive" />
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="text-xs font-medium text-destructive">{refuses.length > 1 ? 'Fichiers non ajoutés' : 'Fichier non ajouté'}</p>
+              {refuses.map((r, i) => (
+                <p key={i} className="text-[11px] text-muted-foreground break-words">« {r.nom} » : {r.raison}</p>
+              ))}
+            </div>
+            <Button variant="ghost" size="icon" className="h-6 w-6 flex-shrink-0" title="Fermer" onClick={() => setRefuses([])}>
+              <X className="h-3 w-3" />
+            </Button>
+          </div>
+        </div>
+      )}
+    </FileDropZone>
   )
 }
 
@@ -288,6 +485,7 @@ function RenommerDialog({ employeId, document: d, onClose, onRenomme }: {
   })
 
   if (!d) return null
+  const textes = TEXTES[d.categorie] ?? TEXTES.autre
   const fermer = () => { if (!envoi.isPending) onClose() }
   const valide = libelle.trim() !== ''
   const valider = () => {
@@ -302,12 +500,12 @@ function RenommerDialog({ employeId, document: d, onClose, onRenomme }: {
       <DialogContent className="max-w-md" onClose={fermer}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Pencil className="h-5 w-5 text-accent" />Renommer le document
+            <Pencil className="h-5 w-5 text-accent" />{textes.renommer}
           </DialogTitle>
         </DialogHeader>
         <div className="mt-4 space-y-3">
           <div className="space-y-1">
-            <label className="text-xs font-medium text-muted-foreground">Nom du document</label>
+            <label className="text-xs font-medium text-muted-foreground">{textes.nomDu}</label>
             <input
               className={inputClass}
               value={libelle}

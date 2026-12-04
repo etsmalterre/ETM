@@ -1,0 +1,361 @@
+// RH › Entretiens: the individual interview campaigns (rules lib/rh-entretiens.ts,
+// storage lib/rh-entretiens-store.ts). Mounted by routes/rh.ts on its own
+// router, AFTER requireRh(): the same lock as the rest of /api/rh (console
+// membership, then the Écrans grant `screen_rh`), no entry of its own. Every
+// write goes to rh.journal.
+//
+//   GET    /api/rh/entretiens?societe=etm|trm               the campaigns, newest first
+//   POST   /api/rh/entretiens  { societe, titre, type, periode }
+//   GET    /api/rh/entretiens/:id                           general part + participants
+//   PUT    /api/rh/entretiens/:id  { titre, type, periode } frozen once a document is signed
+//   DELETE /api/rh/entretiens/:id                           refused once a document is signed
+//   POST   /api/rh/entretiens/:id/dupliquer  { societe, titre, type, periode }   copies the general points only
+//   PUT    /api/rh/entretiens/:id/points  { points }        the general part
+//   POST   /api/rh/entretiens/:id/participants  { idemploye }
+//   DELETE /api/rh/entretiens/:id/participants/:pid         refused once signed
+//   PUT    /api/rh/entretiens/:id/participants/:pid/points  { points }   the personal part
+//   GET    /api/rh/entretiens/:id/participants/:pid/:partie.pdf          generale | personnelle
+//   GET    /api/rh/entretiens/:id/documents.pdf             every participant's documents, to print once
+//   POST   /api/rh/entretiens/:id/participants/:pid/signature  multipart  `donnees` { partie, dateEntretien } + `fichier`
+//
+// The signed scan is an attachment of a Suivi event: it is read through the
+// Suivi's own route (/api/rh/employes/:id/evenements/:eid/pieces/:pid).
+
+import type { NextFunction, Request, RequestHandler, Response, Router } from 'express'
+import React from 'react'
+import { renderToBuffer } from '@react-pdf/renderer'
+import { PDFDocument } from 'pdf-lib'
+import { z } from 'zod'
+import { journaliser, SOCIETES_RH } from '../lib/rh-store.js'
+import { aujourdhuiParis } from '../lib/rh-depart.js'
+import {
+  MAX_PERIODE,
+  MAX_TITRE_ENTRETIEN,
+  MESSAGES_REFUS_ENTRETIEN,
+  PARTIES,
+  TYPES_ENTRETIEN,
+  estConflit,
+  refusSignature,
+  type PartieEntretien,
+  type TypeEntretien,
+} from '../lib/rh-entretiens.js'
+import {
+  EntretienRefuse,
+  ajouterParticipant,
+  creerEntretien,
+  ecrirePoints,
+  lireEntretien,
+  listerEntretiens,
+  listerEntretiensEmploye,
+  modifierEntretien,
+  retirerParticipant,
+  signerPartie,
+  supprimerEntretien,
+  type EntretienDetail,
+  type ParticipantEntretien,
+} from '../lib/rh-entretiens-store.js'
+import { EntretienPdf } from '../lib/pdf/EntretienPdf.js'
+
+/** What routes/rh.ts lends: its error wrapper, its one-file upload and its file-name reader. */
+export interface OutilsRh {
+  h: (fn: (req: Request, res: Response) => Promise<void>) => RequestHandler
+  recevoirFichier: (req: Request, res: Response, next: NextFunction) => void
+  nomFichier: (f: Express.Multer.File) => string
+}
+
+const entier = (v: unknown) => {
+  const n = Number(v)
+  return Number.isInteger(n) && n > 0 ? n : null
+}
+
+const TYPES = TYPES_ENTRETIEN.map((t) => t.cle) as [TypeEntretien, ...TypeEntretien[]]
+const ChampsSchema = z.object({
+  titre: z.string().trim().min(1).max(MAX_TITRE_ENTRETIEN),
+  type: z.enum(TYPES),
+  periode: z.string().trim().max(MAX_PERIODE).default(''),
+})
+const CreationSchema = ChampsSchema.extend({ societe: z.enum(SOCIETES_RH) })
+// Lengths are judged by the rules (refusPoints), which answer in French.
+const PointsSchema = z.object({ points: z.array(z.object({ titre: z.string(), texte: z.string() })).max(200) })
+const ParticipantSchema = z.object({ idemploye: z.number().int().positive() })
+const SignatureSchema = z.object({
+  partie: z.enum(PARTIES.map((p) => p.cle) as [PartieEntretien, ...PartieEntretien[]]),
+  dateEntretien: z.string(),
+})
+
+function repondreRefus(res: Response, err: unknown): void {
+  if (!(err instanceof EntretienRefuse)) throw err
+  if (err.code === 'introuvable') {
+    res.status(404).json({ error: 'Not found' })
+    return
+  }
+  res.status(estConflit(err.code) ? 409 : 400).json({ error: err.code, message: MESSAGES_REFUS_ENTRETIEN[err.code] })
+}
+
+const nomDe = (p: ParticipantEntretien) => [p.prenom, p.nom].filter(Boolean).join(' ')
+
+async function rendre(e: EntretienDetail, p: ParticipantEntretien, partie: PartieEntretien): Promise<Buffer> {
+  return renderToBuffer(
+    React.createElement(EntretienPdf, {
+      data: {
+        societe: e.societe,
+        titre: e.titre,
+        type: e.type,
+        periode: e.periode,
+        partie,
+        employe: { nom: nomDe(p), poste: p.poste },
+        points: partie === 'generale' ? e.points : p.points,
+      },
+    }) as unknown as React.ReactElement<import('@react-pdf/renderer').DocumentProps>,
+  )
+}
+
+function envoyerPdf(res: Response, buf: Buffer | Uint8Array, nom: string): void {
+  const slug = nom.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+  res.setHeader('Content-Type', 'application/pdf')
+  res.setHeader('Content-Disposition', `inline; filename="${slug || 'entretien'}.pdf"`)
+  res.setHeader('Cache-Control', 'private, no-store')
+  res.removeHeader('X-Frame-Options')
+  res.removeHeader('Content-Security-Policy')
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin')
+  res.end(Buffer.from(buf))
+}
+
+export function monterEntretiens(router: Router, { h, recevoirFichier, nomFichier }: OutilsRh): void {
+  router.get('/entretiens', h(async (req, res) => {
+    const societe = SOCIETES_RH.find((s) => s === req.query.societe)
+    res.json(await listerEntretiens(societe))
+  }))
+
+  // The campaigns one employee takes part in: the fiche's « Entretiens » card,
+  // where the signed paper is filed (the signature route below is unchanged).
+  router.get('/employes/:id/entretiens', h(async (req, res) => {
+    const id = Number(req.params.id)
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(404).json({ error: 'Not found' })
+      return
+    }
+    res.json(await listerEntretiensEmploye(id))
+  }))
+
+  router.post('/entretiens', h(async (req, res) => {
+    const parsed = CreationSchema.safeParse(req.body)
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Validation failed', issues: parsed.error.issues })
+      return
+    }
+    const { societe, ...champs } = parsed.data
+    const id = await creerEntretien(societe, champs, [], req.personneRh!.label, aujourdhuiParis())
+    await journaliser(req.personneRh!.cle, 'creation_entretien', `${id}:${societe}`)
+    res.status(201).json({ id })
+  }))
+
+  router.get('/entretiens/:id', h(async (req, res) => {
+    const id = entier(req.params.id)
+    const e = id ? await lireEntretien(id, aujourdhuiParis()) : null
+    if (!e) {
+      res.status(404).json({ error: 'Not found' })
+      return
+    }
+    res.json(e)
+  }))
+
+  router.put('/entretiens/:id', h(async (req, res) => {
+    const id = entier(req.params.id)
+    const parsed = ChampsSchema.safeParse(req.body)
+    if (!id || !parsed.success) {
+      res.status(400).json({ error: 'Validation failed', issues: parsed.success ? undefined : parsed.error.issues })
+      return
+    }
+    try {
+      await modifierEntretien(id, parsed.data, req.personneRh!.label)
+      await journaliser(req.personneRh!.cle, 'modification_entretien', String(id))
+      res.json({ ok: true })
+    } catch (err) {
+      repondreRefus(res, err)
+    }
+  }))
+
+  router.delete('/entretiens/:id', h(async (req, res) => {
+    const id = entier(req.params.id)
+    if (!id) {
+      res.status(404).json({ error: 'Not found' })
+      return
+    }
+    try {
+      await supprimerEntretien(id)
+      await journaliser(req.personneRh!.cle, 'suppression_entretien', String(id))
+      res.json({ ok: true })
+    } catch (err) {
+      repondreRefus(res, err)
+    }
+  }))
+
+  // The next round starts here: a new campaign with the general points of an
+  // existing one. Personal points are never copied.
+  router.post('/entretiens/:id/dupliquer', h(async (req, res) => {
+    const id = entier(req.params.id)
+    const parsed = CreationSchema.safeParse(req.body)
+    if (!id || !parsed.success) {
+      res.status(400).json({ error: 'Validation failed', issues: parsed.success ? undefined : parsed.error.issues })
+      return
+    }
+    const aujourdhui = aujourdhuiParis()
+    const source = await lireEntretien(id, aujourdhui)
+    if (!source) {
+      res.status(404).json({ error: 'Not found' })
+      return
+    }
+    const { societe, ...champs } = parsed.data
+    try {
+      const copie = await creerEntretien(societe, champs, source.points, req.personneRh!.label, aujourdhui)
+      await journaliser(req.personneRh!.cle, 'duplication_entretien', `${id} -> ${copie}:${societe}`)
+      res.status(201).json({ id: copie })
+    } catch (err) {
+      repondreRefus(res, err)
+    }
+  }))
+
+  const ecrire = (personnelle: boolean) => h(async (req, res) => {
+    const id = entier(req.params.id)
+    const pid = personnelle ? entier(req.params.pid) : null
+    const parsed = PointsSchema.safeParse(req.body)
+    if (!id || (personnelle && !pid) || !parsed.success) {
+      res.status(400).json({ error: 'Validation failed', issues: parsed.success ? undefined : parsed.error.issues })
+      return
+    }
+    try {
+      const n = await ecrirePoints(id, pid, parsed.data.points, req.personneRh!.label)
+      await journaliser(req.personneRh!.cle, 'points_entretien', `${id}:${pid ?? 'generale'}:${n} points`)
+      res.json({ ok: true })
+    } catch (err) {
+      repondreRefus(res, err)
+    }
+  })
+  router.put('/entretiens/:id/points', ecrire(false))
+  router.put('/entretiens/:id/participants/:pid/points', ecrire(true))
+
+  router.post('/entretiens/:id/participants', h(async (req, res) => {
+    const id = entier(req.params.id)
+    const parsed = ParticipantSchema.safeParse(req.body)
+    if (!id || !parsed.success) {
+      res.status(400).json({ error: 'Validation failed', issues: parsed.success ? undefined : parsed.error.issues })
+      return
+    }
+    try {
+      const pid = await ajouterParticipant(id, parsed.data.idemploye)
+      await journaliser(req.personneRh!.cle, 'ajout_participant', `${id}:${pid}:employe ${parsed.data.idemploye}`)
+      res.status(201).json({ id: pid })
+    } catch (err) {
+      repondreRefus(res, err)
+    }
+  }))
+
+  router.delete('/entretiens/:id/participants/:pid', h(async (req, res) => {
+    const id = entier(req.params.id)
+    const pid = entier(req.params.pid)
+    if (!id || !pid) {
+      res.status(404).json({ error: 'Not found' })
+      return
+    }
+    try {
+      const idemploye = await retirerParticipant(id, pid)
+      await journaliser(req.personneRh!.cle, 'retrait_participant', `${id}:${pid}:employe ${idemploye}`)
+      res.json({ ok: true })
+    } catch (err) {
+      repondreRefus(res, err)
+    }
+  }))
+
+  // Every participant's documents in one file, in the list's order, each
+  // rendered on its own (its own page numbers) then joined: he prints once.
+  router.get('/entretiens/:id/documents.pdf', h(async (req, res) => {
+    const id = entier(req.params.id)
+    const e = id ? await lireEntretien(id, aujourdhuiParis()) : null
+    if (!e) {
+      res.status(404).json({ error: 'Not found' })
+      return
+    }
+    const out = await PDFDocument.create()
+    for (const p of e.participants) {
+      for (const partie of PARTIES) {
+        // A part without a point is not printed.
+        if ((partie.cle === 'generale' ? e.points : p.points).length === 0) continue
+        const src = await PDFDocument.load(await rendre(e, p, partie.cle))
+        for (const page of await out.copyPages(src, src.getPageIndices())) out.addPage(page)
+      }
+    }
+    if (out.getPageCount() === 0) {
+      res.status(409).json({ error: 'partie_vide', message: 'Cet entretien n’a encore aucun point à imprimer.' })
+      return
+    }
+    await journaliser(req.personneRh!.cle, 'impression_entretien', `${e.id}:tous`)
+    envoyerPdf(res, await out.save(), `${e.titre} ${e.periode}`)
+  }))
+
+  router.get('/entretiens/:id/participants/:pid/:partie.pdf', h(async (req, res) => {
+    const id = entier(req.params.id)
+    const pid = entier(req.params.pid)
+    const partie = PARTIES.find((x) => x.cle === req.params.partie)?.cle
+    const e = id && pid && partie ? await lireEntretien(id, aujourdhuiParis()) : null
+    const p = e?.participants.find((x) => x.id === pid)
+    if (!e || !p || !partie) {
+      res.status(404).json({ error: 'Not found' })
+      return
+    }
+    if ((partie === 'generale' ? e.points : p.points).length === 0) {
+      res.status(409).json({ error: 'partie_vide', message: MESSAGES_REFUS_ENTRETIEN.partie_vide })
+      return
+    }
+    await journaliser(req.personneRh!.cle, 'impression_entretien', `${e.id}:${p.id}:${partie}`)
+    envoyerPdf(res, await rendre(e, p, partie), `${e.titre} ${e.periode} ${partie} ${nomDe(p)}`)
+  }))
+
+  // The signed scan goes to the employee's Suivi, through the Suivi's writer.
+  router.post('/entretiens/:id/participants/:pid/signature', recevoirFichier, h(async (req, res) => {
+    const id = entier(req.params.id)
+    const pid = entier(req.params.pid)
+    let brut: unknown
+    try { brut = JSON.parse(String(req.body?.donnees ?? '')) } catch { brut = null }
+    const parsed = SignatureSchema.safeParse(brut)
+    if (!id || !pid || !parsed.success) {
+      res.status(400).json({ error: 'Validation failed', issues: parsed.success ? undefined : parsed.error.issues })
+      return
+    }
+    const aujourdhui = aujourdhuiParis()
+    const e = await lireEntretien(id, aujourdhui)
+    const p = e?.participants.find((x) => x.id === pid)
+    if (!e || !p) {
+      res.status(404).json({ error: 'Not found' })
+      return
+    }
+    const { partie, dateEntretien } = parsed.data
+    const refus = refusSignature({
+      statut: p[partie].statut,
+      dateEntretien,
+      aujourdhui,
+      fichier: req.file ? { typeMime: req.file.mimetype, taille: req.file.buffer.length } : null,
+    })
+    if (refus) {
+      res.status(400).json({ error: refus, message: MESSAGES_REFUS_ENTRETIEN[refus] })
+      return
+    }
+    try {
+      const r = await signerPartie(id, pid, partie, dateEntretien, {
+        nom: nomFichier(req.file!).slice(0, 200),
+        typeMime: req.file!.mimetype,
+        contenu: req.file!.buffer,
+      }, req.personneRh!.label)
+      // The Suivi's own journal line first: an entry was added to it.
+      await journaliser(req.personneRh!.cle, 'ajout_evenement', `${r.idemploye}:${r.idevenement}:${r.hash}`)
+      await journaliser(
+        req.personneRh!.cle,
+        r.remplace === null ? 'signature_entretien' : 'remplacement_signature_entretien',
+        `${id}:${pid}:${partie}:evenement ${r.idevenement}${r.remplace === null ? '' : ` remplace ${r.remplace}`}`,
+      )
+      res.status(201).json({ idevenement: r.idevenement })
+    } catch (err) {
+      repondreRefus(res, err)
+    }
+  }))
+}

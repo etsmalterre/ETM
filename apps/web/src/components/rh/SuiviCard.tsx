@@ -32,7 +32,6 @@ import {
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { PopoverSelect } from '@/components/ui/popover-select'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
@@ -74,6 +73,8 @@ function tonDe(type: string): { bord: string; fond: string; icone: string } {
 const frDateHeure = (iso: string) =>
   new Date(iso).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })
 
+/** The body of the fiche's « Suivi » tab: its actions, then the events (no
+ *  card around them: the tab already names them). */
 export function SuiviCard({ employeId }: { employeId: number }) {
   const [creation, setCreation] = useState<{ rectifie: Evenement | null } | null>(null)
 
@@ -87,12 +88,8 @@ export function SuiviCard({ employeId }: { employeId: number }) {
 
   return (
     <>
-      <Card className="card-premium">
-        <CardHeader className="flex flex-row items-center gap-2 pb-2 space-y-0">
-          <NotebookPen className="h-4 w-4 text-accent" />
-          <CardTitle className="text-sm font-semibold">Suivi</CardTitle>
-          {!!evenements?.length && <Badge variant="secondary" className="text-xs">{evenements.length}</Badge>}
-          <div className="ml-auto flex items-center gap-1">
+      <div className="space-y-2">
+        <div className="flex items-center justify-end gap-1">
             {!!evenements?.length && (
               <Button
                 variant="ghost"
@@ -115,9 +112,7 @@ export function SuiviCard({ employeId }: { employeId: number }) {
               <Plus className="h-3.5 w-3.5 sm:mr-1" />
               <span className="hidden sm:inline">Nouvel événement</span>
             </Button>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-2">
+        </div>
           {isLoading ? (
             <div className="h-16 bg-muted animate-pulse rounded" />
           ) : isError ? (
@@ -137,8 +132,7 @@ export function SuiviCard({ employeId }: { employeId: number }) {
               />
             ))
           )}
-        </CardContent>
-      </Card>
+      </div>
 
       <EvenementDialog
         open={creation !== null}

@@ -1,5 +1,5 @@
-// RH data: employees, their documents, their Suivi, their workload versions,
-// the RH codes and a journal.
+// RH data: employees, their documents, their arrêts de travail, their Suivi,
+// their workload versions, the RH codes and a journal.
 //
 // Stored in PostgreSQL, database `rh` (dev twin `rh_dev`), role `rh_api` —
 // windev_migration docs/plan.md D9: data WinDev never had is born in
@@ -12,6 +12,8 @@ import postgres from 'postgres'
 import type { TacheCharge, VersionCharge } from './rh-charge.js'
 import { hashEvenement, sha256, type EvenementScelle, type MaillonChaine } from './rh-suivi.js'
 import { aujourdhuiParis, estArchive } from './rh-depart.js'
+import { categorieDocument, refusAjoutDocument, type CategorieDocument, type RefusDocument } from './rh-documents.js'
+import { refusArret, refusProlongation, type NatureArret, type PeriodeArret, type RefusArret } from './rh-arrets.js'
 
 type Sql = ReturnType<typeof postgres>
 
@@ -156,6 +158,88 @@ export const MIGRATIONS: string[] = [
      ajoute_par   text NOT NULL
    );
    CREATE INDEX IF NOT EXISTS employe_document_employe ON employe_document (idemploye);`,
+  // Slot 7: the arrêts de travail of an employee (2026-12-04, lib/rh-arrets.ts).
+  // No « motif » column, and there must never be one: an employer does not
+  // hold a medical reason. The avis d'arrêt are ordinary documents of the fiche
+  // attached by `employe_document.idarret`: deleting an arrêt keeps them on the
+  // fiche (SET NULL), and arrêts go with a deleted fiche (CASCADE) as documents
+  // do. That two arrêts of one employee never overlap is checked by the writers
+  // under a lock on the employee's row (an exclusion constraint would need the
+  // btree_gist extension, which the role cannot create). Additive and
+  // idempotent: rh_dev is shared with the API of master.
+  `CREATE TABLE IF NOT EXISTS arret (
+     id           serial PRIMARY KEY,
+     idemploye    integer NOT NULL REFERENCES employe (id) ON DELETE CASCADE,
+     nature       text NOT NULL
+       CHECK (nature IN ('maladie', 'accident_travail', 'maladie_professionnelle', 'maternite_paternite')),
+     date_debut   date NOT NULL,
+     date_fin     date NOT NULL,
+     note         text NOT NULL DEFAULT '',
+     cree_le      timestamptz NOT NULL DEFAULT now(),
+     cree_par     text NOT NULL,
+     modifie_le   timestamptz NOT NULL DEFAULT now(),
+     modifie_par  text NOT NULL,
+     CHECK (date_fin >= date_debut)
+   );
+   CREATE INDEX IF NOT EXISTS arret_employe ON arret (idemploye);
+   ALTER TABLE employe_document ADD COLUMN IF NOT EXISTS idarret integer REFERENCES arret (id) ON DELETE SET NULL;
+   CREATE INDEX IF NOT EXISTS employe_document_arret ON employe_document (idarret);`,
+  // Slot 8: the individual interview campaigns (2026-12-04, lib/rh-entretiens.ts,
+  // storage functions in lib/rh-entretiens-store.ts). A campaign belongs to a
+  // company; a point belongs to the campaign (idparticipant NULL = the general
+  // part) or to one participant (the personal part). A participant keeps, per
+  // part, the id of the Suivi event that holds its signed scan: the scan itself
+  // lives in the Suivi (append-only), never here. Additive and idempotent.
+  `CREATE TABLE IF NOT EXISTS entretien (
+     id           serial PRIMARY KEY,
+     societe      text NOT NULL CHECK (societe IN ('etm', 'trm')),
+     titre        text NOT NULL,
+     type         text NOT NULL CHECK (type IN ('obligatoire', 'complementaire')),
+     periode      text NOT NULL DEFAULT '',
+     cree_le      timestamptz NOT NULL DEFAULT now(),
+     cree_par     text NOT NULL,
+     modifie_le   timestamptz NOT NULL DEFAULT now(),
+     modifie_par  text NOT NULL
+   );
+   CREATE TABLE IF NOT EXISTS entretien_participant (
+     id                     serial PRIMARY KEY,
+     identretien            integer NOT NULL REFERENCES entretien (id) ON DELETE CASCADE,
+     idemploye              integer NOT NULL REFERENCES employe (id) ON DELETE CASCADE,
+     idevenement_general    integer REFERENCES evenement (id),
+     idevenement_personnel  integer REFERENCES evenement (id),
+     UNIQUE (identretien, idemploye)
+   );
+   CREATE INDEX IF NOT EXISTS entretien_participant_employe ON entretien_participant (idemploye);
+   CREATE TABLE IF NOT EXISTS entretien_point (
+     id             serial PRIMARY KEY,
+     identretien    integer NOT NULL REFERENCES entretien (id) ON DELETE CASCADE,
+     idparticipant  integer REFERENCES entretien_participant (id) ON DELETE CASCADE,
+     ordre          integer NOT NULL,
+     titre          text NOT NULL DEFAULT '',
+     texte          text NOT NULL DEFAULT ''
+   );
+   CREATE INDEX IF NOT EXISTS entretien_point_entretien ON entretien_point (identretien);
+   CREATE INDEX IF NOT EXISTS entretien_point_participant ON entretien_point (idparticipant);`,
+  // Slot 9: what tells a contract from the other documents of a fiche
+  // (2026-12-04, lib/rh-documents.ts `CategorieDocument`): contracts are loaded
+  // and listed in the « Contrat » tab, the rest in « Documents ». Every row
+  // from before, and every INSERT that names no category (an avis of an arrêt,
+  // an API from before this slot), is an ordinary document. Additive and
+  // idempotent.
+  `ALTER TABLE employe_document ADD COLUMN IF NOT EXISTS categorie text NOT NULL DEFAULT 'autre'
+     CHECK (categorie IN ('autre', 'contrat'));`,
+  // Slot 10: the employee's contact details (2026-12-04, fiche « Identité »):
+  // personal e-mail, one phone number, the home address, and who to call in an
+  // emergency (the last two columns, `urgence_*`: droppable on their own). The
+  // existing `email` is the professional one. Free text, all optional.
+  // Additive and idempotent.
+  `ALTER TABLE employe ADD COLUMN IF NOT EXISTS email_perso text NOT NULL DEFAULT '';
+   ALTER TABLE employe ADD COLUMN IF NOT EXISTS telephone text NOT NULL DEFAULT '';
+   ALTER TABLE employe ADD COLUMN IF NOT EXISTS adresse text NOT NULL DEFAULT '';
+   ALTER TABLE employe ADD COLUMN IF NOT EXISTS code_postal text NOT NULL DEFAULT '';
+   ALTER TABLE employe ADD COLUMN IF NOT EXISTS ville text NOT NULL DEFAULT '';
+   ALTER TABLE employe ADD COLUMN IF NOT EXISTS urgence_nom text NOT NULL DEFAULT '';
+   ALTER TABLE employe ADD COLUMN IF NOT EXISTS urgence_telephone text NOT NULL DEFAULT '';`,
 ]
 
 function db(): Sql {
@@ -186,8 +270,9 @@ async function migrate(s: Sql): Promise<void> {
   })
 }
 
-/** The connection, schema up to date. Throws RhIndisponible when not configured. */
-async function conn(): Promise<Sql> {
+/** The connection, schema up to date. Throws RhIndisponible when not configured.
+ *  Exported for the storage files that sit beside this one (rh-entretiens-store.ts). */
+export async function conn(): Promise<Sql> {
   const s = db()
   ready ??= migrate(s).catch((err) => { ready = null; throw err })
   await ready
@@ -232,10 +317,29 @@ export interface Employe {
   /** Left already: `dateDepart` is today or earlier in Paris (lib/rh-depart.ts).
    *  Computed at read time, never stored. */
   archive: boolean
+  /** The arrêt de travail that covers today in Paris (lib/rh-arrets.ts), with
+   *  its planned end; null when there is none, and for someone who left.
+   *  Computed at read time, never stored. */
+  arretEnCours: { id: number; dateFin: string } | null
   idutilisateur: number | null
   heuresContrat: number
   /** ISO timestamp of the photo, null = no photo (also the cache-buster). */
   photoMaj: string | null
+  /** Personal contact details: on ONE fiche read (`lireEmploye`), never in the
+   *  list, which stays on the names. */
+  coordonnees?: CoordonneesEmploye
+}
+
+/** The fiche's « Coordonnées » and « Personne à prévenir ». `email` (the
+ *  professional one) is the fiche's own, older field. Free text, '' = empty. */
+export interface CoordonneesEmploye {
+  emailPerso: string
+  telephone: string
+  adresse: string
+  codePostal: string
+  ville: string
+  urgenceNom: string
+  urgenceTelephone: string
 }
 
 interface EmployeRow {
@@ -251,9 +355,20 @@ interface EmployeRow {
   idutilisateur: number | null
   heures_contrat: string
   photo_maj: Date | null
+  arret_id: number | null
+  arret_fin: string | null
+  // Only when the fiche itself is read (COLONNES_COORDONNEES).
+  email_perso?: string
+  telephone?: string
+  adresse?: string
+  code_postal?: string
+  ville?: string
+  urgence_nom?: string
+  urgence_telephone?: string
 }
 
-function versEmploye(r: EmployeRow): Employe {
+function versEmploye(r: EmployeRow, aujourdhui: string): Employe {
+  const archive = estArchive(r.date_depart, aujourdhui)
   return {
     id: r.id,
     prenom: r.prenom,
@@ -264,10 +379,22 @@ function versEmploye(r: EmployeRow): Employe {
     dateEmbauche: r.date_embauche,
     dateNaissance: r.date_naissance,
     dateDepart: r.date_depart,
-    archive: estArchive(r.date_depart, aujourdhuiParis()),
+    archive,
+    arretEnCours: !archive && r.arret_id && r.arret_fin ? { id: r.arret_id, dateFin: r.arret_fin } : null,
     idutilisateur: r.idutilisateur,
     heuresContrat: Number(r.heures_contrat),
     photoMaj: r.photo_maj ? r.photo_maj.toISOString() : null,
+    ...(r.email_perso === undefined ? {} : {
+      coordonnees: {
+        emailPerso: r.email_perso,
+        telephone: r.telephone ?? '',
+        adresse: r.adresse ?? '',
+        codePostal: r.code_postal ?? '',
+        ville: r.ville ?? '',
+        urgenceNom: r.urgence_nom ?? '',
+        urgenceTelephone: r.urgence_telephone ?? '',
+      },
+    }),
   }
 }
 
@@ -278,16 +405,35 @@ const COLONNES_EMPLOYE = `id, prenom, nom, societe, poste, email,
   to_char(date_depart, 'YYYY-MM-DD') AS date_depart,
   idutilisateur, heures_contrat, photo_maj`
 
+// $1 = today in Paris. The arrêt that covers it: at most one, arrêts never
+// overlap. The lateral exposes only names `employe` does not have.
+const COLONNES_COORDONNEES = 'email_perso, telephone, adresse, code_postal, ville, urgence_nom, urgence_telephone'
+
+const employesAvecArret = (colonnes: string) => `SELECT ${colonnes}, ac.arret_id, ac.arret_fin
+  FROM employe
+  LEFT JOIN LATERAL (
+    SELECT a.id AS arret_id, to_char(a.date_fin, 'YYYY-MM-DD') AS arret_fin
+    FROM arret a
+    WHERE a.idemploye = employe.id AND a.date_debut <= $1::date AND a.date_fin >= $1::date
+    ORDER BY a.date_debut DESC LIMIT 1
+  ) ac ON true`
+// The list: names, poste, dates. Never the personal contact details.
+const EMPLOYES_AVEC_ARRET = employesAvecArret(COLONNES_EMPLOYE)
+// One fiche: with its contact details.
+const EMPLOYE_AVEC_COORDONNEES = employesAvecArret(`${COLONNES_EMPLOYE}, ${COLONNES_COORDONNEES}`)
+
 export async function listerEmployes(): Promise<Employe[]> {
   const s = await conn()
-  const rows = await s.unsafe<EmployeRow[]>(`SELECT ${COLONNES_EMPLOYE} FROM employe ORDER BY prenom, nom`)
-  return rows.map(versEmploye)
+  const aujourdhui = aujourdhuiParis()
+  const rows = await s.unsafe<EmployeRow[]>(`${EMPLOYES_AVEC_ARRET} ORDER BY prenom, nom`, [aujourdhui])
+  return rows.map((r) => versEmploye(r, aujourdhui))
 }
 
 export async function lireEmploye(id: number): Promise<Employe | null> {
   const s = await conn()
-  const rows = await s.unsafe<EmployeRow[]>(`SELECT ${COLONNES_EMPLOYE} FROM employe WHERE id = $1`, [id])
-  return rows[0] ? versEmploye(rows[0]) : null
+  const aujourdhui = aujourdhuiParis()
+  const rows = await s.unsafe<EmployeRow[]>(`${EMPLOYE_AVEC_COORDONNEES} WHERE employe.id = $2`, [aujourdhui, id])
+  return rows[0] ? versEmploye(rows[0], aujourdhui) : null
 }
 
 export async function creerEmploye(prenom: string, nom: string, societe: SocieteRh, par: string): Promise<number> {
@@ -304,12 +450,24 @@ export interface ChampsEmploye {
   email: string
   dateEmbauche: string | null
   dateNaissance: string | null
-  idutilisateur: number | null
-  heuresContrat: number
+  /** Omitted = the ERP account link is left as it is; null clears it. The fiche
+   *  no longer shows nor sends it since 2026-12-04. */
+  idutilisateur?: number | null
+  /** Omitted = the contract hours are left as they are (the fiche no longer
+   *  shows nor sends them since 2026-12-04; the column is kept). */
+  heuresContrat?: number
   /** Omitted = the employee stays in their company. */
   societe?: SocieteRh
   /** Omitted = the departure date is left as it is; null clears it. */
   dateDepart?: string | null
+  /** Each omitted = left as it is; '' clears it. */
+  emailPerso?: string
+  telephone?: string
+  adresse?: string
+  codePostal?: string
+  ville?: string
+  urgenceNom?: string
+  urgenceTelephone?: string
 }
 
 export async function modifierEmploye(id: number, c: ChampsEmploye, par: string): Promise<boolean> {
@@ -318,9 +476,16 @@ export async function modifierEmploye(id: number, c: ChampsEmploye, par: string)
     UPDATE employe SET
       prenom = ${c.prenom}, nom = ${c.nom}, poste = ${c.poste}, email = ${c.email},
       date_embauche = ${c.dateEmbauche}, date_naissance = ${c.dateNaissance},
-      idutilisateur = ${c.idutilisateur}, heures_contrat = ${c.heuresContrat},
+      idutilisateur = ${c.idutilisateur === undefined ? s`idutilisateur` : c.idutilisateur}, heures_contrat = COALESCE(${c.heuresContrat ?? null}, heures_contrat),
       societe = COALESCE(${c.societe ?? null}, societe),
       date_depart = ${c.dateDepart === undefined ? s`date_depart` : c.dateDepart},
+      email_perso = COALESCE(${c.emailPerso ?? null}, email_perso),
+      telephone = COALESCE(${c.telephone ?? null}, telephone),
+      adresse = COALESCE(${c.adresse ?? null}, adresse),
+      code_postal = COALESCE(${c.codePostal ?? null}, code_postal),
+      ville = COALESCE(${c.ville ?? null}, ville),
+      urgence_nom = COALESCE(${c.urgenceNom ?? null}, urgence_nom),
+      urgence_telephone = COALESCE(${c.urgenceTelephone ?? null}, urgence_telephone),
       modifie_le = now(), modifie_par = ${par}
     WHERE id = ${id}`
   return r.count > 0
@@ -368,6 +533,10 @@ export interface DocumentRh {
   /** ISO timestamp */
   ajouteLe: string
   ajoutePar: string
+  /** `contrat` = filed in the « Contrat » tab, `autre` = in « Documents ». */
+  categorie: CategorieDocument
+  /** The arrêt de travail this document is an avis of, or null. */
+  arret: { id: number; dateDebut: string; dateFin: string } | null
 }
 
 interface DocumentRow {
@@ -379,6 +548,10 @@ interface DocumentRow {
   sha256: string
   ajoute_le: Date
   ajoute_par: string
+  categorie?: string | null
+  arret_id?: number | null
+  arret_debut?: string | null
+  arret_fin?: string | null
 }
 
 function versDocument(r: DocumentRow): DocumentRh {
@@ -391,15 +564,27 @@ function versDocument(r: DocumentRow): DocumentRh {
     sha256: r.sha256,
     ajouteLe: r.ajoute_le.toISOString(),
     ajoutePar: r.ajoute_par,
+    categorie: categorieDocument(r.categorie),
+    arret: r.arret_id && r.arret_debut && r.arret_fin
+      ? { id: r.arret_id, dateDebut: r.arret_debut, dateFin: r.arret_fin }
+      : null,
   }
 }
 
-/** A fiche's documents, newest first. Never the bytes. */
+// A document with the arrêt it is an avis of, if any. Never the bytes.
+const DOCUMENTS_AVEC_ARRET = `SELECT d.id, d.libelle, d.nom_fichier, d.type_mime, d.taille, d.sha256, d.ajoute_le,
+    d.ajoute_par, d.categorie, a.id AS arret_id, to_char(a.date_debut, 'YYYY-MM-DD') AS arret_debut,
+    to_char(a.date_fin, 'YYYY-MM-DD') AS arret_fin
+  FROM employe_document d LEFT JOIN arret a ON a.id = d.idarret`
+
+/** A fiche's documents, newest first: its contracts, its other documents and
+ *  the avis of its arrêts, each with its category. Never the bytes. */
 export async function listerDocuments(idemploye: number): Promise<DocumentRh[]> {
   const s = await conn()
-  const rows = await s<DocumentRow[]>`
-    SELECT id, libelle, nom_fichier, type_mime, taille, sha256, ajoute_le, ajoute_par
-    FROM employe_document WHERE idemploye = ${idemploye} ORDER BY ajoute_le DESC, id DESC`
+  const rows = await s.unsafe<DocumentRow[]>(
+    `${DOCUMENTS_AVEC_ARRET} WHERE d.idemploye = $1 ORDER BY d.ajoute_le DESC, d.id DESC`,
+    [idemploye],
+  )
   return rows.map(versDocument)
 }
 
@@ -411,15 +596,15 @@ export async function compterDocuments(idemploye: number): Promise<number> {
 
 export async function ajouterDocument(
   idemploye: number,
-  d: { libelle: string; nomFichier: string; typeMime: string; contenu: Buffer },
+  d: { libelle: string; nomFichier: string; typeMime: string; contenu: Buffer; categorie: CategorieDocument },
   par: string,
 ): Promise<DocumentRh> {
   const s = await conn()
   const [row] = await s<DocumentRow[]>`
-    INSERT INTO employe_document (idemploye, libelle, nom_fichier, type_mime, taille, sha256, contenu, ajoute_par)
+    INSERT INTO employe_document (idemploye, libelle, nom_fichier, type_mime, taille, sha256, contenu, ajoute_par, categorie)
     VALUES (${idemploye}, ${d.libelle}, ${d.nomFichier}, ${d.typeMime}, ${d.contenu.length}, ${sha256(d.contenu)},
-            ${d.contenu}, ${par})
-    RETURNING id, libelle, nom_fichier, type_mime, taille, sha256, ajoute_le, ajoute_par`
+            ${d.contenu}, ${par}, ${d.categorie})
+    RETURNING id, libelle, nom_fichier, type_mime, taille, sha256, ajoute_le, ajoute_par, categorie`
   return versDocument(row)
 }
 
@@ -446,6 +631,226 @@ export async function supprimerDocument(idemploye: number, iddocument: number): 
   const s = await conn()
   const r = await s`DELETE FROM employe_document WHERE id = ${iddocument} AND idemploye = ${idemploye}`
   return r.count > 0
+}
+
+// ── Arrêts de travail (lib/rh-arrets.ts) ─────────────────
+
+export interface ArretRh extends PeriodeArret {
+  id: number
+  nature: NatureArret
+  note: string
+  /** ISO timestamps */
+  creeLe: string
+  creePar: string
+  modifieLe: string
+  modifiePar: string
+  /** Its avis, oldest first: the initial one, then each prolongation's. */
+  documents: DocumentRh[]
+}
+
+export interface ChampsArret extends PeriodeArret {
+  nature: NatureArret
+  note: string
+}
+
+/** An avis sent with the arrêt: stored as a document of the fiche. */
+export interface AvisArret {
+  libelle: string
+  nomFichier: string
+  typeMime: string
+  contenu: Buffer
+}
+
+/** A write on an arrêt refused by a rule; the route turns the code into its answer. */
+export class ArretRefuse extends Error {
+  constructor(public readonly code: RefusArret | RefusDocument | 'introuvable') { super(`rh: arret ${code}`) }
+}
+
+interface ArretRow {
+  id: number
+  nature: NatureArret
+  date_debut: string
+  date_fin: string
+  note: string
+  cree_le: Date
+  cree_par: string
+  modifie_le: Date
+  modifie_par: string
+}
+
+const COLONNES_ARRET = `id, nature, to_char(date_debut, 'YYYY-MM-DD') AS date_debut,
+  to_char(date_fin, 'YYYY-MM-DD') AS date_fin, note, cree_le, cree_par, modifie_le, modifie_par`
+
+/** An employee's arrêts with their avis, latest start first. */
+export async function listerArrets(idemploye: number): Promise<ArretRh[]> {
+  const s = await conn()
+  const rows = await s.unsafe<ArretRow[]>(
+    `SELECT ${COLONNES_ARRET} FROM arret WHERE idemploye = $1 ORDER BY date_debut DESC, id DESC`,
+    [idemploye],
+  )
+  if (rows.length === 0) return []
+  const docs = await s.unsafe<DocumentRow[]>(
+    `${DOCUMENTS_AVEC_ARRET} WHERE d.idemploye = $1 AND d.idarret IS NOT NULL ORDER BY d.ajoute_le, d.id`,
+    [idemploye],
+  )
+  const parArret = new Map<number, DocumentRh[]>()
+  for (const d of docs) {
+    const list = parArret.get(d.arret_id!) ?? []
+    list.push(versDocument(d))
+    parArret.set(d.arret_id!, list)
+  }
+  return rows.map((r) => ({
+    id: r.id,
+    nature: r.nature,
+    dateDebut: r.date_debut,
+    dateFin: r.date_fin,
+    note: r.note,
+    creeLe: r.cree_le.toISOString(),
+    creePar: r.cree_par,
+    modifieLe: r.modifie_le.toISOString(),
+    modifiePar: r.modifie_par,
+    documents: parArret.get(r.id) ?? [],
+  }))
+}
+
+export async function compterArrets(idemploye: number): Promise<number> {
+  const s = await conn()
+  const [row] = await s<{ n: string }[]>`SELECT count(*) AS n FROM arret WHERE idemploye = ${idemploye}`
+  return Number(row.n)
+}
+
+/** Every writer of an arrêt starts here: the lock on the employee's row
+ *  serialises them, so two requests cannot both pass the overlap check. */
+async function verrouillerEmploye(tx: Sql, idemploye: number): Promise<void> {
+  const [row] = await tx<{ id: number }[]>`SELECT id FROM employe WHERE id = ${idemploye} FOR UPDATE`
+  if (!row) throw new ArretRefuse('introuvable')
+}
+
+/** The employee's arrêts by id, the one being changed among them. */
+async function periodesDe(tx: Sql, idemploye: number): Promise<Map<number, PeriodeArret & { nature: NatureArret }>> {
+  const rows = await tx<Array<{ id: number; nature: NatureArret; date_debut: string; date_fin: string }>>`
+    SELECT id, nature, to_char(date_debut, 'YYYY-MM-DD') AS date_debut, to_char(date_fin, 'YYYY-MM-DD') AS date_fin
+    FROM arret WHERE idemploye = ${idemploye}`
+  return new Map(rows.map((r) => [r.id, { nature: r.nature, dateDebut: r.date_debut, dateFin: r.date_fin }]))
+}
+
+/** Store an avis as a document of the fiche attached to the arrêt. It counts
+ *  in the fiche's limit like any other document. */
+async function attacherAvis(tx: Sql, idemploye: number, idarret: number, avis: AvisArret, par: string): Promise<{ id: number; sha256: string }> {
+  const [{ n }] = await tx<{ n: string }[]>`SELECT count(*) AS n FROM employe_document WHERE idemploye = ${idemploye}`
+  const refus = refusAjoutDocument(Number(n), avis.contenu.length)
+  if (refus) throw new ArretRefuse(refus)
+  const empreinte = sha256(avis.contenu)
+  const [row] = await tx<{ id: number }[]>`
+    INSERT INTO employe_document (idemploye, idarret, libelle, nom_fichier, type_mime, taille, sha256, contenu, ajoute_par)
+    VALUES (${idemploye}, ${idarret}, ${avis.libelle}, ${avis.nomFichier}, ${avis.typeMime}, ${avis.contenu.length},
+            ${empreinte}, ${avis.contenu}, ${par})
+    RETURNING id`
+  return { id: row.id, sha256: empreinte }
+}
+
+/** A new arrêt and, in the same gesture, its avis. Nothing is stored when
+ *  either is refused. */
+export async function creerArret(idemploye: number, c: ChampsArret, avis: AvisArret | null, par: string): Promise<number> {
+  const s = await conn()
+  return s.begin(async (t) => {
+    const tx = t as unknown as Sql
+    await verrouillerEmploye(tx, idemploye)
+    const refus = refusArret(c, [...(await periodesDe(tx, idemploye)).values()])
+    if (refus) throw new ArretRefuse(refus)
+    const [row] = await tx<{ id: number }[]>`
+      INSERT INTO arret (idemploye, nature, date_debut, date_fin, note, cree_par, modifie_par)
+      VALUES (${idemploye}, ${c.nature}, ${c.dateDebut}, ${c.dateFin}, ${c.note}, ${par}, ${par})
+      RETURNING id`
+    if (avis) await attacherAvis(tx, idemploye, row.id, avis, par)
+    return row.id
+  }) as Promise<number>
+}
+
+/** Correct an arrêt (a typo, an early return). Returns what it was, for the journal. */
+export async function modifierArret(
+  idemploye: number,
+  idarret: number,
+  c: ChampsArret,
+  par: string,
+): Promise<PeriodeArret & { nature: NatureArret }> {
+  const s = await conn()
+  return s.begin(async (t) => {
+    const tx = t as unknown as Sql
+    await verrouillerEmploye(tx, idemploye)
+    const periodes = await periodesDe(tx, idemploye)
+    const avant = periodes.get(idarret)
+    if (!avant) throw new ArretRefuse('introuvable')
+    periodes.delete(idarret)
+    const refus = refusArret(c, [...periodes.values()])
+    if (refus) throw new ArretRefuse(refus)
+    await tx`
+      UPDATE arret SET nature = ${c.nature}, date_debut = ${c.dateDebut}, date_fin = ${c.dateFin}, note = ${c.note},
+        modifie_le = now(), modifie_par = ${par}
+      WHERE id = ${idarret} AND idemploye = ${idemploye}`
+    return avant
+  }) as Promise<PeriodeArret & { nature: NatureArret }>
+}
+
+/** Push the end of an arrêt and attach the new avis: the same row, never a
+ *  second arrêt. Returns the end it had, for the journal. */
+export async function prolongerArret(
+  idemploye: number,
+  idarret: number,
+  nouvelleFin: string,
+  avis: AvisArret | null,
+  par: string,
+): Promise<{ ancienneFin: string }> {
+  const s = await conn()
+  return s.begin(async (t) => {
+    const tx = t as unknown as Sql
+    await verrouillerEmploye(tx, idemploye)
+    const periodes = await periodesDe(tx, idemploye)
+    const arret = periodes.get(idarret)
+    if (!arret) throw new ArretRefuse('introuvable')
+    periodes.delete(idarret)
+    const refus = refusProlongation(arret, nouvelleFin, [...periodes.values()])
+    if (refus) throw new ArretRefuse(refus)
+    await tx`
+      UPDATE arret SET date_fin = ${nouvelleFin}, modifie_le = now(), modifie_par = ${par}
+      WHERE id = ${idarret} AND idemploye = ${idemploye}`
+    if (avis) await attacherAvis(tx, idemploye, idarret, avis, par)
+    return { ancienneFin: arret.dateFin }
+  }) as Promise<{ ancienneFin: string }>
+}
+
+/** One more avis on an arrêt (the paper that came later). */
+export async function joindreAvis(
+  idemploye: number,
+  idarret: number,
+  avis: AvisArret,
+  par: string,
+): Promise<{ id: number; sha256: string }> {
+  const s = await conn()
+  return s.begin(async (t) => {
+    const tx = t as unknown as Sql
+    await verrouillerEmploye(tx, idemploye)
+    if (!(await periodesDe(tx, idemploye)).has(idarret)) throw new ArretRefuse('introuvable')
+    return attacherAvis(tx, idemploye, idarret, avis, par)
+  }) as Promise<{ id: number; sha256: string }>
+}
+
+/** Delete an arrêt. Its avis stay on the fiche as plain documents (SET NULL).
+ *  Returns what it was and how many documents it leaves, or null. */
+export async function supprimerArret(
+  idemploye: number,
+  idarret: number,
+): Promise<(PeriodeArret & { documents: number }) | null> {
+  const s = await conn()
+  return s.begin(async (t) => {
+    const tx = t as unknown as Sql
+    const [{ n }] = await tx<{ n: string }[]>`
+      SELECT count(*) AS n FROM employe_document WHERE idarret = ${idarret} AND idemploye = ${idemploye}`
+    const [row] = await tx<Array<{ date_debut: string; date_fin: string }>>`
+      DELETE FROM arret WHERE id = ${idarret} AND idemploye = ${idemploye}
+      RETURNING to_char(date_debut, 'YYYY-MM-DD') AS date_debut, to_char(date_fin, 'YYYY-MM-DD') AS date_fin`
+    return row ? { dateDebut: row.date_debut, dateFin: row.date_fin, documents: Number(n) } : null
+  }) as Promise<(PeriodeArret & { documents: number }) | null>
 }
 
 // ── Workload versions ────────────────────────────────────
@@ -669,39 +1074,49 @@ export async function ajouterEvenement(
   par: string,
 ): Promise<{ id: number; hash: string }> {
   const s = await conn()
-  return s.begin(async (t) => {
-    const tx = t as unknown as Sql
-    await tx`LOCK TABLE evenement IN EXCLUSIVE MODE`
-    if (e.rectifie !== null) {
-      const [orig] = await tx<{ idemploye: number }[]>`SELECT idemploye FROM evenement WHERE id = ${e.rectifie}`
-      if (!orig || orig.idemploye !== idemploye) throw new RectificatifInvalide()
-    }
-    const [dernier] = await tx<{ hash: string }[]>`SELECT hash FROM evenement ORDER BY id DESC LIMIT 1`
-    const [{ id }] = await tx<{ id: number }[]>`SELECT nextval('evenement_id_seq')::int AS id`
-    const creeLe = new Date()
-    const empreintes = pieces.map((p) => ({ ...p, sha256: sha256(p.contenu) }))
-    const precedent = dernier?.hash ?? null
-    const hash = hashEvenement({
-      id,
-      idemploye,
-      ...e,
-      creeLe: creeLe.toISOString(),
-      creePar: par,
-      pieces: empreintes.map((p) => ({ nom: p.nom, sha256: p.sha256 })),
-    }, precedent)
+  return s.begin((t) => scellerEvenement(t as unknown as Sql, idemploye, e, pieces, par)) as Promise<{ id: number; hash: string }>
+}
+
+/** The Suivi's ONE writer, inside the caller's transaction: a writer that must
+ *  seal an entry together with rows of its own (a signed interview,
+ *  rh-entretiens-store.ts) calls it there, so both are stored or neither. */
+export async function scellerEvenement(
+  tx: Sql,
+  idemploye: number,
+  e: NouvelEvenement,
+  pieces: NouvellePiece[],
+  par: string,
+): Promise<{ id: number; hash: string }> {
+  await tx`LOCK TABLE evenement IN EXCLUSIVE MODE`
+  if (e.rectifie !== null) {
+    const [orig] = await tx<{ idemploye: number }[]>`SELECT idemploye FROM evenement WHERE id = ${e.rectifie}`
+    if (!orig || orig.idemploye !== idemploye) throw new RectificatifInvalide()
+  }
+  const [dernier] = await tx<{ hash: string }[]>`SELECT hash FROM evenement ORDER BY id DESC LIMIT 1`
+  const [{ id }] = await tx<{ id: number }[]>`SELECT nextval('evenement_id_seq')::int AS id`
+  const creeLe = new Date()
+  const empreintes = pieces.map((p) => ({ ...p, sha256: sha256(p.contenu) }))
+  const precedent = dernier?.hash ?? null
+  const hash = hashEvenement({
+    id,
+    idemploye,
+    ...e,
+    creeLe: creeLe.toISOString(),
+    creePar: par,
+    pieces: empreintes.map((p) => ({ nom: p.nom, sha256: p.sha256 })),
+  }, precedent)
+  await tx`
+    INSERT INTO evenement (id, idemploye, date_evenement, type, titre, presents, contenu, rectifie,
+                           cree_le, cree_par, hash, hash_precedent)
+    VALUES (${id}, ${idemploye}, ${e.dateEvenement}, ${e.type}, ${e.titre}, ${e.presents}, ${e.contenu},
+            ${e.rectifie}, ${creeLe}, ${par}, ${hash}, ${precedent})`
+  let ordre = 0
+  for (const p of empreintes) {
     await tx`
-      INSERT INTO evenement (id, idemploye, date_evenement, type, titre, presents, contenu, rectifie,
-                             cree_le, cree_par, hash, hash_precedent)
-      VALUES (${id}, ${idemploye}, ${e.dateEvenement}, ${e.type}, ${e.titre}, ${e.presents}, ${e.contenu},
-              ${e.rectifie}, ${creeLe}, ${par}, ${hash}, ${precedent})`
-    let ordre = 0
-    for (const p of empreintes) {
-      await tx`
-        INSERT INTO evenement_piece (idevenement, ordre, nom, type_mime, taille, sha256, contenu)
-        VALUES (${id}, ${ordre++}, ${p.nom}, ${p.typeMime}, ${p.contenu.length}, ${p.sha256}, ${p.contenu})`
-    }
-    return { id, hash }
-  }) as Promise<{ id: number; hash: string }>
+      INSERT INTO evenement_piece (idevenement, ordre, nom, type_mime, taille, sha256, contenu)
+      VALUES (${id}, ${ordre++}, ${p.nom}, ${p.typeMime}, ${p.contenu.length}, ${p.sha256}, ${p.contenu})`
+  }
+  return { id, hash }
 }
 
 export async function lirePiece(

@@ -1,15 +1,19 @@
 // RH › Employés: who works here: identity, photo, hire date, birthday.
-// Fiche layout (mps_designer §4), three panels like every other Fiche: the
-// list, the Suivi in the centre (what one works on), and on the right the
-// fiche itself under three tabs, Identité, Contrat and Documents
-// (components/rh/DocumentsTab.tsx). Behind the RH grant (components/rh/RhGate.tsx,
+// Three panels: the list; in the centre what one works on, under three tabs
+// (Suivi, Arrêts de travail, Entretiens: the Classeur of mps_designer § 39,
+// its row drawn by components/shared/MasterTabs.tsx); and
+// on the right the fiche itself under three tabs, Identité, Contrat and
+// Documents (components/rh/DocumentsTab.tsx). Behind the RH grant (components/rh/RhGate.tsx,
 // apps/api/src/lib/rh-acces.ts). Data in the PostgreSQL database `rh`
 // (apps/api/src/lib/rh-store.ts), never in HFSQL.
 //
-// One screen for both companies (2026-12-03): the console shows it under an
-// ETM tab and a TRM tab, each with `societe`, and the list then holds that
-// company's employees only. A fiche created there belongs to it; the field
-// « Société » moves a fiche to the other one.
+// One screen for both companies (2026-12-03). The company is chosen IN the
+// screen, on top of the list (2026-12-04, components/rh/SocieteChoix.tsx: no
+// header tab, a choice shared with RH › Entretiens), and the list then holds
+// that company's employees only. A fiche created there belongs to it; the
+// field « Société » moves a fiche to the other one. Changing company remounts
+// the screen (`key`), so no selection, search nor draft crosses over; the
+// unsaved-changes guard runs first.
 //
 // Someone who left is ARCHIVED, never deleted (2026-12-03): the departure date
 // is the one source of truth (API lib/rh-depart.ts, `employe.archive` computed
@@ -18,11 +22,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useLocation, useNavigate } from 'react-router-dom'
 import {
   AlertCircle,
   Archive,
   ArchiveRestore,
   CalendarDays,
+  CalendarOff,
+  ClipboardList,
+  NotebookPen,
   Cake,
   FileText,
   IdCard,
@@ -30,6 +38,7 @@ import {
   Loader2,
   Mail,
   Pencil,
+  Phone,
   Save,
   Trash2,
   User,
@@ -38,7 +47,6 @@ import {
 import { Avatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { PopoverSelect, SearchableCombobox } from '@/components/ui/popover-select'
 import { MasterDetailLayout } from '@/components/layout/MasterDetailLayout'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
@@ -47,79 +55,82 @@ import { useUnsavedGuard } from '@/hooks/useUnsavedGuard'
 import { useAutoSelectFirst } from '@/hooks/useAutoSelectFirst'
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout'
 import { RhGate } from '@/components/rh/RhGate'
+import { useSocieteRh } from '@/components/rh/SocieteChoix'
 import { EmployeList, filtrerEmployes, filtrerParEtat, useEmployeSelection, useEmployes, type FiltreEtat } from '@/components/rh/EmployeList'
 import { SuiviCard } from '@/components/rh/SuiviCard'
-import { DocumentsTab, useDocumentsRh } from '@/components/rh/DocumentsTab'
+import { ArretsCard, useArretsRh } from '@/components/rh/ArretsCard'
+import { EntretiensCard } from '@/components/rh/EntretiensCard'
+import { MasterTabBody, MasterTabs, useMasterTab, type MasterTab } from '@/components/shared/MasterTabs'
+import { DepotDocuments, DocumentsTab, useDocumentsRh } from '@/components/rh/DocumentsTab'
 import { apiFetch, API_URL } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import {
   age,
   dateLocale,
-  fmtHeures,
   formatAnciennete,
   formatDateFr,
   initiales,
   joursAvantAnniversaire,
+  MAX_TELEPHONE,
   nomComplet,
-  nomSociete,
+  ongletDemande,
   photoUrl,
-  SOCIETES_RH,
   todayIso,
   type Employe,
+  type OngletFiche,
   type SocieteRh,
 } from '@/lib/rh'
 
 const inputClass = 'w-full h-8 px-2.5 text-sm rounded-md border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring'
 const editSectionClass = 'border-l-4 border-l-accent/70 bg-accent/[0.03]'
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024
-// PopoverSelect is keyed by number: the company's IDsociete (1 = ETM, 2 = TRM).
-const OPTIONS_SOCIETE = SOCIETES_RH.map((x) => ({ id: x.id, primary: x.nom }))
 
 interface Draft {
   prenom: string
   nom: string
-  societe: SocieteRh
   poste: string
   email: string
   dateEmbauche: string
   dateNaissance: string
   dateDepart: string
-  idutilisateur: number
-  heuresContrat: string
+  emailPerso: string
+  telephone: string
+  adresse: string
+  codePostal: string
+  ville: string
+  urgenceNom: string
+  urgenceTelephone: string
 }
 
 function draftDe(e: Employe): Draft {
   return {
     prenom: e.prenom,
     nom: e.nom,
-    societe: e.societe,
     poste: e.poste,
     email: e.email,
     dateEmbauche: e.dateEmbauche ?? '',
     dateNaissance: e.dateNaissance ?? '',
     dateDepart: e.dateDepart ?? '',
-    idutilisateur: e.idutilisateur ?? 0,
-    heuresContrat: String(e.heuresContrat).replace('.', ','),
+    emailPerso: e.coordonnees?.emailPerso ?? '',
+    telephone: e.coordonnees?.telephone ?? '',
+    adresse: e.coordonnees?.adresse ?? '',
+    codePostal: e.coordonnees?.codePostal ?? '',
+    ville: e.coordonnees?.ville ?? '',
+    urgenceNom: e.coordonnees?.urgenceNom ?? '',
+    urgenceTelephone: e.coordonnees?.urgenceTelephone ?? '',
   }
 }
 
-interface UtilisateurErp {
-  IDutilisateur: number
-  prenom: string | null
-  nom: string | null
-}
-
-/** `societe`: the company whose employees are listed (the console's ETM and
- *  TRM tabs). Omitted = everyone. */
-export function RhEmployes({ societe }: { societe?: SocieteRh }) {
+export function RhEmployes() {
+  const [societe, setSociete] = useSocieteRh()
   return (
     <RhGate>
-      <RhEmployesScreen societe={societe} />
+      <RhEmployesScreen key={societe} societe={societe} onSociete={setSociete} />
     </RhGate>
   )
 }
 
-function RhEmployesScreen({ societe }: { societe?: SocieteRh }) {
+function RhEmployesScreen({ societe, onSociete }: { societe: SocieteRh; onSociete: (s: SocieteRh) => void }) {
   const queryClient = useQueryClient()
   const [selectedId, setSelectedId] = useEmployeSelection(societe)
   const [searchQuery, setSearchQuery] = useState('')
@@ -131,6 +142,16 @@ function RhEmployesScreen({ societe }: { societe?: SocieteRh }) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [archiverOuvert, setArchiverOuvert] = useState(false)
   const [confirmDesarchiver, setConfirmDesarchiver] = useState(false)
+  // A link may name the centre tab to open (RH › Entretiens › « Fiche » opens
+  // « Entretiens », where the signed paper is filed). The request is read
+  // once, then cleared from the history entry so that a company switch or a
+  // reload does not replay it.
+  const location = useLocation()
+  const navigate = useNavigate()
+  const [ongletInitial] = useState<OngletFiche | null>(() => ongletDemande(location.state))
+  useEffect(() => {
+    if (ongletDemande(location.state)) navigate(location.pathname + location.search, { replace: true, state: null })
+  }, [location, navigate])
   // The right panel's tab is held here: « Nouveau » must open « Identité »,
   // where the name is typed. A plain « Modifier » leaves the tab alone.
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('identite')
@@ -139,9 +160,9 @@ function RhEmployesScreen({ societe }: { societe?: SocieteRh }) {
   const originalRef = useRef<Draft | null>(null)
 
   const { data: employes, isLoading, isError } = useEmployes()
-  // One list in the cache for both companies: the tab only narrows it.
+  // One list in the cache for both companies: the choice only narrows it.
   const deLaSociete = useCallback(
-    (liste: Employe[] | undefined) => (societe ? liste?.filter((e) => e.societe === societe) : liste),
+    (liste: Employe[] | undefined) => liste?.filter((e) => e.societe === societe),
     [societe],
   )
   const filtered = useMemo(
@@ -195,20 +216,25 @@ function RhEmployesScreen({ societe }: { societe?: SocieteRh }) {
   const saveMutation = useMutation({
     mutationFn: () => {
       if (!draft) throw new Error('no draft')
-      const heures = Number(draft.heuresContrat.replace(',', '.'))
+      // Neither the company nor the contract hours: the fiche no longer shows
+      // them (Vincent, 2026-12-04), the API leaves both as they are.
       return apiFetch(`/rh/employes/${selectedId}`, {
         method: 'PUT',
         body: JSON.stringify({
           prenom: draft.prenom.trim(),
           nom: draft.nom.trim(),
-          societe: draft.societe,
           poste: draft.poste.trim(),
           email: draft.email.trim(),
           dateEmbauche: draft.dateEmbauche || null,
           dateNaissance: draft.dateNaissance || null,
           dateDepart: draft.dateDepart || null,
-          idutilisateur: draft.idutilisateur > 0 ? draft.idutilisateur : null,
-          heuresContrat: heures,
+          emailPerso: draft.emailPerso.trim(),
+          telephone: draft.telephone.trim(),
+          adresse: draft.adresse.trim(),
+          codePostal: draft.codePostal.trim(),
+          ville: draft.ville.trim(),
+          urgenceNom: draft.urgenceNom.trim(),
+          urgenceTelephone: draft.urgenceTelephone.trim(),
         }),
       })
     },
@@ -217,8 +243,8 @@ function RhEmployesScreen({ societe }: { societe?: SocieteRh }) {
       const champ = err.body?.issues?.[0]?.path?.[0]
       const libelles: Record<string, string> = {
         prenom: 'Le prénom est obligatoire.',
-        email: 'L’adresse email n’est pas valide.',
-        heuresContrat: 'Les heures du contrat doivent être un nombre entre 1 et 60.',
+        email: 'L’email pro n’est pas une adresse valide.',
+        emailPerso: 'L’email perso n’est pas une adresse valide.',
         dateDepart: 'La date de départ ne peut pas précéder la date d’embauche.',
       }
       setSaveError((champ && libelles[champ]) || 'L’enregistrement a échoué.')
@@ -228,7 +254,7 @@ function RhEmployesScreen({ societe }: { societe?: SocieteRh }) {
   const createMutation = useMutation({
     mutationFn: () => apiFetch<{ id: number }>('/rh/employes', {
       method: 'POST',
-      body: JSON.stringify({ prenom: 'Nouvel employé', nom: '', societe: societe ?? 'etm' }),
+      body: JSON.stringify({ prenom: 'Nouvel employé', nom: '', societe }),
     }),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['rh', 'employes'] })
@@ -273,6 +299,8 @@ function RhEmployesScreen({ societe }: { societe?: SocieteRh }) {
   // What a delete takes with it, for the confirm's text: asked only then.
   const documentsASupprimer = useDocumentsRh(selectedId, confirmDelete)
   const nbDocuments = documentsASupprimer.data?.length ?? 0
+  const arretsASupprimer = useArretsRh(selectedId, confirmDelete)
+  const nbArrets = arretsASupprimer.data?.arrets.length ?? 0
 
   const guard = useUnsavedGuard({
     isDirty,
@@ -287,6 +315,14 @@ function RhEmployesScreen({ societe }: { societe?: SocieteRh }) {
     })
   }, [guard, setSelectedId])
 
+  /** To the other company: like another row, behind the unsaved-changes guard. */
+  const handleSociete = useCallback((s: SocieteRh) => {
+    guard.guardAction(() => {
+      setIsEditing(false)
+      onSociete(s)
+    })
+  }, [guard, onSociete])
+
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => (d ? { ...d, [k]: v } : d))
 
   return (
@@ -294,6 +330,8 @@ function RhEmployesScreen({ societe }: { societe?: SocieteRh }) {
       <MasterDetailLayout
         list={
           <EmployeList
+            societe={societe}
+            onSocieteChange={handleSociete}
             employes={filtered}
             isLoading={isLoading}
             isError={isError}
@@ -329,6 +367,9 @@ function RhEmployesScreen({ societe }: { societe?: SocieteRh }) {
             isLoading={detailLoading && selectedId !== null}
             hasSelection={selectedId !== null}
             saveError={saveError}
+            isEditing={isEditing}
+            employeId={selectedId}
+            ongletInitial={ongletInitial}
           />
         }
         sidebar={selectedId !== null ? (
@@ -355,9 +396,9 @@ function RhEmployesScreen({ societe }: { societe?: SocieteRh }) {
         open={confirmDelete}
         title="Supprimer l’employé"
         description={detail
-          ? `La fiche de ${nomComplet(detail)}, sa photo${nbDocuments > 0 ? `, ${nbDocuments === 1 ? 'son document' : `ses ${nbDocuments} documents`}` : ''} et tous ses relevés de charge seront supprimés. Cette action est irréversible.`
+          ? `La fiche de ${nomComplet(detail)}, sa photo${nbDocuments > 0 ? `, ${nbDocuments === 1 ? 'son document' : `ses ${nbDocuments} documents`}` : ''}${nbArrets > 0 ? `, ${nbArrets === 1 ? 'son arrêt de travail' : `ses ${nbArrets} arrêts de travail`}` : ''} et tous ses relevés de charge seront supprimés. Cette action est irréversible.`
           : undefined}
-        isPending={deleteMutation.isPending || documentsASupprimer.isLoading}
+        isPending={deleteMutation.isPending || documentsASupprimer.isLoading || arretsASupprimer.isLoading}
         error={deleteMutation.error ? ((deleteMutation.error as Error & { body?: { message?: string } }).body?.message ?? 'La suppression a échoué.') : null}
         onCancel={() => { setConfirmDelete(false); deleteMutation.reset() }}
         onConfirm={() => {
@@ -513,9 +554,15 @@ function DetailHeader({ employe, isLoading, isEditing, draft, onStartEdit, onCan
                   </Badge>
                 )}
               </div>
-              {(poste || depart) && (
+              {(poste || depart || employe.arretEnCours) && (
                 <div className="flex gap-1.5 mt-1 flex-wrap">
                   {poste && <Badge variant="secondary" className="text-xs">{poste}</Badge>}
+                  {/* Neutral on purpose: someone on leave is waiting, there is nothing for Malterre to do. */}
+                  {employe.arretEnCours && (
+                    <Badge variant="outline" className="text-xs text-muted-foreground">
+                      En arrêt jusqu’au {formatDateFr(employe.arretEnCours.dateFin)}
+                    </Badge>
+                  )}
                   {depart && (
                     <Badge variant="outline" className="text-xs text-muted-foreground">
                       {employe.archive ? 'Départ le' : 'Départ prévu le'} {formatDateFr(depart)}
@@ -560,14 +607,30 @@ function DetailHeader({ employe, isLoading, isEditing, draft, onStartEdit, onCan
   )
 }
 
-// ── Centre: the Suivi ──────────────────────────────────
+// ── Centre: the arrêts de travail, then the Suivi ──────
 
-function DetailMain({ employe, isLoading, hasSelection, saveError }: {
+// A Classeur (mps_designer § 39): one tab's content at a time, each with its
+// own actions. The row is the shared MasterTabs, never redrawn here.
+const MAIN_TABS: MasterTab<OngletFiche>[] = [
+  { key: 'suivi', label: 'Suivi', icon: NotebookPen },
+  { key: 'arrets', label: 'Arrêts de travail', icon: CalendarOff },
+  { key: 'entretiens', label: 'Entretiens', icon: ClipboardList },
+]
+
+function DetailMain({ employe, employeId, isLoading, hasSelection, saveError, isEditing, ongletInitial }: {
   employe: Employe | null
+  /** The selection, known before the fiche is loaded. */
+  employeId: number | null
   isLoading: boolean
   hasSelection: boolean
   saveError: string | null
+  isEditing: boolean
+  ongletInitial: OngletFiche | null
 }) {
+  // Back to « Suivi » on every other employee (§ 39.3); a link's tab applies
+  // to the fiche it opens.
+  const [tab, setTab] = useMasterTab<OngletFiche>('suivi', employeId, ongletInitial)
+
   if (!hasSelection) {
     return (
       <div className="flex-1 flex items-center justify-center">
@@ -582,15 +645,22 @@ function DetailMain({ employe, isLoading, hasSelection, saveError }: {
   if (!employe) return null
 
   return (
-    <div className="flex-1 min-h-0 overflow-auto space-y-4 pb-1">
-      {/* Here rather than beside the fields: below 1400 px the right panel is a closed drawer. */}
+    <div className="flex-1 min-h-0 flex flex-col">
+      {/* Here rather than beside the fields: below 1400 px the right panel is a
+          closed drawer. Above the tabs: it shows whatever the tab. */}
       {saveError && (
-        <div className="flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+        <div className="flex-shrink-0 mb-3 flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
           <AlertCircle className="h-4 w-4 flex-shrink-0" />{saveError}
         </div>
       )}
-      {/* Shown while the fiche is edited too: an event is saved on its own, never with the fiche. */}
-      <SuiviCard employeId={employe.id} />
+      <MasterTabs tabs={MAIN_TABS} active={tab} onChange={setTab} />
+      {/* Usable while the fiche is edited too: an event, an arrêt and a signed
+          interview are saved on their own, never with the fiche. */}
+      <MasterTabBody>
+        {tab === 'suivi' && <SuiviCard employeId={employe.id} />}
+        {tab === 'arrets' && <ArretsCard employeId={employe.id} isEditing={isEditing} />}
+        {tab === 'entretiens' && <EntretiensCard employeId={employe.id} nom={nomComplet(employe)} isEditing={isEditing} />}
+      </MasterTabBody>
     </div>
   )
 }
@@ -684,21 +754,24 @@ function IdentiteTab({ employe, isEditing, draft, onDraft, onPhotoChanged, autoF
   onPhotoChanged: () => void
   autoFocusPrenom: boolean
 }) {
-  const { data: utilisateurs } = useQuery<UtilisateurErp[]>({
-    queryKey: ['auth-users'],
-    queryFn: () => apiFetch('/auth/users'),
-    staleTime: 5 * 60_000,
-  })
-  const compte = utilisateurs?.find((u) => u.IDutilisateur === employe.idutilisateur)
+  const anniv = joursAvantAnniversaire(employe.dateNaissance)
 
   return (
     <>
+      {/* View mode: who the person is, right of the photo (Vincent, 2026-12-04:
+          « on pourrait mettre ces infos ici, non ? », then « il faut mettre nom
+          en haut (pas compte etm) et poste en bas sur cette carte »): the name,
+          stronger, the poste under it; an empty poste shows nothing. Edit
+          mode: the photo's own controls take that place, and the fields come
+          in the same order in the block below (prénom, nom, poste). */}
       <div className={cn(carteClass, isEditing && editSectionClass)}>
-        <PhotoBlock employe={employe} isEditing={isEditing} onChanged={onPhotoChanged} />
+        <PhotoBlock employe={employe} isEditing={isEditing} onChanged={onPhotoChanged}>
+          <p className="text-base font-semibold leading-snug break-words">{nomComplet(employe)}</p>
+          {employe.poste && <p className="text-sm text-muted-foreground break-words">{employe.poste}</p>}
+        </PhotoBlock>
       </div>
-      <div className={cn(carteClass, 'space-y-2', isEditing && editSectionClass)}>
-        {isEditing && draft ? (
-          <>
+      {isEditing && draft && (
+        <div className={cn(carteClass, 'space-y-2', editSectionClass)}>
             <div className="grid grid-cols-2 gap-2">
               <Field label="Prénom">
                 <input className={inputClass} value={draft.prenom} onChange={(e) => onDraft('prenom', e.target.value)} autoFocus={autoFocusPrenom} />
@@ -710,33 +783,117 @@ function IdentiteTab({ employe, isEditing, draft, onDraft, onPhotoChanged, autoF
             <Field label="Poste">
               <input className={inputClass} value={draft.poste} onChange={(e) => onDraft('poste', e.target.value)} placeholder="Ex. Accueil et expéditions" />
             </Field>
-            <Field label="Email">
-              <input className={inputClass} type="email" value={draft.email} onChange={(e) => onDraft('email', e.target.value)} placeholder="prenom@etsmalterre.com" />
+            <Field label="Date de naissance">
+              <input className={inputClass} type="date" value={draft.dateNaissance} onChange={(e) => onDraft('dateNaissance', e.target.value)} />
             </Field>
-            <Field label="Compte ETM">
-              <SearchableCombobox
-                options={utilisateurs ?? []}
-                value={draft.idutilisateur}
-                onChange={(id) => onDraft('idutilisateur', id)}
-                getId={(u) => u.IDutilisateur}
-                getPrimary={(u) => [u.prenom, u.nom].filter(Boolean).join(' ')}
-                placeholder="Aucun (rechercher un utilisateur)"
-              />
+        </div>
+      )}
+      {/* The birthday is who the person is, not their contract: second block,
+          right under the photo (Vincent, 2026-12-04: « l'anniv c'est dans
+          l'onglet identité stp », then « remonte l'anniversaire »). */}
+      {!isEditing && (
+        <DateTile
+          icon={<Cake className="h-4 w-4" />}
+          label="Anniversaire"
+          value={employe.dateNaissance ? `${age(employe.dateNaissance)} ans` : null}
+          detail={
+            employe.dateNaissance
+              ? `Né(e) le ${formatDateFr(employe.dateNaissance)} · ${anniv === 0 ? 'c’est aujourd’hui !' : `dans ${anniv} jour${anniv === 1 ? '' : 's'}`}`
+              // Empty: « Non renseigné » says it all (Vincent, 2026-12-04:
+              // « retire ce label: Date de naissance non renseignée »).
+              : null
+          }
+          // Not for someone who left.
+          highlight={!(employe.archive && employe.dateDepart) && anniv !== null && anniv <= 7}
+        />
+      )}
+      <CoordonneesCards employe={employe} isEditing={isEditing} draft={draft} onDraft={onDraft} />
+    </>
+  )
+}
+
+/** « Coordonnées » then « Personne à prévenir » (Vincent, 2026-12-04: « on
+ *  pourrait renseigner email pro et email perso ainsi que le numéro de tel et
+ *  l'adresse perso »). All optional, part of the fiche's draft. « Personne à
+ *  prévenir » is a card of its own with its two fields: it can be dropped
+ *  without touching the rest. */
+function CoordonneesCards({ employe, isEditing, draft, onDraft }: {
+  employe: Employe
+  isEditing: boolean
+  draft: Draft | null
+  onDraft: <K extends keyof Draft>(k: K, v: Draft[K]) => void
+}) {
+  const c = employe.coordonnees
+  const titreClass = 'text-xs font-semibold text-muted-foreground flex items-center gap-1.5'
+  const lien = 'text-accent-blue hover:underline'
+
+  if (isEditing && draft) {
+    return (
+      <>
+        <div className={cn(carteClass, 'space-y-2', editSectionClass)}>
+          <p className={titreClass}><Mail className="h-3.5 w-3.5" />Coordonnées</p>
+          <Field label="Email pro">
+            <input className={inputClass} type="email" value={draft.email} maxLength={200} onChange={(e) => onDraft('email', e.target.value)} placeholder="prenom@etsmalterre.com" />
+          </Field>
+          <Field label="Email perso">
+            <input className={inputClass} type="email" value={draft.emailPerso} maxLength={200} onChange={(e) => onDraft('emailPerso', e.target.value)} />
+          </Field>
+          <Field label="Téléphone">
+            <input className={inputClass} type="tel" value={draft.telephone} maxLength={MAX_TELEPHONE} onChange={(e) => onDraft('telephone', e.target.value)} />
+          </Field>
+          <Field label="Adresse">
+            <input className={inputClass} value={draft.adresse} maxLength={200} onChange={(e) => onDraft('adresse', e.target.value)} />
+          </Field>
+          <div className="grid grid-cols-3 gap-2">
+            <Field label="Code postal">
+              <input className={inputClass} value={draft.codePostal} maxLength={10} onChange={(e) => onDraft('codePostal', e.target.value)} />
             </Field>
-          </>
-        ) : (
-          <>
-            <KV label="Poste">{employe.poste || vide}</KV>
-            <KV label="Email">
-              {employe.email ? (
-                <a href={`mailto:${employe.email}`} className="text-accent-blue hover:underline inline-flex items-center gap-1">
-                  <Mail className="h-3 w-3" />{employe.email}
-                </a>
-              ) : vide}
-            </KV>
-            <KV label="Compte ETM">{compte ? [compte.prenom, compte.nom].filter(Boolean).join(' ') : vide}</KV>
-          </>
-        )}
+            <div className="col-span-2">
+              <Field label="Ville">
+                <input className={inputClass} value={draft.ville} maxLength={100} onChange={(e) => onDraft('ville', e.target.value)} />
+              </Field>
+            </div>
+          </div>
+        </div>
+        <div className={cn(carteClass, 'space-y-2', editSectionClass)}>
+          <p className={titreClass}><Phone className="h-3.5 w-3.5" />Personne à prévenir</p>
+          <Field label="Nom">
+            <input className={inputClass} value={draft.urgenceNom} maxLength={100} onChange={(e) => onDraft('urgenceNom', e.target.value)} />
+          </Field>
+          <Field label="Téléphone">
+            <input className={inputClass} type="tel" value={draft.urgenceTelephone} maxLength={MAX_TELEPHONE} onChange={(e) => onDraft('urgenceTelephone', e.target.value)} />
+          </Field>
+        </div>
+      </>
+    )
+  }
+
+  const email = (adresse: string | undefined) =>
+    adresse ? <a href={`mailto:${adresse}`} className={lien}>{adresse}</a> : vide
+  const telephone = (numero: string | undefined) =>
+    numero ? <a href={`tel:${numero.replace(/[^+\d]/g, '')}`} className={lien}>{numero}</a> : vide
+  const localite = [c?.codePostal, c?.ville].filter(Boolean).join(' ')
+  return (
+    <>
+      <div className={cn(carteClass, 'space-y-2')}>
+        <p className={titreClass}><Mail className="h-3.5 w-3.5" />Coordonnées</p>
+        <KV label="Email pro">{email(employe.email)}</KV>
+        <KV label="Email perso">{email(c?.emailPerso)}</KV>
+        <KV label="Téléphone">{telephone(c?.telephone)}</KV>
+        {/* Not a KV: an address runs on two lines and is never cut. */}
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-xs text-muted-foreground flex-shrink-0">Adresse</span>
+          <span className="text-sm text-right min-w-0 break-words">
+            {c?.adresse || localite ? (
+              <>{c?.adresse}{c?.adresse && localite && <br />}{localite}</>
+            ) : vide}
+          </span>
+        </div>
+      </div>
+      <div className={cn(carteClass, 'space-y-2')}>
+        <p className={titreClass}><Phone className="h-3.5 w-3.5" />Personne à prévenir</p>
+        <KV label="Nom">{c?.urgenceNom || vide}</KV>
+        <KV label="Téléphone">{telephone(c?.urgenceTelephone)}</KV>
       </div>
     </>
   )
@@ -748,8 +905,13 @@ function ContratTab({ employe, isEditing, draft, onDraft }: {
   draft: Draft | null
   onDraft: <K extends keyof Draft>(k: K, v: Draft[K]) => void
 }) {
+  // The contracts are saved on their own, like every document: listed in both
+  // modes, under the dates.
+  const contrats = <DocumentsTab employeId={employe.id} isEditing={isEditing} categorie="contrat" />
+
   if (isEditing && draft) {
     return (
+      <DepotDocuments employeId={employe.id} isEditing categorie="contrat">
       <div className={cn(carteClass, 'space-y-2', editSectionClass)}>
         <div className="grid grid-cols-2 gap-2">
           <Field label="Date d’embauche">
@@ -766,34 +928,16 @@ function ContratTab({ employe, isEditing, draft, onDraft }: {
               : 'Date de départ atteinte : la fiche est archivée.'}
           </p>
         )}
-        <div className="grid grid-cols-2 gap-2">
-          <Field label="Date de naissance">
-            <input className={inputClass} type="date" value={draft.dateNaissance} onChange={(e) => onDraft('dateNaissance', e.target.value)} />
-          </Field>
-          <Field label="Heures par semaine">
-            <input className={inputClass} inputMode="decimal" value={draft.heuresContrat} onChange={(e) => onDraft('heuresContrat', e.target.value)} />
-          </Field>
-        </div>
-        <Field label="Société">
-          <PopoverSelect
-            hideEmpty
-            options={OPTIONS_SOCIETE}
-            value={SOCIETES_RH.find((x) => x.code === draft.societe)?.id ?? 0}
-            onChange={(id) => {
-              const choisie = SOCIETES_RH.find((x) => x.id === id)
-              if (choisie) onDraft('societe', choisie.code)
-            }}
-          />
-        </Field>
       </div>
+      {contrats}
+      </DepotDocuments>
     )
   }
 
-  const anniv = joursAvantAnniversaire(employe.dateNaissance)
   // Someone who left: the ancienneté stops at the departure, not today.
   const parti = employe.archive && employe.dateDepart ? employe.dateDepart : null
   return (
-    <>
+    <DepotDocuments employeId={employe.id} isEditing={false} categorie="contrat">
       {parti ? (
         <DateTile
           icon={<CalendarDays className="h-4 w-4" />}
@@ -811,25 +955,13 @@ function ContratTab({ employe, isEditing, draft, onDraft }: {
           detail={employe.dateEmbauche ? `Embauche le ${formatDateFr(employe.dateEmbauche)}` : 'Date d’embauche non renseignée'}
         />
       )}
-      <DateTile
-        icon={<Cake className="h-4 w-4" />}
-        label="Anniversaire"
-        value={employe.dateNaissance ? `${age(employe.dateNaissance)} ans` : null}
-        detail={
-          employe.dateNaissance
-            ? `Né(e) le ${formatDateFr(employe.dateNaissance)} · ${anniv === 0 ? 'c’est aujourd’hui !' : `dans ${anniv} jour${anniv === 1 ? '' : 's'}`}`
-            : 'Date de naissance non renseignée'
-        }
-        highlight={!parti && anniv !== null && anniv <= 7}
-      />
-      <div className={cn(carteClass, 'space-y-2')}>
-        <KV label="Société">{nomSociete(employe.societe)}</KV>
-        <KV label="Contrat">{fmtHeures(employe.heuresContrat)} par semaine</KV>
-        {employe.dateDepart && (
+      {employe.dateDepart && (
+        <div className={carteClass}>
           <KV label={employe.archive ? 'Départ' : 'Départ prévu'}>{formatDateFr(employe.dateDepart)}</KV>
-        )}
-      </div>
-    </>
+        </div>
+      )}
+      {contrats}
+    </DepotDocuments>
   )
 }
 
@@ -846,7 +978,8 @@ function DateTile({ icon, label, value, detail, highlight }: {
   icon: React.ReactNode
   label: string
   value: string | null
-  detail: string
+  /** The line under the value; null = no line. */
+  detail: string | null
   highlight?: boolean
 }) {
   return (
@@ -859,12 +992,19 @@ function DateTile({ icon, label, value, detail, highlight }: {
           <p className={cn('text-base font-semibold', !value && 'text-muted-foreground italic font-normal text-sm')}>{value ?? 'Non renseigné'}</p>
         </div>
       </div>
-      <p className="text-[11px] text-muted-foreground mt-1.5 ml-9">{detail}</p>
+      {detail && <p className="text-[11px] text-muted-foreground mt-1.5 ml-9">{detail}</p>}
     </div>
   )
 }
 
-function PhotoBlock({ employe, isEditing, onChanged }: { employe: Employe; isEditing: boolean; onChanged: () => void }) {
+/** The photo with, on its right: in view mode `children` (the fiche's facts),
+ *  in edit mode the photo's own controls. */
+function PhotoBlock({ employe, isEditing, onChanged, children }: {
+  employe: Employe
+  isEditing: boolean
+  onChanged: () => void
+  children?: React.ReactNode
+}) {
   const fileRef = useRef<HTMLInputElement | null>(null)
   const [erreur, setErreur] = useState<string | null>(null)
 
@@ -889,9 +1029,9 @@ function PhotoBlock({ employe, isEditing, onChanged }: { employe: Employe; isEdi
 
   return (
     <div className="flex items-center gap-4">
-      <Avatar className="h-24 w-24 rounded-xl text-2xl shadow-sm" src={photoUrl(employe)} alt={nomComplet(employe)} fallback={initiales(employe)} />
+      <Avatar className="h-24 w-24 flex-shrink-0 rounded-xl text-2xl shadow-sm" src={photoUrl(employe)} alt={nomComplet(employe)} fallback={initiales(employe)} />
       {isEditing ? (
-        <div className="space-y-1.5">
+        <div className="min-w-0 space-y-1.5">
           <input
             ref={fileRef}
             type="file"
@@ -918,9 +1058,9 @@ function PhotoBlock({ employe, isEditing, onChanged }: { employe: Employe; isEdi
           {erreur && <p className="text-xs text-destructive flex items-center gap-1"><AlertCircle className="h-3 w-3" />{erreur}</p>}
           <p className="text-[11px] text-muted-foreground">Enregistrée tout de suite, recadrée en carré.</p>
         </div>
-      ) : !employe.photoMaj ? (
-        <p className="text-xs text-muted-foreground italic">Pas encore de photo : « Modifier » pour en ajouter une.</p>
-      ) : null}
+      ) : (
+        <div className="min-w-0 flex-1 space-y-0.5">{children}</div>
+      )}
     </div>
   )
 }

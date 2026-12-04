@@ -4,6 +4,7 @@ import { AlertCircle, IdCard, Loader2, Plus, Search } from 'lucide-react'
 import { Avatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { SocieteChoix } from '@/components/rh/SocieteChoix'
 import { apiFetch } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { initiales, nomComplet, photoUrl, type Employe, type SocieteRh } from '@/lib/rh'
@@ -15,10 +16,11 @@ export function useEmployes() {
 const STORAGE_KEY = 'rh-employe'
 
 /** The selected employee, remembered for the browser tab so coming back to RH
- *  opens the same person. One memory per company (the console's ETM / TRM
- *  tabs): the other company's list does not hold that person. */
-export function useEmployeSelection(societe?: SocieteRh): [number | null, (id: number | null) => void] {
-  const cle = societe ? `${STORAGE_KEY}-${societe}` : STORAGE_KEY
+ *  opens the same person. One memory per company: the other company's list
+ *  does not hold that person. Read once: the screen remounts when the company
+ *  changes (RhEmployes `key`). */
+export function useEmployeSelection(societe: SocieteRh): [number | null, (id: number | null) => void] {
+  const cle = `${STORAGE_KEY}-${societe}`
   const [id, setId] = useState<number | null>(() => {
     try {
       const v = Number(sessionStorage.getItem(cle))
@@ -35,6 +37,12 @@ export function useEmployeSelection(societe?: SocieteRh): [number | null, (id: n
     } catch { /* storage unavailable — selection just isn't remembered */ }
   }, [cle])
   return [id, select]
+}
+
+/** Remember an employee as the selected one of a company's list, so that a
+ *  link from another RH screen (Entretiens) opens the list on that fiche. */
+export function memoriserEmploye(societe: SocieteRh, id: number): void {
+  try { sessionStorage.setItem(`${STORAGE_KEY}-${societe}`, String(id)) } catch { /* storage unavailable */ }
 }
 
 export function filtrerEmployes(employes: Employe[] | undefined, q: string): Employe[] {
@@ -59,7 +67,9 @@ export function filtrerParEtat(employes: Employe[] | undefined, filtre: FiltreEt
   return employes.filter((e) => (filtre === 'archives' ? e.archive : !e.archive))
 }
 
-export function EmployeList({ employes, isLoading, isError, selectedId, onSelect, searchQuery, onSearchChange, filtre, onFiltreChange, onNew, isCreating, isEditing }: {
+export function EmployeList({ societe, onSocieteChange, employes, isLoading, isError, selectedId, onSelect, searchQuery, onSearchChange, filtre, onFiltreChange, onNew, isCreating, isEditing }: {
+  societe: SocieteRh
+  onSocieteChange: (s: SocieteRh) => void
   employes: Employe[]
   isLoading: boolean
   isError: boolean
@@ -77,6 +87,7 @@ export function EmployeList({ employes, isLoading, isError, selectedId, onSelect
   return (
     <div className="flex flex-col h-full rounded-lg border shadow-sm bg-zinc-100/80">
       <div className="p-3 border-b rounded-t-lg bg-zinc-200/50 space-y-2">
+        <SocieteChoix societe={societe} onChange={onSocieteChange} />
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <input
@@ -132,6 +143,10 @@ export function EmployeList({ employes, isLoading, isError, selectedId, onSelect
                 <p className="font-medium text-sm truncate">{nomComplet(e)}</p>
                 {e.poste && <p className="text-xs text-muted-foreground truncate">{e.poste}</p>}
               </div>
+              {/* The API's `arretEnCours`: neutral, nobody at Malterre has anything to do. */}
+              {e.arretEnCours && (
+                <Badge variant="outline" className="text-[10px] py-0 text-muted-foreground flex-shrink-0">En arrêt</Badge>
+              )}
               {/* Told apart only where both are listed (« Tous », or a search). */}
               {e.archive && filtre !== 'archives' && (
                 <Badge variant="outline" className="text-[10px] py-0 text-muted-foreground flex-shrink-0">Archivé</Badge>

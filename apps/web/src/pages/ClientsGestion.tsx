@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect, useCallback, useRef } from 'react'
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { UnsavedChangesDialog } from '@/components/shared/UnsavedChangesDialog'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
+import { MasterTabs } from '@/components/shared/MasterTabs'
 import { useUnsavedGuard } from '@/hooks/useUnsavedGuard'
 import {
   Users,
@@ -1169,20 +1170,8 @@ function DetailMain({ client, isLoading, hasSelection, isEditing, canManageTarif
 
   return (
     <div className="flex-1 min-h-0 flex flex-col">
-      {/* Master tabs — header-submenu style pills on the natural background */}
-      <div className="flex-shrink-0 flex items-center gap-1 border-b border-border/60 pb-2">
-        {MAIN_TABS.filter((t) => t.key !== 'etiquettes' || withEtiquettes).map((t) => {
-          const Icon = t.icon
-          const active = activeTab === t.key
-          return (
-            <button key={t.key} type="button" onClick={() => setActiveTab(t.key)}
-              className={cn('flex items-center gap-1.5 px-4 py-1.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap',
-                active ? 'bg-accent text-accent-foreground shadow-sm' : 'text-muted-foreground hover:bg-accent/10 hover:text-accent')}>
-              <Icon className="h-3.5 w-3.5" />{t.label}
-            </button>
-          )
-        })}
-      </div>
+      {/* Master tabs: the shared row of every Classeur (§ 39). */}
+      <MasterTabs tabs={MAIN_TABS.filter((t) => t.key !== 'etiquettes' || withEtiquettes)} active={activeTab} onChange={setActiveTab} />
       {/* Flex column (not a scroll container): each tab owns its scrolling so
           Références can host the §31 in-screen drawer with the shrink mechanic. */}
       <div className="flex-1 min-h-0 flex flex-col gap-2 pt-3 pb-1">

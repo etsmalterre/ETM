@@ -32,10 +32,29 @@ export interface Employe {
   /** Left already (the departure date is today or earlier), computed by the
    *  API: apps/api/src/lib/rh-depart.ts. Never derive it here. */
   archive: boolean
+  /** The arrêt de travail that covers today, with its planned end, computed by
+   *  the API (apps/api/src/lib/rh-arrets.ts); null when there is none, and for
+   *  someone who left. Never derive it here. */
+  arretEnCours: { id: number; dateFin: string } | null
   idutilisateur: number | null
   heuresContrat: number
   photoMaj: string | null
+  /** Personal contact details: on a fiche read, never in the list. */
+  coordonnees?: CoordonneesEmploye
 }
+
+/** « Coordonnées » and « Personne à prévenir » of the fiche; `email` above is
+ *  the professional e-mail. Free text, '' = empty. Mirrors of the API's limits. */
+export interface CoordonneesEmploye {
+  emailPerso: string
+  telephone: string
+  adresse: string
+  codePostal: string
+  ville: string
+  urgenceNom: string
+  urgenceTelephone: string
+}
+export const MAX_TELEPHONE = 30
 
 // ── Documents (apps/api/src/lib/rh-documents.ts) ──
 
@@ -49,7 +68,15 @@ export interface DocumentRh {
   /** ISO, server time */
   ajouteLe: string
   ajoutePar: string
+  /** `contrat` = filed in the fiche's « Contrat » tab, `autre` = in « Documents ». */
+  categorie: CategorieDocument
+  /** The arrêt de travail this document is an avis of, or null. */
+  arret: { id: number; dateDebut: string; dateFin: string } | null
 }
+
+/** Mirror of the API's (lib/rh-documents.ts): the employment contract and its
+ *  avenants, or any other document of the fiche. */
+export type CategorieDocument = 'autre' | 'contrat'
 
 /** Mirror of the API's limit for one file. */
 export const MAX_DOCUMENT_BYTES = 15 * 1024 * 1024
@@ -61,6 +88,51 @@ export function documentUrl(idemploye: number, d: Pick<DocumentRh, 'id'>): strin
 /** What the API serves inline, hence what the viewer can show (`afficheEnLigne`). */
 export function documentAffichable(typeMime: string): boolean {
   return typeMime === 'application/pdf' || /^image\/(png|jpeg|gif|webp)$/.test(typeMime)
+}
+
+// ── Arrêts de travail (apps/api/src/lib/rh-arrets.ts) ──
+// Dates and a nature, NEVER a medical reason: there is no « motif » field.
+
+export const NATURES_ARRET = [
+  { cle: 'maladie', label: 'Maladie' },
+  { cle: 'accident_travail', label: 'Accident du travail' },
+  { cle: 'maladie_professionnelle', label: 'Maladie professionnelle' },
+  { cle: 'maternite_paternite', label: 'Maternité / paternité' },
+] as const
+
+export type NatureArret = (typeof NATURES_ARRET)[number]['cle']
+
+export function libelleNature(cle: string): string {
+  return NATURES_ARRET.find((n) => n.cle === cle)?.label ?? cle
+}
+
+/** Mirror of the API's limit for the note. */
+export const MAX_NOTE_ARRET = 300
+
+export interface ArretRh {
+  id: number
+  nature: NatureArret
+  /** YYYY-MM-DD both, the end included: the planned end, as on the avis. */
+  dateDebut: string
+  dateFin: string
+  note: string
+  /** Computed by the API on every read (Paris date). Never derive it here. */
+  etat: 'a_venir' | 'en_cours' | 'termine'
+  /** Calendar days, first and last included. */
+  jours: number
+  /** Its avis, oldest first. They are documents of the fiche too. */
+  documents: DocumentRh[]
+}
+
+export interface ArretsFiche {
+  /** The running arrêt first, then those to come, then the past ones. */
+  arrets: ArretRh[]
+  /** Calendar days of arrêt over the twelve months that end today. */
+  joursDouzeMois: number
+}
+
+export function formatJours(n: number): string {
+  return `${fmtNum(n)} jour${n > 1 ? 's' : ''}`
 }
 
 // ── Suivi (append-only record, apps/api/src/lib/rh-suivi.ts) ──
@@ -188,4 +260,22 @@ export function todayIso(today = new Date()): string {
 /** « 2,3 h » — hours always with one decimal, French comma. */
 export function fmtHeures(h: number): string {
   return `${fmtNum(h, h % 1 === 0 ? 0 : h * 10 % 1 === 0 ? 1 : 2)} h`
+}
+
+// ── The fiche's centre tabs (RH › Employés) ────────────
+
+export type OngletFiche = 'suivi' | 'arrets' | 'entretiens'
+
+const CLE_ONGLET = 'rhOnglet'
+
+/** Router state that opens the fiche on a given tab: RH › Entretiens sends
+ *  one to « Entretiens », where the signed paper is filed. */
+export function etatOngletFiche(onglet: OngletFiche): Record<string, OngletFiche> {
+  return { [CLE_ONGLET]: onglet }
+}
+
+/** The tab a link asked for, or null. */
+export function ongletDemande(etat: unknown): OngletFiche | null {
+  const v = etat && typeof etat === 'object' ? (etat as Record<string, unknown>)[CLE_ONGLET] : null
+  return v === 'suivi' || v === 'arrets' || v === 'entretiens' ? v : null
 }
