@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import {
   agregerJournal, agregerTricobot, appDe, decalerJour, ecranDe, fenetresMois, FRAICHEUR_ARCHIVE_MS, heureArchive, ID_TRICOBOT,
-  jourDe, ligneMail, PASSE_ARCHIVES_MAX_MS, premierJourRecalculable, type EnteteUtile, type LigneJournal, type PointAgent,
+  correspondantDe, CORRESPONDANT_MAX, jourDe, ligneMail, OBJET_MAX, PASSE_ARCHIVES_MAX_MS, texteConserve, premierJourRecalculable, type EnteteUtile, type LigneJournal, type PointAgent,
 } from './regles.js'
 import { BOITES_CHARGE } from './boites.js'
 
 const T = Date.UTC(2026, 11, 4, 9, 0, 0) // 2026-12-04 10:00 Paris
 
 const entete = (x: Partial<EnteteUtile> = {}): EnteteUtile => ({
-  boite: 'contact@etsmalterre.com', id: 'g1', threadId: 't1', de: 'client@exemple.fr', a: ['contact@etsmalterre.com'], cc: [],
+  boite: 'contact@etsmalterre.com', id: 'g1', threadId: 't1', de: 'client@exemple.fr', deNom: 'Client Exemple', a: ['contact@etsmalterre.com'], cc: [],
+  sujet: 'Commande 3944',
   date: T, envoye: false, archive: false, automatique: false, ...x,
 })
 
@@ -25,13 +26,38 @@ describe('ligneMail', () => {
     expect(ligneMail(entete(), new Date(T + 60_000))).toEqual({
       boite: 'contact@etsmalterre.com', gmailId: 'g1', threadId: 't1', le: new Date(T), sens: 'recu',
       automatique: false, interne: false, archive: false, archiveLe: null,
+      objet: 'Commande 3944', correspondant: 'Client Exemple <client@exemple.fr>',
     })
   })
 
-  it('keeps nothing of the content: no address, no subject', () => {
-    const l = ligneMail({ ...entete(), sujet: 'Commande 3944', deNom: 'Client' } as EnteteUtile, null)
-    expect(Object.keys(l).sort()).toEqual(['archive', 'archiveLe', 'automatique', 'boite', 'gmailId', 'interne', 'le', 'sens', 'threadId'])
-    expect(JSON.stringify(l)).not.toMatch(/exemple|Commande|Client/)
+  it('keeps the subject and the correspondent, and nothing else of the content', () => {
+    const l = ligneMail(entete(), new Date(T))
+    expect(Object.keys(l).sort()).toEqual(['archive', 'archiveLe', 'automatique', 'boite', 'correspondant', 'gmailId', 'interne', 'le', 'objet', 'sens', 'threadId'])
+  })
+
+  it('past one year, neither the subject nor the correspondent is kept', () => {
+    const unAn = 365 * 86_400_000
+    expect(ligneMail(entete(), null, new Date(T + unAn - 1000))).toMatchObject({ objet: 'Commande 3944', correspondant: 'Client Exemple <client@exemple.fr>' })
+    expect(ligneMail(entete(), null, new Date(T + unAn + 1000))).toMatchObject({ objet: null, correspondant: null })
+    expect(texteConserve(T, T + unAn)).toBe(true)
+    expect(texteConserve(T, T + unAn + 1)).toBe(false)
+  })
+
+  it('a mail without a subject is read and empty, not unknown; a long one is cut', () => {
+    expect(ligneMail(entete({ sujet: '  ' }), new Date(T)).objet).toBe('')
+    expect(ligneMail(entete({ sujet: 'Re:\r\n  commande' }), new Date(T)).objet).toBe('Re: commande')
+    expect(ligneMail(entete({ sujet: 'x'.repeat(OBJET_MAX + 50) }), new Date(T)).objet).toHaveLength(OBJET_MAX)
+  })
+
+  it('the correspondent: who wrote a received mail, whom a sent one went to', () => {
+    expect(correspondantDe({ envoye: false, de: 'client@exemple.fr', deNom: 'Client Exemple', a: [], cc: [] })).toBe('Client Exemple <client@exemple.fr>')
+    // No name, or the address repeated as the name: the address alone.
+    expect(correspondantDe({ envoye: false, de: 'client@exemple.fr', deNom: '', a: [], cc: [] })).toBe('client@exemple.fr')
+    expect(correspondantDe({ envoye: false, de: 'client@exemple.fr', deNom: 'Client@Exemple.fr', a: [], cc: [] })).toBe('client@exemple.fr')
+    expect(correspondantDe({ envoye: true, de: 'contact@etsmalterre.com', deNom: 'ETS Malterre', a: ['client@exemple.fr'], cc: [] })).toBe('client@exemple.fr')
+    expect(correspondantDe({ envoye: true, de: '', deNom: '', a: ['a@exemple.fr', 'b@exemple.fr'], cc: ['c@exemple.fr'] })).toBe('a@exemple.fr + 2')
+    expect(correspondantDe({ envoye: true, de: '', deNom: '', a: [], cc: [] })).toBe('')
+    expect(correspondantDe({ envoye: false, de: 'x@exemple.fr', deNom: 'n'.repeat(400), a: [], cc: [] })).toHaveLength(CORRESPONDANT_MAX)
   })
 
   it('received from a colleague is internal, on any of our domains', () => {

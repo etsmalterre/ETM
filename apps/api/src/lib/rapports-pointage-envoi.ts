@@ -197,6 +197,7 @@ export async function envoyerRapport(r: Rapport, a: string[]): Promise<number> {
         bodyHtml: rendered.html,
         inlineImages: rendered.inlineImages,
         signatureHtml: null,
+        expediteur: 'application',
       })
       ok++
     } catch (err) {

@@ -317,11 +317,35 @@ async function relancer(par: Auteur | null, destinataires: Record<string, Destin
 
 export class CorrectionInvalide extends Error {}
 
+/** A correction hands the mail to the new category's agent only while the
+ *  mail is this young. ⚠️ Since 2026-12-05 the Triage is also corrected from
+ *  the console's « Charge opérationnelle », on mails of any age: correcting a
+ *  two-month-old mail to « BL ennoblisseur » while reading statistics must not
+ *  send that old BL to the BL agent today (Vincent 2026-12-05; the number of
+ *  days is provisional, his to fix). */
+export const CORRECTION_TRANSMET_JOURS = 7
+
+/** Whether correcting this run would hand its mail to the agent behind a new
+ *  category: an « actif » run, on a mail received at most
+ *  CORRECTION_TRANSMET_JOURS ago (Gmail's own date; the run's when unreadable).
+ *  ONE rule: corrigerTriage obeys it, the run's GET tells the dialogs. */
+export function correctionTransmet(run: Pick<AgentRun, 'mode' | 'message' | 'createdAt'>, maintenant: number = Date.now()): boolean {
+  if (run.mode !== 'actif') return false
+  const recu = Date.parse(run.message?.date ?? '')
+  const le = Number.isFinite(recu) ? recu : Date.parse(run.createdAt)
+  return maintenant - le <= CORRECTION_TRANSMET_JOURS * 86_400_000
+}
+
+const RAISON_TROP_ANCIEN = `mail de plus de ${CORRECTION_TRANSMET_JOURS} jours : une correction ne le transmet plus`
+
 const memes = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x) => b.includes(x))
 
-/** A person changes a run's categories (Agents IA › Exécutions). The new
- *  categories stand, the Gmail labels follow, and a new category's agent
- *  gets the mail (an « actif » run only). The score: échec with why — back to
+/** A person changes a run's categories (Agents IA › Exécutions, the Gmail
+ *  extension, the console's mail list). The new categories stand, the Gmail
+ *  labels follow, and a new category's agent gets the mail (an « actif » run
+ *  on a recent mail only, `correctionTransmet`: on an older mail everything
+ *  else happens the same, and the hand-over that did not happen is kept on the
+ *  run as « non transmis » with its reason). The score: échec with why — back to
  *  the model's own categories = the correction is withdrawn (no score).
  *  What an agent already did for a category now removed is NOT undone: the
  *  answer lists it (`dejaTraites`) for the person to handle there. */
@@ -331,6 +355,7 @@ export async function corrigerTriage(
   commentaire: string,
   par: Auteur,
   destinataires: Record<string, Destinataire> = DESTINATAIRES,
+  maintenant: number = Date.now(),
 ): Promise<{ run: AgentRun; dejaTraites: Transmission[] } | null> {
   const avant = (await lireRuns(TRIAGE_SLUG)).find((r) => r.id === runId)
   if (!avant) return null
@@ -347,16 +372,30 @@ export async function corrigerTriage(
   let sousCategories: Record<string, string | null>
   let libelles = res.libelles
   let erreurLibelles = res.erreurLibelles
-  if (avant.mode === 'actif') {
+  if (correctionTransmet(avant, maintenant)) {
     const a = await appliquer(apres, messageId, org, res.transmissions, par, undefined, destinataires)
     transmissions = a.transmissions
     sousCategories = a.sousCategories
+  } else {
+    // An « actif » run on an old mail: what was not handed over is said on the run.
+    if (avant.mode === 'actif') {
+      const le = new Date(maintenant).toISOString()
+      for (const cle of apres) {
+        const c = categorie(cle)
+        if (!c?.cible || res.transmissions.some((t) => t.agent === c.cible && (t.statut === 'transmis' || t.statut === 'deja_traite'))) continue
+        transmissions.push({
+          categorie: c.cle, agent: c.cible, nom: destinataires[c.cible]?.nom ?? c.cible, le,
+          statut: 'non_transmis', raison: RAISON_TROP_ANCIEN, runs: [], tentatives: 0,
+        })
+      }
+    }
+    sousCategories = {}
+    for (const c of apres) sousCategories[c] = await sousCategorie(categorie(c)!, org, res.transmissions, destinataires)
+  }
+  if (avant.mode === 'actif') {
     const l = await poserLibelles(messageId, apres.map((c) => libelleGmail(categorie(c)!, sousCategories[c])), res.libelles)
     libelles = l.libelles
     erreurLibelles = l.erreur
-  } else {
-    sousCategories = {}
-    for (const c of apres) sousCategories[c] = await sousCategorie(categorie(c)!, org, res.transmissions, destinataires)
   }
   const dejaTraites = res.transmissions.filter((t) => t.statut === 'transmis' && !apres.includes(t.categorie))
   const le = new Date().toISOString()

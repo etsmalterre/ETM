@@ -190,6 +190,7 @@ async function main() {
     bodyHtml: rendered.html,
     inlineImages: rendered.inlineImages,
     signatureHtml: null,
+    expediteur: 'application',
   })
   // Saved only once the mail is out: a Gmail failure retries on the next run.
   saveState(next)

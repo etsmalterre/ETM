@@ -2653,9 +2653,10 @@ ${grantApi('USAGE, SELECT', 'SEQUENCE envoi_relance_id_seq')}
     // of four mailboxes and each account's writes in the apps, kept over the
     // long term to see whether the AI agents move the curves.
     //   - mail_flux: one row per mail, written by the hourly collector.
-    //     ⚠️ NO content on purpose: no subject, no address, no body. The screen
-    //     counts, it never reads; that keeps the device inside what the people
-    //     were told. Never add such a column.
+    //     Born without any content (« the screen counts, it never reads »).
+    //     Revised the same day by Vincent, migration 0102: a subject and a
+    //     correspondent, one year. ⚠️ Still never a body, a snippet nor an
+    //     attachment: what is kept must stay inside what the people were told.
     //     `interne`: the other side is ours (a received mail's sender; a sent
     //     mail whose every recipient is internal). `archive`: a received mail
     //     that left the inbox (company rule 2026-10-07: handled = archived,
@@ -2711,6 +2712,40 @@ CREATE TABLE activite_jour (
 ${grantApi('SELECT, INSERT, UPDATE', 'mail_flux')}
 ${grantApi('SELECT, INSERT, UPDATE', 'mail_releve')}
 ${grantApi('SELECT, INSERT, DELETE', 'activite_jour')}
+`,
+  },
+  {
+    // Charge opérationnelle, the sent mails (2026-12-05): who sent a mail when
+    // no person wrote it (lib/charge-ops/envois.ts; NULL = a person, or a mail
+    // from before the marking), and the threads, to tell a reply from a new
+    // thread. `charge_ops_repere` keeps the first day a measure can tell:
+    // `expediteurs` = the day after this migration ran (the API that marks its
+    // sends starts with it; the day itself is mixed).
+    name: '0101_charge_ops_expediteur',
+    sql: `
+ALTER TABLE mail_flux ADD COLUMN envoye_par text CHECK (envoye_par IN ('application', 'tricobot'));
+CREATE INDEX mail_flux_fil ON mail_flux (boite, thread_id);
+CREATE TABLE charge_ops_repere (
+  cle text PRIMARY KEY,
+  jour date NOT NULL
+);
+INSERT INTO charge_ops_repere (cle, jour) VALUES ('expediteurs', (now() AT TIME ZONE 'Europe/Paris')::date + 1);
+${grantApi('SELECT', 'charge_ops_repere')}
+`,
+  },
+  {
+    // Charge opérationnelle, the mails behind a count (Vincent 2026-12-05: a
+    // click on a chart part lists them): the subject and the correspondent of
+    // each mail, kept ONE YEAR then cleared (NULL = not read, or cleared; '' =
+    // read and empty). ⚠️ Never the body, a snippet nor an attachment. `lu` =
+    // the collector read this mail's header: a row created by a mark
+    // (envois.ts, marquerTraiteParTricobot) is not, and is read at the next pass.
+    name: '0102_charge_ops_textes',
+    sql: `
+ALTER TABLE mail_flux ADD COLUMN objet text;
+ALTER TABLE mail_flux ADD COLUMN correspondant text;
+ALTER TABLE mail_flux ADD COLUMN lu boolean NOT NULL DEFAULT false;
+UPDATE mail_flux SET lu = true;
 `,
   },
 ]

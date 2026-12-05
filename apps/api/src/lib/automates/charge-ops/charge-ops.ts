@@ -18,7 +18,7 @@
 
 import { agregerActivite, agregerPuisPurger } from '../../charge-ops/activite.js'
 import { BOITES_CHARGE } from '../../charge-ops/boites.js'
-import { boiteErreur, dernierMail, marquerPrepares, passeArchives, releverBoite } from '../../charge-ops/mails.js'
+import { boiteErreur, dernierMail, marquerPrepares, passeArchives, purgerTextes, releverBoite } from '../../charge-ops/mails.js'
 import { fenetresMois, jourDe } from '../../charge-ops/regles.js'
 import type { Issue } from '../catalog.js'
 
@@ -80,6 +80,8 @@ export async function executer(mode: 'essai' | 'actif', resultat: Record<string,
       if (ecrire) {
         const { agregat, purgees } = await agregerPuisPurger()
         resultat.activite = { ...agregat, purgees }
+        // Subjects and correspondents past their year (the rows stay).
+        resultat.textesEffaces = await purgerTextes()
         nuit = agregat.debut ? ` Écritures agrégées du ${agregat.debut} au ${agregat.fin}.` : ''
         jourNuit = jour
       } else {

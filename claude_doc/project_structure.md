@@ -23,7 +23,7 @@ ETM/
 │   │       │   ├── ged-sst.ts            # insertGedSst — one ged row on an sst order (upload route + BL agent)
 │   │       │   ├── agents/               # Agents IA: catalog, store (data/agents/), json-store (shared with automates), scheduler (tâches: agents + automates), bl-ennoblisseur(+-db), bl-extraction (+test), bl-profils (per-dyer rules, +test)
 │   │       │   ├── automates/            # Agents IA › Automates: catalog, store (data/automates/), execution (runs kept, tâches), videosurveillance/ (regles + test, Reolink NVR push)
-│   │       │   ├── charge-ops/           # Console › Charge opérationnelle: boites (the four mailboxes), regles + series (pure, tested), mails (Gmail read-only → mail_flux), activite (journal → activite_jour, purge), lecture (the API's reads)
+│   │       │   ├── charge-ops/           # Console › Charge opérationnelle: boites (the four mailboxes), regles + series (pure, tested), mails (Gmail read-only → mail_flux), envois (who sent, marked by lib/gmail.ts at the send), correspondants (who writes: the grouping key and the count behind a chart part), activite (journal → activite_jour, purge), lecture (the API's reads)
 │   │       │   ├── pricing-sst.ts        # Ennoblisseur auto-pricing (see HFSQL rules)
 │   │       │   ├── pricing-trm.ts        # Tricoteur auto-pricing — PrixDeRevientTRM port
 │   │       │   ├── webservice-site*.ts   # Website API (/api/site, PUBLIC): -data = bulk loader, (pure) = legacy-shaped documents, -store = snapshot + content dates

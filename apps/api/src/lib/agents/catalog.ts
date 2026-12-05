@@ -24,7 +24,7 @@ import {
 } from './superviseur/superviseur.js'
 import { CONTROLES } from './superviseur/controles/index.js'
 import { resultatTriage, sonderBoite as sonderTriage, TRIAGE_BOITE, TRIAGE_PROMPT_LIVRE, TRIAGE_SLUG, TRIAGE_VERSION_INITIALE } from './triage/agent.js'
-import { CATEGORIES } from './triage/categories.js'
+import { CATEGORIES, triageCorrige } from './triage/categories.js'
 import { DESTINATAIRES } from './triage/transmission.js'
 import {
   FACTURES_SST_BOITE,
@@ -163,7 +163,7 @@ export const AGENTS: readonly AgentDef[] = [
       `Le mail transmis à l’agent de sa catégorie (${CATEGORIES.filter((c) => c.cible).map((c) => `${c.libelle} → ${DESTINATAIRES[c.cible!]?.nom ?? c.cible}`).join(', ')}), quand cet agent est en service. Cet agent lit et enregistre selon son propre mode. Tant que le Triage est en service, ces agents ne relèvent plus la boîte eux-mêmes ; ils la relèvent de nouveau s’il est à l’arrêt, en essai ou en panne (aucun relevé réussi depuis 15 min, ou ses 3 derniers tris en échec).`,
     ],
     abstention:
-      'En essai, il trie et garde l’exécution, sans libellé ni transmission. Un mail dont le tri échoue (Gmail ou Mistral indisponible) est retenté aux relevés suivants, 3 fois au plus ; une transmission en erreur aussi, pendant 3 jours. Corriger les catégories d’un mail (Exécutions) déplace ses libellés et transmet le mail à l’agent d’une nouvelle catégorie — ce qu’un agent a déjà fait pour une catégorie retirée n’est pas défait.',
+      'En essai, il trie et garde l’exécution, sans libellé ni transmission. Un mail dont le tri échoue (Gmail ou Mistral indisponible) est retenté aux relevés suivants, 3 fois au plus ; une transmission en erreur aussi, pendant 3 jours. Corriger les catégories d’un mail (Exécutions) déplace ses libellés et transmet le mail à l’agent d’une nouvelle catégorie (un mail de plus de 7 jours n’est plus transmis : seuls ses catégories et ses libellés changent) — ce qu’un agent a déjà fait pour une catégorie retirée n’est pas défait.',
     evaluation: {
       reussite: 'Juste par défaut : personne n’a corrigé ses catégories.',
       echec: 'Corrigé : une personne a changé les catégories du mail dans Exécutions, en disant pourquoi.',
@@ -198,7 +198,7 @@ export const AGENTS: readonly AgentDef[] = [
         sousCategories: res.sousCategories ?? {},
         expediteur: res.expediteur ?? null,
         // A correction stands (a withdrawn one leaves the history, not the score).
-        corrige: run.evaluation?.note === 'echec',
+        corrige: triageCorrige(run),
         transmissions: (res.transmissions ?? []).map((t) => ({ agent: t.agent, nom: t.nom, statut: t.statut, runs: t.runs.map((r) => r.id) })),
         extrait: res.extrait ?? '',
       }

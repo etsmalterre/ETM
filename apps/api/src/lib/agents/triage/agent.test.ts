@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentRun, AgentState } from '../store.js'
 import type { MessageComplet } from '../../gmail-reader.js'
 
@@ -66,7 +66,7 @@ vi.mock('../factures-sst/agent.js', () => ({
   },
 }))
 
-const { aTrier, corrigerTriage, resultatTriage, sonderBoite, trierMessage, CorrectionInvalide } = await import('./agent.js')
+const { aTrier, correctionTransmet, corrigerTriage, resultatTriage, sonderBoite, trierMessage, CorrectionInvalide, CORRECTION_TRANSMET_JOURS } = await import('./agent.js')
 
 const version = { version: 1, model: 'mistral-small-latest', prompt: 'p', note: '', createdBy: null, createdAt: '' }
 const par = { id: 1, nom: 'Vincent Malterre' }
@@ -169,6 +169,13 @@ describe('sonderBoite', () => {
 })
 
 describe('corrigerTriage', () => {
+  // The fixture's mail is of 2026-10-05 07:57 UTC: corrected the same morning.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-10-05T09:00:00.000Z'))
+  })
+  afterEach(() => { vi.useRealTimers() })
+
   it('a correction re-labels, hands the mail to the new category’s agent and scores an échec with why', async () => {
     etats.set('factures-ennoblisseur', { mode: 'actif', options: {} })
     reponse = { raison: 'Point du jour.', categories: ['sous_traitant'] }
@@ -200,6 +207,45 @@ describe('corrigerTriage', () => {
     const back = await corrigerTriage(r.id, ['bl_ennoblisseur'], '', par)
     expect(back!.run.evaluation).toBeNull()
     expect(resultatTriage(back!.run).corrections).toHaveLength(2)
+  })
+
+  it('an old mail: the labels, the log and the score as ever, but nothing is handed to an agent', async () => {
+    etats.set('factures-ennoblisseur', { mode: 'actif', options: {} })
+    reponse = { raison: 'Point du jour.', categories: ['sous_traitant'] }
+    const r = await trierMessage('m1', 't1', { mode: 'actif', version, source: 'gmail', lancePar: null })
+    labels.length = 0
+    // Two months later, from the console's mail list.
+    vi.setSystemTime(new Date('2026-12-05T16:00:00.000Z'))
+    const c = await corrigerTriage(r.id, ['facture_sous_traitant'], 'La facture FA2974 est jointe.', par)
+    expect(recusFactures).toEqual([])
+    expect(runs.get('factures-ennoblisseur') ?? []).toEqual([])
+    const res = resultatTriage(c!.run)
+    expect(res.categories).toEqual(['facture_sous_traitant'])
+    expect(res.corrections).toHaveLength(1)
+    expect(c!.run.evaluation).toMatchObject({ note: 'echec', commentaire: 'La facture FA2974 est jointe.' })
+    // The label moves; its sub-category is the sender's company (no agent read the PDF).
+    expect(labels.map((l) => l.op)).toEqual(['remove', 'add'])
+    expect(labels[1].nom.startsWith('ETM/Facture sous-traitant')).toBe(true)
+    // What did not happen is said on the run, never retried.
+    // (The first one is the triage's own: the BL agent, behind « Échange sous-traitant », was off.)
+    expect(res.transmissions).toHaveLength(2)
+    expect(res.transmissions[1]).toMatchObject({ categorie: 'facture_sous_traitant', agent: 'factures-ennoblisseur', statut: 'non_transmis', runs: [] })
+    expect(res.transmissions[1].raison).toContain(`${CORRECTION_TRANSMET_JOURS} jours`)
+  })
+
+  it('correctionTransmet: an « actif » run on a mail of at most 7 days, by the mail’s own date', () => {
+    const jour = 86_400_000
+    const recu = Date.parse('2026-10-05T07:57:00.000Z')
+    const run = (mode: 'actif' | 'essai', date = '2026-10-05T07:57:00.000Z', createdAt = '2026-10-05T07:58:00.000Z') =>
+      ({ mode, createdAt, message: { id: 'm', threadId: 't', de: '', sujet: '', date } })
+    expect(CORRECTION_TRANSMET_JOURS).toBe(7)
+    expect(correctionTransmet(run('actif'), recu + 7 * jour)).toBe(true)
+    expect(correctionTransmet(run('actif'), recu + 7 * jour + 1)).toBe(false)
+    expect(correctionTransmet(run('essai'), recu)).toBe(false)
+    // A mail triaged late (a backfill): its own date counts, not the run's.
+    expect(correctionTransmet(run('actif', '2026-10-05T07:57:00.000Z', '2026-12-01T10:00:00.000Z'), Date.parse('2026-12-02T10:00:00.000Z'))).toBe(false)
+    // No readable date on the mail: the run's.
+    expect(correctionTransmet(run('actif', '', '2026-12-01T10:00:00.000Z'), Date.parse('2026-12-02T10:00:00.000Z'))).toBe(true)
   })
 
   it('an essai run is corrected without label nor hand-off', async () => {

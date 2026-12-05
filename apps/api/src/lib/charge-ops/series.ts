@@ -9,8 +9,13 @@
 // ⚠️ A series never invents history: what a source cannot tell before a given
 // day (categories before the Triage, waiting mails and handling time before the
 // first dated archive) is `null` there, never 0.
+//
+// ⚠️ ONE classification per mail, `classerMail`: the series count with it and
+// the list behind a chart part (`filtrerMails`, GET /mails/liste) filters with
+// it, so a part's count and its list are the same number. Never a second rule.
 
 import { msHeureParis } from '../pointage-etat.js'
+import { cleCorrespondant } from './correspondants.js'
 import { decalerJour } from './regles.js'
 
 export type Pas = 'jour' | 'semaine' | 'mois'
@@ -74,9 +79,19 @@ export interface MailSerie {
   archiveJour: string | null
   traitePar: string | null
   prepareParTricobot: boolean
-  /** Shared mailbox: the Triage's categories for this mail, null = no run. */
+  /** Shared mailbox: the Triage's categories for this mail, null = no run. For
+   *  a SENT mail: those of the latest triaged received mail of its thread
+   *  dated before it, null when there is none. */
   categories: string[] | null
+  /** A sent mail whose thread holds a received mail of the mailbox dated before it. */
+  reponse: boolean
+  /** Who sent it. A mail nothing marked is a person's (lib/charge-ops/envois.ts). */
+  envoyePar: Expediteur
 }
+
+/** Who sent a mail: a person (the send dialog, or Gmail itself), an agent by
+ *  itself, or the ERP by itself (a notification, a report). */
+export type Expediteur = 'personne' | 'tricobot' | 'application'
 
 /** A received mail the Triage has no run for (before 2026-10-05, or a stop). */
 export const SANS_TRIAGE = 'sans_triage'
@@ -100,6 +115,110 @@ export function enAttenteA(m: Pick<MailSerie, 'sens' | 'leMs' | 'archive' | 'arc
   return m.archiveLeMs !== null && m.archiveLeMs > instantMs
 }
 
+/** Where a received mail comes from, in the order the series decide it:
+ *  automatic first, then a colleague, else a person outside. */
+export type Origine = 'externes' | 'internes' | 'auto'
+
+export function origineDe(m: Pick<MailSerie, 'automatique' | 'interne'>): Origine {
+  return m.automatique ? 'auto' : m.interne ? 'internes' : 'externes'
+}
+
+/** Who a sent mail went to: colleagues only, or at least one person outside. */
+export type Destinataire = 'externes' | 'internes'
+
+/** What classifies a mail, beside the mail itself. */
+export interface ContexteMails {
+  /** The shared mailbox: categories and « who handled ». */
+  partagee: boolean
+  /** First day the Triage has a run, null = none at all. */
+  categoriesDepuis: string | null
+  /** First day the sender of a sent mail is known, null = not yet. */
+  expediteursDepuis: string | null
+}
+
+/** How one mail is counted. A field that does not apply is null. */
+export interface Classement {
+  sens: 'recu' | 'envoye'
+  /** Received: where it comes from. */
+  origine: Origine | null
+  /** Sent: whom it went to. */
+  destinataire: Destinataire | null
+  /** The category keys it is counted under (SANS_TRIAGE without a run). Null =
+   *  not counted by category: not the shared mailbox, or a mail from before the
+   *  Triage's first day (a rule per MAIL, so a sum over a period does not
+   *  depend on the step). */
+  categories: string[] | null
+  /** Received, not automatic, shared mailbox: who handled it. */
+  traitement: Bande | null
+  /** Sent, from the first day the sender is known: who sent it. Null before
+   *  that day (nothing was marked: it cannot be told), a rule per MAIL too. */
+  envoyePar: Expediteur | null
+}
+
+export function classerMail(m: MailSerie, c: ContexteMails): Classement {
+  const recu = m.sens === 'recu'
+  const trie = c.partagee && c.categoriesDepuis !== null && m.jour >= c.categoriesDepuis
+  return {
+    sens: m.sens,
+    origine: recu ? origineDe(m) : null,
+    destinataire: recu ? null : m.interne ? 'internes' : 'externes',
+    categories: trie ? (m.categories ?? [SANS_TRIAGE]) : null,
+    traitement: recu && c.partagee && !m.automatique ? bandeTraitement(m) : null,
+    envoyePar: !recu && c.expediteursDepuis !== null && m.jour >= c.expediteursDepuis ? m.envoyePar : null,
+  }
+}
+
+/** The part of a chart a list is asked for: every given field must match. */
+export interface FiltreMails {
+  sens: 'recu' | 'envoye'
+  origine?: Origine
+  destinataire?: Destinataire
+  /** A mail matches when it is counted under one of them. */
+  categories?: readonly string[]
+  traitement?: Bande
+  expediteur?: Expediteur
+  /** One key of `cleCorrespondant` (a domain, or an address): the mails of
+   *  that correspondent. Not a classification: it reads the mail's stored text. */
+  correspondant?: string
+}
+
+export function correspondAuFiltre(cl: Classement, f: FiltreMails): boolean {
+  if (cl.sens !== f.sens) return false
+  if (f.origine !== undefined && cl.origine !== f.origine) return false
+  if (f.destinataire !== undefined && cl.destinataire !== f.destinataire) return false
+  if (f.traitement !== undefined && cl.traitement !== f.traitement) return false
+  if (f.expediteur !== undefined && cl.envoyePar !== f.expediteur) return false
+  if (f.categories !== undefined && !(cl.categories ?? []).some((c) => f.categories!.includes(c))) return false
+  return true
+}
+
+export interface ListeMails<T> {
+  /** The matching mails, newest first. */
+  mails: { mail: T; classement: Classement }[]
+  /** What the category series add up to for these mails: a mail counted under
+   *  two of the asked categories counts twice there, once in `mails`. Equal to
+   *  `mails.length` without a category filter. */
+  occurrences: number
+}
+
+/** The mails of [du, au] behind a chart part. */
+export function filtrerMails<T extends MailSerie & { correspondant?: string | null }>(
+  mails: readonly T[], c: ContexteMails, f: FiltreMails, du: string, au: string,
+): ListeMails<T> {
+  const retenus: { mail: T; classement: Classement }[] = []
+  let occurrences = 0
+  for (const mail of mails) {
+    if (mail.jour < du || mail.jour > au) continue
+    const classement = classerMail(mail, c)
+    if (!correspondAuFiltre(classement, f)) continue
+    if (f.correspondant !== undefined && cleCorrespondant(mail.correspondant) !== f.correspondant) continue
+    retenus.push({ mail, classement })
+    occurrences += f.categories ? (classement.categories ?? []).filter((k) => f.categories!.includes(k)).length : 1
+  }
+  retenus.sort((a, b) => b.mail.leMs - a.mail.leMs)
+  return { mails: retenus, occurrences }
+}
+
 export interface PointMails {
   /** First day of the bucket. */
   debut: string
@@ -110,10 +229,30 @@ export interface PointMails {
   recusExternes: number
   envoyes: number
   envoyesInternes: number
+  /** Sent in a thread that already held a received mail of the mailbox. New
+   *  threads = envoyes - envoyesReponses. */
+  envoyesReponses: number
+  /** Who sent, over the mails sent from the first day the sender is known.
+   *  Null for a bucket wholly before that day (nothing was marked before it).
+   *  The three add up to `envoyes`, except in the ONE bucket that straddles
+   *  that day, where the mails sent before it are in `envoyes` only. */
+  envoyesPar: Record<Expediteur, number> | null
+  /** Shared mailbox, same nulls as `categories`: every sent mail under the
+   *  categories of its thread (MailSerie.categories), several = counted in
+   *  each, SANS_TRIAGE without one. */
+  categoriesEnvoyes: Record<string, number> | null
+  /** `categoriesEnvoyes` split by who the mail went to, same counting and same
+   *  nulls: `internes` = the mails of envoyesInternes (every recipient is ours),
+   *  `externes` = the others. For every key, externes + internes = categoriesEnvoyes. */
+  categoriesEnvoyesParDestinataire: Record<Destinataire, Record<string, number>> | null
   /** Shared mailbox, from the Triage's first day: every received mail (automatic
    *  included) per category, a mail with several counted in each; SANS_TRIAGE
    *  for a mail without a run. Null elsewhere. */
   categories: Record<string, number> | null
+  /** `categories` split by the mail's origin (the one of recusExternes /
+   *  recusInternes / recusAuto), same counting and same nulls: for every key,
+   *  externes + internes + auto = categories. */
+  categoriesParOrigine: Record<Origine, Record<string, number>> | null
   /** Shared mailbox: the received non-automatic mails by who handled. Null elsewhere. */
   traitement: Record<Bande, number> | null
   /** Received non-automatic mails still in the inbox at the end of the bucket
@@ -128,14 +267,10 @@ export interface PointMails {
   delaiN: number
 }
 
-export interface OptionsMails {
+export interface OptionsMails extends ContexteMails {
   du: string
   au: string
   pas: Pas
-  /** The shared mailbox: categories and « who handled ». */
-  partagee: boolean
-  /** First day the Triage has a run, null = none at all. */
-  categoriesDepuis: string | null
   /** First day an archive was dated for this mailbox, null = none yet. */
   archivesDepuis: string | null
   maintenantMs: number
@@ -160,10 +295,16 @@ export function serieMails(mails: readonly MailSerie[], suivis: readonly MailSer
         else enAttente++
       }
     }
+    const trie = o.partagee && o.categoriesDepuis !== null && fin >= o.categoriesDepuis
     points.set(debut, {
       debut,
       recus: 0, recusAuto: 0, recusInternes: 0, recusExternes: 0, envoyes: 0, envoyesInternes: 0,
-      categories: o.partagee && o.categoriesDepuis !== null && fin >= o.categoriesDepuis ? {} : null,
+      envoyesReponses: 0,
+      envoyesPar: o.expediteursDepuis !== null && dernier >= o.expediteursDepuis ? { personne: 0, tricobot: 0, application: 0 } : null,
+      categoriesEnvoyes: trie ? {} : null,
+      categoriesEnvoyesParDestinataire: trie ? { externes: {}, internes: {} } : null,
+      categories: trie ? {} : null,
+      categoriesParOrigine: trie ? { externes: {}, internes: {}, auto: {} } : null,
       traitement: o.partagee ? { tricobot: 0, tricobotPuisPersonne: 0, personne: 0 } : null,
       enAttente: date ? enAttente : null,
       enAttenteAuto: date ? enAttenteAuto : null,
@@ -175,20 +316,37 @@ export function serieMails(mails: readonly MailSerie[], suivis: readonly MailSer
     if (m.jour < o.du || m.jour > o.au) continue
     const p = points.get(debutSeau(m.jour, o.pas))
     if (!p) continue
-    if (m.sens === 'envoye') {
+    const cl = classerMail(m, o)
+    if (cl.destinataire !== null) {
       p.envoyes++
-      if (m.interne) p.envoyesInternes++
+      if (cl.destinataire === 'internes') p.envoyesInternes++
+      if (m.reponse) p.envoyesReponses++
+      if (p.envoyesPar && cl.envoyePar) p.envoyesPar[cl.envoyePar]++
+      if (cl.categories && p.categoriesEnvoyes && p.categoriesEnvoyesParDestinataire) {
+        const parDestinataire = p.categoriesEnvoyesParDestinataire[cl.destinataire]
+        for (const c of cl.categories) {
+          p.categoriesEnvoyes[c] = (p.categoriesEnvoyes[c] ?? 0) + 1
+          parDestinataire[c] = (parDestinataire[c] ?? 0) + 1
+        }
+      }
       continue
     }
-    if (p.categories) for (const c of m.categories ?? [SANS_TRIAGE]) p.categories[c] = (p.categories[c] ?? 0) + 1
-    if (m.automatique) {
+    const origine = cl.origine ?? 'externes'
+    if (cl.categories && p.categories && p.categoriesParOrigine) {
+      const parOrigine = p.categoriesParOrigine[origine]
+      for (const c of cl.categories) {
+        p.categories[c] = (p.categories[c] ?? 0) + 1
+        parOrigine[c] = (parOrigine[c] ?? 0) + 1
+      }
+    }
+    if (origine === 'auto') {
       p.recusAuto++
       continue
     }
     p.recus++
-    if (m.interne) p.recusInternes++
+    if (origine === 'internes') p.recusInternes++
     else p.recusExternes++
-    if (p.traitement) p.traitement[bandeTraitement(m)]++
+    if (p.traitement && cl.traitement) p.traitement[cl.traitement]++
   }
   // Handling time, on the day the mail LEFT the inbox: counted on the day it
   // arrived, the last days would only hold the mails handled fast.

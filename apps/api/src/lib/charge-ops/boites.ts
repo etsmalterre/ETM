@@ -18,5 +18,10 @@ export const BOITES_CHARGE: readonly string[] = [
 /** The mail history is read back to this day (two full years to compare seasons). */
 export const REPRISE_MAILS_DEPUIS = '2025-01-01'
 
+/** A mail's subject and correspondent are kept this long, then cleared (the
+ *  journal's own retention; decision Vincent 2026-12-05). The row and what it
+ *  counts stay. */
+export const CONSERVATION_TEXTE_JOURS = 365
+
 /** journal_activite starts that day (lib/journal-activite.ts). */
 export const REPRISE_JOURNAL_DEPUIS = '2026-10-06'

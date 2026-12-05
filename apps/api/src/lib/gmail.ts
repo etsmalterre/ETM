@@ -20,6 +20,7 @@ import { google } from 'googleapis'
 import { getSignatureForEmail } from './user-profiles.js'
 import { estCorpsRiche, htmlEmailEnTexte, nettoyerHtmlEmail } from './email-riche.js'
 import type { InlineImage } from './signature-template.js'
+import { noterEnvoi, type ExpediteurAuto } from './charge-ops/envois.js'
 
 type JwtClient = InstanceType<typeof google.auth.JWT>
 
@@ -116,6 +117,14 @@ export interface SendMailOptions {
    *  mailbox, its Gmail thread id. The subject should keep the thread's. */
   inReplyTo?: string
   threadId?: string | null
+  /** Who wrote this mail, when no person did (console › Charge opérationnelle,
+   *  lib/charge-ops/envois.ts). Absent = a person composed it (the send dialog:
+   *  subject and body come from the request). 'application' = the code wrote it
+   *  with nobody in front of it (a notification, a scheduled report);
+   *  'tricobot' = an agent wrote AND sent it by itself. ⚠️ A new automatic
+   *  sender MUST set it, or its mails count as a person's work. Not a header:
+   *  nothing of it leaves with the mail. */
+  expediteur?: ExpediteurAuto
 }
 
 // ── Body rendering (plain + HTML alternative) ────────────
@@ -346,5 +355,9 @@ export async function sendMailDansFil(opts: SendMailOptions): Promise<{ id: stri
     requestBody: { raw, ...(opts.threadId ? { threadId: opts.threadId } : {}) },
   })
 
-  return { id: result.data.id ?? '', threadId: result.data.threadId ?? null }
+  const id = result.data.id ?? ''
+  const threadId = result.data.threadId ?? null
+  // Never throws, and only writes for a followed mailbox.
+  if (opts.expediteur) await noterEnvoi(opts.from, id, threadId, opts.expediteur)
+  return { id, threadId }
 }

@@ -12,6 +12,11 @@
 // new version from the Prompt tab). Never rename a `cle`: runs and Gmail
 // labels keep it.
 
+/** A person's correction stands on this Triage run (a withdrawn one leaves the
+ *  history, not the score). ONE definition for every screen that marks a
+ *  corrected mail: Agents IA › Exécutions and the console's mail list. */
+export const triageCorrige = (run: { evaluation?: { note: string } | null }): boolean => run.evaluation?.note === 'echec'
+
 export interface Categorie {
   cle: string
   libelle: string

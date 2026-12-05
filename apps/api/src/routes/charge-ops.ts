@@ -3,8 +3,10 @@
 // follows the mail flow of the followed mailboxes and each account's writes in
 // the app over the long term (plan ~/.claude/plans/charge-operationnelle.md).
 //
-//   GET /comptes                                   the left list: team, shared mailbox, persons, Tricobot
-//   GET /mails?compte=&du=&au=&pas=                the mail series of an entry that has a mailbox
+//   GET /comptes                                   the left list: team, persons, Tricobot
+//   GET /mails?compte=&du=&au=&pas=                the mail series of an entry that has a mailbox (the team's = the shared one)
+//   GET /mails/liste?compte=&du=&au=&sens=…        the mails behind one part of a mail chart
+//   GET /mails/correspondants?(same filters)       those mails counted by who wrote them (or whom they went to)
 //   GET /ecritures?compte=&du=&au=&pas=            the write series of the team, a person or Tricobot
 //
 // `du` / `au` = Paris days `YYYY-MM-DD`, both included; `pas` = jour | semaine
@@ -14,18 +16,25 @@
 // Guard: the console's membership alone (exigerConsole at the mount, decision
 // Vincent 2026-12-05): no grant, no key of its own.
 //
-// ⚠️ An answer carries counts only: never a subject, a Gmail id, nor an address
-// other than a followed mailbox's own. The series are pure (lib/charge-ops/series.ts),
+// ⚠️ The series carry counts only. /mails/liste alone names mails (Vincent
+// 2026-12-05: a click on a chart part lists what it counts): a date, a
+// correspondent and a subject, kept one year, and on the shared mailbox the
+// id of the mail's Triage run (the console opens that run, whose own route
+// reads the mail live from Gmail, to correct the triage). NEVER a body, a
+// snippet, an attachment nor a Gmail id, on any route here. The series and the list's filter
+// are pure and share ONE per-mail classification (lib/charge-ops/series.ts),
 // the reads are in lib/charge-ops/lecture.ts: keep these routes thin.
 
 import { Router, type Request, type Response, type Router as RouterType } from 'express'
 import { z } from 'zod'
 import {
-  categoriesTriage, CLE_AUTRES, CLE_EQUIPE, CLE_TRICOBOT, compteDe, LEGENDE_CATEGORIES, lireEcritures, lireMails, listerComptes,
-  type ChargeOpsScope,
+  categoriesTriage, CLE_AUTRES, CLE_EQUIPE, CLE_TRICOBOT, compteDe, expediteursDepuis, LEGENDE_CATEGORIES, lireEcritures, lireMails, lireMailsListe,
+  listerComptes,
+  type ChargeOpsScope, type MailListe,
 } from '../lib/charge-ops/lecture.js'
 import { decalerJour, ID_TRICOBOT, jourDe } from '../lib/charge-ops/regles.js'
-import { finJourMs, PAS, serieEcritures, serieMails } from '../lib/charge-ops/series.js'
+import { compterCorrespondants } from '../lib/charge-ops/correspondants.js'
+import { filtrerMails, finJourMs, PAS, serieEcritures, serieMails, type FiltreMails, type ListeMails } from '../lib/charge-ops/series.js'
 
 /** Three years of days is the most one answer draws. */
 const PERIODE_MAX_J = 1100
@@ -39,6 +48,41 @@ const periode = z
   .object({ compte: z.string().min(1).max(40), du: jour, au: jour, pas: z.enum(PAS as [string, ...string[]]).default('jour') })
   .refine((q) => q.du <= q.au, { message: 'du après au' })
   .refine((q) => decalerJour(q.du, PERIODE_MAX_J) >= q.au, { message: `période de plus de ${PERIODE_MAX_J} jours` })
+
+/** Rows one list answer holds at most; `total` still counts them all. */
+const LISTE_MAX = 500
+
+const LIBELLES_CATEGORIES = new Map(LEGENDE_CATEGORIES.map((c) => [c.cle, c.libelle]))
+
+/** Correspondents one answer names at most, and by default; the rest is `autres`. */
+const CORRESPONDANTS_MAX = 50
+const CORRESPONDANTS_DEFAUT = 15
+
+/** The part of a chart asked for: /mails/liste and /mails/correspondants take
+ *  the SAME filters, so the list and the count are of the same mails. */
+const filtres = (limiteMax: number, limiteDefaut: number) =>
+  z
+    .object({
+      compte: z.string().min(1).max(40),
+      du: jour,
+      au: jour,
+      sens: z.enum(['recu', 'envoye'], { errorMap: () => ({ message: 'sens : recu ou envoye' }) }),
+      origine: z.enum(['externes', 'internes', 'auto']).optional(),
+      destinataire: z.enum(['externes', 'internes']).optional(),
+      categorie: z.string().min(1).max(400).optional(),
+      traitement: z.enum(['personne', 'tricobotPuisPersonne', 'tricobot']).optional(),
+      expediteur: z.enum(['personne', 'tricobot', 'application']).optional(),
+      // One `cle` of /mails/correspondants: a domain, or an address.
+      correspondant: z.string().trim().toLowerCase().min(1).max(200).optional(),
+      limite: z.coerce.number().int().min(1).max(limiteMax).default(limiteDefaut),
+    })
+    .refine((q) => q.du <= q.au, { message: 'du après au' })
+    .refine((q) => decalerJour(q.du, PERIODE_MAX_J) >= q.au, { message: `période de plus de ${PERIODE_MAX_J} jours` })
+    .refine((q) => q.sens === 'recu' || (q.origine === undefined && q.traitement === undefined), { message: 'origine et traitement : mails reçus seulement' })
+    .refine((q) => q.sens === 'envoye' || (q.destinataire === undefined && q.expediteur === undefined), { message: 'destinataire et expediteur : mails envoyés seulement' })
+
+const liste = filtres(LISTE_MAX, LISTE_MAX)
+const correspondants = filtres(CORRESPONDANTS_MAX, CORRESPONDANTS_DEFAUT)
 
 function echec(res: Response, err: unknown, quoi: string): void {
   console.error(`[charge-ops] ${quoi}:`, err)
@@ -90,14 +134,105 @@ export function createChargeOpsRouter(scope: ChargeOpsScope): RouterType {
         du: p.du,
         au: p.au,
         // The first day each source can tell. Null = that source has nothing yet.
-        bornes: { mails: l.mailsDepuis, categories: triage?.depuis ?? null, archives: l.archivesDepuis },
+        bornes: { mails: l.mailsDepuis, categories: triage?.depuis ?? null, archives: l.archivesDepuis, expediteurs: l.expediteursDepuis },
         categories: partagee ? LEGENDE_CATEGORIES : null,
         points: vide ? [] : serieMails(l.mails, l.suivis, {
-          du: p.du, au: p.au, pas: p.pas, partagee, categoriesDepuis: triage?.depuis ?? null, archivesDepuis: l.archivesDepuis, maintenantMs: p.maintenantMs,
+          du: p.du, au: p.au, pas: p.pas, partagee, categoriesDepuis: triage?.depuis ?? null, archivesDepuis: l.archivesDepuis, expediteursDepuis: l.expediteursDepuis,
+          maintenantMs: p.maintenantMs,
         }),
       })
     } catch (err) {
       echec(res, err, 'mails')
+    }
+  })
+
+  /** The mails a filter names, read and classified once for both routes.
+   *  Null = the refusal is already sent. */
+  async function mailsDuFiltre(
+    schema: typeof liste, req: Request, res: Response,
+  ): Promise<{ q: z.infer<typeof liste>; compte: string; boite: string; du: string; au: string; l: ListeMails<MailListe> } | null> {
+    const q = schema.safeParse(req.query)
+    const refus = (message: string) => {
+      res.status(400).json({ error: 'requete_invalide', message })
+      return null
+    }
+    if (!q.success) return refus(q.error.issues.map((i) => i.message).join(' ; '))
+    const compte = await compteDe(scope, q.data.compte)
+    if (!compte?.boite) {
+      res.status(404).json({ error: 'compte_sans_boite' })
+      return null
+    }
+    const partagee = compte.boite === scope.boitePartagee
+    const categories = q.data.categorie?.split(',').map((c) => c.trim()).filter(Boolean)
+    if (!partagee && (categories || q.data.traitement)) return refus('categorie et traitement : boîte partagée seulement')
+    const inconnue = categories?.find((c) => !LIBELLES_CATEGORIES.has(c))
+    if (inconnue) return refus(`catégorie inconnue : ${inconnue}`)
+    const aujourdhui = jourDe(Date.now())
+    const au = q.data.au > aujourdhui ? aujourdhui : q.data.au
+    const du = q.data.du
+    const triage = partagee ? await categoriesTriage() : null
+    const filtre: FiltreMails = {
+      sens: q.data.sens, origine: q.data.origine, destinataire: q.data.destinataire, categories,
+      traitement: q.data.traitement, expediteur: q.data.expediteur, correspondant: q.data.correspondant,
+    }
+    const [lus, depuis] = await Promise.all([
+      du > au ? [] : lireMailsListe(compte.boite, finJourMs(decalerJour(du, -1)), finJourMs(au), triage),
+      expediteursDepuis(),
+    ])
+    const l = filtrerMails(lus, { partagee, categoriesDepuis: triage?.depuis ?? null, expediteursDepuis: depuis }, filtre, du, au)
+    return { q: q.data, compte: compte.cle, boite: compte.boite, du, au, l }
+  }
+
+  router.get('/mails/correspondants', async (req: Request, res: Response) => {
+    try {
+      const m = await mailsDuFiltre(correspondants, req, res)
+      if (!m) return
+      // `total` = the list's `total` for the same filters; each entry's `mails`
+      // = the list's `total` with `correspondant=<cle>` added.
+      res.json({
+        compte: m.compte, boite: m.boite, du: m.du, au: m.au, sens: m.q.sens,
+        ...compterCorrespondants(m.l.mails.map((x) => x.mail.correspondant), m.q.limite),
+      })
+    } catch (err) {
+      echec(res, err, 'mails/correspondants')
+    }
+  })
+
+  router.get('/mails/liste', async (req: Request, res: Response) => {
+    try {
+      const m = await mailsDuFiltre(liste, req, res)
+      if (!m) return
+      const { q, l, du, au } = m
+      res.json({
+        compte: m.compte,
+        boite: m.boite,
+        du,
+        au,
+        sens: q.sens,
+        // Every matching mail, beyond the rows returned.
+        total: l.mails.length,
+        // What the category series add up to for them (a mail under two of the
+        // asked categories counts twice there). = total without `categorie`.
+        occurrences: l.occurrences,
+        limite: q.limite,
+        mails: l.mails.slice(0, q.limite).map(({ mail, classement }) => ({
+          le: new Date(mail.leMs).toISOString(),
+          sens: mail.sens,
+          correspondant: mail.correspondant,
+          objet: mail.objet,
+          origine: classement.origine,
+          destinataire: classement.destinataire,
+          categories: classement.categories?.map((cle) => ({ cle, libelle: LIBELLES_CATEGORIES.get(cle) ?? cle })) ?? null,
+          traitement: classement.traitement,
+          envoyePar: classement.envoyePar,
+          // The Triage run behind `categories` (shared mailbox, received): the
+          // console opens it to read the mail and correct the triage.
+          runId: mail.runId,
+          corrige: mail.corrige,
+        })),
+      })
+    } catch (err) {
+      echec(res, err, 'mails/liste')
     }
   })
 
@@ -107,7 +242,7 @@ export function createChargeOpsRouter(scope: ChargeOpsScope): RouterType {
     try {
       const comptes = await listerComptes(scope)
       const compte = comptes.find((c) => c.cle === p.compte)
-      if (!compte || compte.type === 'boite') {
+      if (!compte) {
         res.status(404).json({ error: 'compte_sans_ecritures' })
         return
       }

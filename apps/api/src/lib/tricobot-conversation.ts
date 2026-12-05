@@ -12,7 +12,7 @@
 // conversation is only matched against the agents that read that mailbox.
 
 import { lireRuns, noteBinaire, type AgentRun, type Evaluation, type RunStatut } from './agents/store.js'
-import { TRIAGE_BOITE, TRIAGE_SLUG, resultatTriage } from './agents/triage/agent.js'
+import { correctionTransmet, TRIAGE_BOITE, TRIAGE_SLUG, resultatTriage } from './agents/triage/agent.js'
 import { CATEGORIES } from './agents/triage/categories.js'
 import { BL_ENNOBLISSEUR_BOITE, BL_ENNOBLISSEUR_SLUG, type ResultatBl } from './agents/bl-ennoblisseur.js'
 import { FACTURES_SST_BOITE, FACTURES_SST_SLUG, type ResultatFacture } from './agents/factures-sst/agent.js'
@@ -51,6 +51,8 @@ export interface TriageVue {
   corrections: Array<{ avant: string[]; apres: string[]; commentaire: string; par: string; le: string }>
   /** Where the correction is PUT (routes/agents-ia.ts). */
   cheminCorrection: string
+  /** Whether a correction made now hands the mail to the new category's agent (agent.ts). */
+  correctionTransmet: boolean
   lien: string
 }
 
@@ -192,6 +194,7 @@ function triageVue(r: AgentRun): TriageVue {
     transmissions: (t.transmissions ?? []).map((x) => ({ agent: x.agent, nom: x.nom, statut: x.statut, raison: x.raison, runs: x.runs ?? [] })),
     corrections: (t.corrections ?? []).map((c) => ({ avant: c.avant, apres: c.apres, commentaire: c.commentaire, par: c.par?.nom ?? '', le: c.le })),
     cheminCorrection: `/agents-ia/${TRIAGE_SLUG}/runs/${encodeURIComponent(r.id)}/categories`,
+    correctionTransmet: correctionTransmet(r),
     lien: lienRun(TRIAGE_SLUG, r.id),
   }
 }

@@ -33,6 +33,8 @@ export interface Triage {
   }>
   corrections: Array<{ avant: string[]; apres: string[]; commentaire: string; par: string; le: string }>
   cheminCorrection: string
+  /** Absent from an API older than 2026-12-05: then an « actif » run hands over. */
+  correctionTransmet?: boolean
   lien: string
 }
 

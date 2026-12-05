@@ -73,6 +73,8 @@ export async function notify(key: NotificationKey, opts: NotifyOptions): Promise
           inlineImages: rendered.inlineImages,
           // System notification — never append the sender's commercial signature.
           signatureHtml: null,
+          // Sent under the acting user's name, written by nobody.
+          expediteur: 'application',
         })
         result.notified++
       } catch (err) {

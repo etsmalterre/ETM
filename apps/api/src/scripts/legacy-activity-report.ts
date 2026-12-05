@@ -370,6 +370,7 @@ async function main() {
     bodyHtml: rendered.html,
     inlineImages: rendered.inlineImages,
     signatureHtml: null,
+    expediteur: 'application',
   })
   for (const h of day) {
     const prev = state.hosts[h.key]

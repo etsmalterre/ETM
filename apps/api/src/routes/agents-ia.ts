@@ -45,7 +45,7 @@ import { formerTricobot, traiterPoint, TraitementInvalide } from '../lib/agents/
 import { lireHistorique, versionDesPoints } from '../lib/agents/superviseur/historique.js'
 import { CHAT_MODELS } from '../lib/mistral.js'
 import { gmailLectureErreur, lireFil, lirePieceJointe } from '../lib/gmail-reader.js'
-import { corrigerTriage, CorrectionInvalide, TRIAGE_BOITE, TRIAGE_SLUG } from '../lib/agents/triage/agent.js'
+import { correctionTransmet, corrigerTriage, CorrectionInvalide, TRIAGE_BOITE, TRIAGE_SLUG } from '../lib/agents/triage/agent.js'
 import { CATEGORIES } from '../lib/agents/triage/categories.js'
 import { BL_ENNOBLISSEUR_SLUG, etiqueterVerifie } from '../lib/agents/bl-ennoblisseur.js'
 import { rouleauxEnStock, type RouleauEnStock } from '../lib/agents/bl-ennoblisseur-db.js'
@@ -596,7 +596,11 @@ routes.get('/:slug/runs/:id', async (req, res) => {
       return null
     })
   }
-  res.json({ ...r, ...(enStock ? { enStock } : {}), ...apportDuRun(def, r) })
+  // A Triage run: whether correcting it now would hand the mail to the new
+  // category's agent (never for an old mail), so no dialog promises a
+  // hand-over that will not happen.
+  const triage = def.slug === TRIAGE_SLUG ? { correctionTransmet: correctionTransmet(r) } : {}
+  res.json({ ...r, ...(enStock ? { enStock } : {}), ...apportDuRun(def, r), ...triage })
 })
 
 routes.get('/:slug/runs/:id/fichiers/:n', async (req, res) => {
@@ -830,8 +834,9 @@ async function correcteurTriage(req: Request, res: Response): Promise<number | n
 }
 
 /** Correct a run's categories (pilot or `corriger_triage`). The labels
- *  move, a new category's agent gets the mail; the answer lists what an
- *  agent already did for a category now removed (never undone). */
+ *  move, a new category's agent gets the mail unless the mail is old
+ *  (`correctionTransmet`); the answer lists what an agent already did for a
+ *  category now removed (never undone). */
 routes.put('/:slug/runs/:id/categories', async (req, res) => {
   const uid = await correcteurTriage(req, res)
   if (uid === null) return

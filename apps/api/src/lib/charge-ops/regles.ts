@@ -6,17 +6,20 @@
 //     app and screen);
 //   - saisie_agent points → Tricobot's `activite_jour` rows.
 //
-// ⚠️ A mail row keeps NO content: no subject, no address, no body. The header
-// is read to decide three booleans, then dropped.
+// ⚠️ Of a mail, the row keeps three booleans, its subject and its
+// correspondent (Vincent 2026-12-05: a click on a chart part lists the mails it
+// counts), the last two for one year only. NEVER the body, a snippet nor an
+// attachment: the header is all that is ever read.
 
 import type { EnteteMessage } from '../agents/superviseur/boites.js'
 import { estInterne, estNoReply } from '../agents/superviseur/reponses.js'
 import { partiesParis } from '../pointage-etat.js'
+import { CONSERVATION_TEXTE_JOURS } from './boites.js'
 
 // ── Mails ────────────────────────────────────────────────
 
 /** What the rules read of a header. */
-export type EnteteUtile = Pick<EnteteMessage, 'boite' | 'id' | 'threadId' | 'de' | 'a' | 'cc' | 'date' | 'envoye' | 'archive' | 'automatique'>
+export type EnteteUtile = Pick<EnteteMessage, 'boite' | 'id' | 'threadId' | 'de' | 'deNom' | 'a' | 'cc' | 'sujet' | 'date' | 'envoye' | 'archive' | 'automatique'>
 
 export interface LigneMail {
   boite: string
@@ -28,6 +31,34 @@ export interface LigneMail {
   interne: boolean
   archive: boolean
   archiveLe: Date | null
+  /** The subject, '' when the mail has none; null past the retention. */
+  objet: string | null
+  /** Who wrote it (received) or whom it went to (sent); null past the retention. */
+  correspondant: string | null
+}
+
+export const OBJET_MAX = 300
+export const CORRESPONDANT_MAX = 200
+
+const couper = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s)
+
+/** One display string for the other side of a mail. Received: « Name <address> »,
+ *  the address alone without a name. Sent: the first recipient's address, then
+ *  « + N » for the others (To and Cc, the list `interne` is decided on). */
+export function correspondantDe(e: Pick<EnteteUtile, 'envoye' | 'de' | 'deNom' | 'a' | 'cc'>): string {
+  if (e.envoye) {
+    const tous = [...e.a, ...e.cc]
+    if (!tous.length) return ''
+    return couper(tous.length > 1 ? `${tous[0]} + ${tous.length - 1}` : tous[0], CORRESPONDANT_MAX)
+  }
+  const nom = e.deNom.replace(/\s+/g, ' ').trim()
+  if (!e.de) return couper(nom, CORRESPONDANT_MAX)
+  return couper(nom && nom.toLowerCase() !== e.de ? `${nom} <${e.de}>` : e.de, CORRESPONDANT_MAX)
+}
+
+/** Is a mail of that date still within the retention of its subject and correspondent? */
+export function texteConserve(leMs: number, maintenantMs: number): boolean {
+  return leMs >= maintenantMs - CONSERVATION_TEXTE_JOURS * 86_400_000
 }
 
 /** A mail first seen already archived is dated by the pass only when it
@@ -37,8 +68,9 @@ export interface LigneMail {
 export const FRAICHEUR_ARCHIVE_MS = 2 * 3_600_000
 
 /** One header → one `mail_flux` row. `vuLe` = the time of the collector's pass,
- *  null for the reprise (which never dates an archive). */
-export function ligneMail(e: EnteteUtile, vuLe: Date | null): LigneMail {
+ *  null for the reprise (which never dates an archive). `maintenant` decides
+ *  whether the subject and the correspondent are still kept. */
+export function ligneMail(e: EnteteUtile, vuLe: Date | null, maintenant: Date = vuLe ?? new Date()): LigneMail {
   const sens = e.envoye ? 'envoye' : 'recu'
   const destinataires = [...e.a, ...e.cc]
   // The other side is ours: who wrote to us, or everyone we wrote to.
@@ -51,6 +83,7 @@ export function ligneMail(e: EnteteUtile, vuLe: Date | null): LigneMail {
   // ahead, 2026-12-05): a mail we hold cannot have arrived after the pass.
   const date = vuLe !== null && e.date > vuLe.getTime() ? vuLe.getTime() : e.date
   const frais = vuLe !== null && date >= vuLe.getTime() - FRAICHEUR_ARCHIVE_MS
+  const garde = texteConserve(date, maintenant.getTime())
   return {
     boite: e.boite,
     gmailId: e.id,
@@ -61,6 +94,8 @@ export function ligneMail(e: EnteteUtile, vuLe: Date | null): LigneMail {
     interne,
     archive,
     archiveLe: archive && frais ? vuLe : null,
+    objet: garde ? couper(e.sujet.replace(/\s+/g, ' ').trim(), OBJET_MAX) : null,
+    correspondant: garde ? correspondantDe(e) : null,
   }
 }
 

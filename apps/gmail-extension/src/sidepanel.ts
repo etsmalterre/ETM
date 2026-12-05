@@ -247,7 +247,7 @@ function saveTriage(t: Triage, form: Extract<Form, { kind: 'triage' }>): void {
       .filter(c => !t.categories.includes(c))
       .map(c => state.conv?.categories.find(x => x.cle === c))
       .filter(c => c?.agent)
-    if (relais.length > 0 && t.mode === 'actif') parts.push('Le mail est transmis à l’agent concerné : rouvrez le panneau dans une minute.')
+    if (relais.length > 0 && (t.correctionTransmet ?? t.mode === 'actif')) parts.push('Le mail est transmis à l’agent concerné : rouvrez le panneau dans une minute.')
     const deja = res?.dejaTraites ?? []
     if (deja.length > 0) parts.push(`Déjà traité par ${deja.map(d => d.nom).join(', ')} : ce qui a été fait n’est pas annulé.`)
     return parts.join(' ')

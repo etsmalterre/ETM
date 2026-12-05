@@ -4,11 +4,12 @@
 // ⚠️ READ-ONLY on Gmail, always: the Superviseur's client (scope
 // gmail.readonly, lib/agents/superviseur/boites.ts), never the gmail.modify
 // client of lib/gmail-reader.ts. Headers only (format `metadata`): a body is
-// never fetched, and of the headers only three booleans are stored.
+// never fetched. Of the headers, three booleans are stored and, for one year,
+// the subject and the correspondent (the list behind a chart part).
 
 import { boiteErreur, lireEntete, listerMessages, type EnteteMessage } from '../agents/superviseur/boites.js'
 import { mpsPg } from '../mps-pg.js'
-import { BOITE_PARTAGEE, BOITES_CHARGE } from './boites.js'
+import { BOITE_PARTAGEE, BOITES_CHARGE, CONSERVATION_TEXTE_JOURS } from './boites.js'
 import { heureArchive, ligneMail, type LigneMail } from './regles.js'
 
 /** A list that reaches this many ids is taken as cut: nothing is concluded from it. */
@@ -74,7 +75,9 @@ async function idsConnus(boite: string, ids: readonly string[]): Promise<Set<str
   const sql = mpsPg()
   const connus = new Set<string>()
   for (const lot of lots(ids, 5000)) {
-    const rows = await sql<{ gmail_id: string }[]>`SELECT gmail_id FROM mail_flux WHERE boite = ${boite} AND gmail_id = ANY(${lot as string[]})`
+    // `lu`: a row a mark created (envois.ts, marquerTraiteParTricobot) holds
+    // nothing of the header yet, and is read like an unknown mail.
+    const rows = await sql<{ gmail_id: string }[]>`SELECT gmail_id FROM mail_flux WHERE boite = ${boite} AND lu AND gmail_id = ANY(${lot as string[]})`
     for (const r of rows) connus.add(r.gmail_id)
   }
   return connus
@@ -89,12 +92,14 @@ async function ecrireLignes(lignes: readonly LigneMail[]): Promise<void> {
     const rows = lot.map((l) => ({
       boite: l.boite, gmail_id: l.gmailId, thread_id: l.threadId, le: l.le, sens: l.sens,
       automatique: l.automatique, interne: l.interne, archive: l.archive, archive_le: l.archiveLe,
+      objet: l.objet, correspondant: l.correspondant, lu: true,
     }))
     await sql`
-      INSERT INTO mail_flux ${sql(rows, 'boite', 'gmail_id', 'thread_id', 'le', 'sens', 'automatique', 'interne', 'archive', 'archive_le')}
+      INSERT INTO mail_flux ${sql(rows, 'boite', 'gmail_id', 'thread_id', 'le', 'sens', 'automatique', 'interne', 'archive', 'archive_le', 'objet', 'correspondant', 'lu')}
       ON CONFLICT (boite, gmail_id) DO UPDATE SET
         thread_id = EXCLUDED.thread_id, le = EXCLUDED.le, sens = EXCLUDED.sens,
-        automatique = EXCLUDED.automatique, interne = EXCLUDED.interne`
+        automatique = EXCLUDED.automatique, interne = EXCLUDED.interne,
+        objet = EXCLUDED.objet, correspondant = EXCLUDED.correspondant, lu = true`
   }
 }
 
@@ -210,6 +215,16 @@ export async function marquerTraiteParTricobot(boite: string, gmailId: string): 
     console.error('[charge-ops] marquerTraiteParTricobot failed:', err instanceof Error ? err.message : err)
     return false
   }
+}
+
+/** Clears the subject and the correspondent of the mails past their retention
+ *  (one year, like the journal). The rows and what they count stay. Returns
+ *  how many mails were cleared. */
+export async function purgerTextes(): Promise<number> {
+  const r = await mpsPg()`
+    UPDATE mail_flux SET objet = NULL, correspondant = NULL
+    WHERE le < now() - make_interval(days => ${CONSERVATION_TEXTE_JOURS}) AND (objet IS NOT NULL OR correspondant IS NOT NULL)`
+  return r.count
 }
 
 /** Where to resume a mailbox: its latest stored mail, or null when none is

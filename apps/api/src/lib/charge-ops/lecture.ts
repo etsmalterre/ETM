@@ -2,16 +2,20 @@
 // the accounts of the left list, the rows behind the mail series and the write
 // series, and each source's first day. The series themselves are pure (series.ts).
 //
-// ⚠️ Nothing read here leaves with a Gmail id nor an address other than a
-// followed mailbox's own: the Gmail id only joins a mail to its Triage run.
+// ⚠️ The series leave with counts only. The list behind a chart part
+// (lireMailsListe, Vincent 2026-12-05) leaves with a date, a correspondent and
+// a subject, never a body, and on the shared mailbox the id of the mail's
+// Triage run (the console opens that run to correct the triage; the body is
+// read live by the Triage's own route, never stored). Nothing leaves with a
+// Gmail id: it only joins a mail to its Triage run and to its thread.
 
-import { lireRuns } from '../agents/store.js'
-import { CATEGORIES, normaliserCategories } from '../agents/triage/categories.js'
+import { lireRuns, type AgentRun } from '../agents/store.js'
+import { CATEGORIES, normaliserCategories, triageCorrige } from '../agents/triage/categories.js'
 import { TRIAGE_SLUG } from '../agents/triage/constantes.js'
 import { mpsPg } from '../mps-pg.js'
 import { BOITE_PARTAGEE, BOITES_CHARGE } from './boites.js'
 import { ID_TRICOBOT, jourDe } from './regles.js'
-import { SANS_TRIAGE, type ActiviteSerie, type MailSerie } from './series.js'
+import { SANS_TRIAGE, type ActiviteSerie, type Expediteur, type MailSerie } from './series.js'
 
 /** One mount's perimeter: an app's writes, and the mailboxes followed for it. */
 export interface ChargeOpsScope {
@@ -25,18 +29,18 @@ export const CHARGE_OPS_ETM: ChargeOpsScope = { app: 'etm', boites: BOITES_CHARG
 // ── Accounts ─────────────────────────────────────────────
 
 export const CLE_EQUIPE = 'equipe'
-export const CLE_PARTAGEE = 'partagee'
 export const CLE_TRICOBOT = 'tricobot'
 /** A write of an account that is not a person (a station, a device). */
 export const CLE_AUTRES = 'autres'
 export const clePersonne = (id: number) => `u${id}`
 
 export interface Compte {
-  /** `equipe`, `partagee`, `u<idutilisateur>` or `tricobot`: the `compte` of the series routes. */
+  /** `equipe`, `u<idutilisateur>` or `tricobot`: the `compte` of the series routes. */
   cle: string
-  type: 'equipe' | 'boite' | 'personne' | 'tricobot'
+  type: 'equipe' | 'personne' | 'tricobot'
   nom: string
-  /** The followed mailbox this entry reads (its own address), null without one. */
+  /** The followed mailbox this entry reads: the shared one for the team, a
+   *  person's own address, null without one. */
   boite: string | null
   /** The mail series has data. */
   mails: boolean
@@ -68,9 +72,11 @@ async function personnes(scope: ChargeOpsScope): Promise<Personne[]> {
     .sort((a, b) => a.nom.localeCompare(b.nom, 'fr') || a.id - b.id)
 }
 
-/** The left list, in its order: the whole team, the shared mailbox, each
- *  person (by name), Tricobot. Each entry says what it has, so the screen only
- *  shows the tabs with data. */
+/** The left list, in its order: the whole team, each person (by name),
+ *  Tricobot. The team entry carries the shared mailbox beside everyone's writes
+ *  (one card for both, decision Vincent 2026-12-05): the shared mailbox has no
+ *  entry of its own. Each entry says what it has, so the screen only shows the
+ *  tabs with data. */
 export async function listerComptes(scope: ChargeOpsScope): Promise<Compte[]> {
   const sql = mpsPg()
   const [gens, avecMails, avecEcritures] = await Promise.all([
@@ -81,10 +87,9 @@ export async function listerComptes(scope: ChargeOpsScope): Promise<Compte[]> {
   const boites = new Set(avecMails.map((r) => r.boite))
   const ecrivent = new Set(avecEcritures.map((r) => Number(r.id)))
   return [
-    { cle: CLE_EQUIPE, type: 'equipe', nom: 'Toute l’équipe', boite: null, mails: false, ecritures: ecrivent.size > 0 },
     {
-      cle: CLE_PARTAGEE, type: 'boite', nom: scope.boitePartagee.split('@')[0] + '@', boite: scope.boitePartagee,
-      mails: boites.has(scope.boitePartagee), ecritures: false,
+      cle: CLE_EQUIPE, type: 'equipe', nom: 'Toute l’équipe', boite: scope.boitePartagee,
+      mails: boites.has(scope.boitePartagee), ecritures: ecrivent.size > 0,
     },
     ...gens.map((p): Compte => ({
       cle: clePersonne(p.id), type: 'personne', nom: p.nom, boite: p.email,
@@ -113,9 +118,26 @@ interface LigneMailFlux {
   archive_jour: string | null
   traite_par: string | null
   prepare_par_tricobot: boolean
+  envoye_par: string | null
 }
 
-const versSerie = (r: LigneMailFlux, categories: Map<string, string[]> | null): MailSerie => ({
+/** Unmarked = a person: only the code that sends without one marks its mails. */
+const expediteurDe = (v: string | null): Expediteur => (v === 'tricobot' || v === 'application' ? v : 'personne')
+
+/** The categories of a sent mail: those of the latest triaged received mail of
+ *  its thread dated before it (`recus`, latest first). */
+function categoriesDuFil(recus: readonly string[] | undefined, categories: Map<string, string[]> | null): string[] | null {
+  if (!recus || !categories) return null
+  for (const id of recus) {
+    const c = categories.get(id)
+    if (c) return c
+  }
+  return null
+}
+
+/** `fils` = for each sent mail, the received mails of its thread dated before
+ *  it, latest first (absent = none: a new thread). */
+const versSerie = (r: LigneMailFlux, categories: Map<string, string[]> | null, fils: Map<string, string[]> | null): MailSerie => ({
   jour: r.jour,
   leMs: r.le.getTime(),
   sens: r.sens,
@@ -126,12 +148,17 @@ const versSerie = (r: LigneMailFlux, categories: Map<string, string[]> | null): 
   archiveJour: r.archive_jour,
   traitePar: r.traite_par,
   prepareParTricobot: r.prepare_par_tricobot,
-  categories: categories?.get(r.gmail_id) ?? null,
+  categories: r.sens === 'envoye' ? categoriesDuFil(fils?.get(r.gmail_id), categories) : categories?.get(r.gmail_id) ?? null,
+  reponse: r.sens === 'envoye' && (fils?.has(r.gmail_id) ?? false),
+  envoyePar: expediteurDe(r.envoye_par),
 })
 
 export interface CategoriesTriage {
   /** Gmail id → the categories that stand on the mail (a person's correction included). */
   parMail: Map<string, string[]>
+  /** Gmail id → the run those categories come from, and whether a person
+   *  corrected it (`triageCorrige`, as Agents IA › Exécutions marks it). */
+  runs: Map<string, { id: string; corrige: boolean }>
   /** Paris day of the Triage's first run, null when it has none. */
   depuis: string | null
 }
@@ -141,17 +168,24 @@ export interface CategoriesTriage {
  *  second classification: `resultat.categories` is what stands, the model's or
  *  a person's correction. A mail triaged twice keeps its latest run. */
 export async function categoriesTriage(): Promise<CategoriesTriage> {
+  return indexerTriage(await lireRuns(TRIAGE_SLUG))
+}
+
+/** Pure (tests): the runs, oldest first, as the series and the list read them. */
+export function indexerTriage(runs: readonly Pick<AgentRun, 'id' | 'message' | 'resultat' | 'createdAt' | 'evaluation'>[]): CategoriesTriage {
   const parMail = new Map<string, string[]>()
+  const parRun = new Map<string, { id: string; corrige: boolean }>()
   let premier: string | null = null
-  for (const r of await lireRuns(TRIAGE_SLUG)) {
+  for (const r of runs) {
     const id = r.message?.id
     const cats = (r.resultat as { categories?: unknown } | undefined)?.categories
     // A triage that failed has a mail but no category: that mail has no run.
     if (!id || !Array.isArray(cats)) continue
     parMail.set(id, normaliserCategories(cats))
+    parRun.set(id, { id: r.id, corrige: triageCorrige(r) })
     if (premier === null || r.createdAt < premier) premier = r.createdAt
   }
-  return { parMail, depuis: premier ? jourDe(Date.parse(premier)) : null }
+  return { parMail, runs: parRun, depuis: premier ? jourDe(Date.parse(premier)) : null }
 }
 
 /** The legend of the category series, in the catalog's order, « no run » last. */
@@ -160,6 +194,18 @@ export const LEGENDE_CATEGORIES: ReadonlyArray<{ cle: string; libelle: string }>
   { cle: SANS_TRIAGE, libelle: 'Non trié' },
 ]
 
+/** A mail of the list behind a chart part: the series' row, with the two
+ *  texts kept for it (null = not read yet, or past their year). */
+export interface MailListe extends MailSerie {
+  objet: string | null
+  correspondant: string | null
+  /** A received mail of the shared mailbox: the Triage run that classified it,
+   *  null without one (and for every sent mail, every personal mailbox). */
+  runId: string | null
+  /** A person corrected that run. */
+  corrige: boolean
+}
+
 export interface LectureMails {
   mails: MailSerie[]
   suivis: MailSerie[]
@@ -167,6 +213,56 @@ export interface LectureMails {
   mailsDepuis: string | null
   /** First Paris day an archive of this mailbox was dated. */
   archivesDepuis: string | null
+  /** First day the sender of a sent mail is known (`charge_ops_repere`). */
+  expediteursDepuis: string | null
+}
+
+const COLONNES = `
+  gmail_id, to_char(le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour, le, sens, automatique, interne, archive, archive_le,
+  to_char(archive_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS archive_jour, traite_par, prepare_par_tricobot, envoye_par`
+
+/** For each sent mail of [de, a[, the received mails of its thread dated before
+ *  it, latest first. Only ids: they join a sent mail to a Triage run, and stay here. */
+async function filsDesEnvoyes(boite: string, de: Date, a: Date): Promise<Map<string, string[]>> {
+  const paires = await mpsPg()<{ envoye: string; recu: string }[]>`
+    SELECT e.gmail_id AS envoye, r.gmail_id AS recu
+    FROM mail_flux e
+    JOIN mail_flux r ON r.boite = e.boite AND r.thread_id = e.thread_id AND r.sens = 'recu' AND r.le < e.le
+    WHERE e.boite = ${boite} AND e.sens = 'envoye' AND e.le >= ${de} AND e.le < ${a} AND e.thread_id <> ''
+    ORDER BY r.le DESC, r.gmail_id`
+  const fils = new Map<string, string[]>()
+  for (const p of paires) {
+    const xs = fils.get(p.envoye)
+    if (xs) xs.push(p.recu)
+    else fils.set(p.envoye, [p.recu])
+  }
+  return fils
+}
+
+/** The mails of one mailbox over [deMs, aMs[ with their subject and their
+ *  correspondent, classified exactly as the series read them (same columns,
+ *  same threads): the list behind a chart part. */
+export async function lireMailsListe(boite: string, deMs: number, aMs: number, triage: CategoriesTriage | null): Promise<MailListe[]> {
+  const sql = mpsPg()
+  const de = new Date(deMs)
+  const a = new Date(aMs)
+  const [mails, fils] = await Promise.all([
+    sql<(LigneMailFlux & { objet: string | null; correspondant: string | null })[]>`
+      SELECT ${sql.unsafe(COLONNES)}, objet, correspondant FROM mail_flux WHERE boite = ${boite} AND le >= ${de} AND le < ${a}`,
+    filsDesEnvoyes(boite, de, a),
+  ])
+  return mails.map((r) => {
+    // A sent mail borrows its thread's categories: it has no run of its own.
+    const run = r.sens === 'recu' ? triage?.runs.get(r.gmail_id) : undefined
+    return { ...versSerie(r, triage?.parMail ?? null, fils), objet: r.objet, correspondant: r.correspondant, runId: run?.id ?? null, corrige: run?.corrige ?? false }
+  })
+}
+
+/** First day the sender of a sent mail is known (`charge_ops_repere`, written
+ *  by migration 0101), null when nothing says. */
+export async function expediteursDepuis(): Promise<string | null> {
+  const [r] = await mpsPg()<{ jour: string }[]>`SELECT to_char(jour, 'YYYY-MM-DD') AS jour FROM charge_ops_repere WHERE cle = 'expediteurs'`
+  return r?.jour ?? null
 }
 
 /** The rows of one mailbox behind a mail series over [deMs, aMs[. */
@@ -174,10 +270,8 @@ export async function lireMails(boite: string, deMs: number, aMs: number, catego
   const sql = mpsPg()
   const de = new Date(deMs)
   const a = new Date(aMs)
-  const colonnes = sql`
-    gmail_id, to_char(le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour, le, sens, automatique, interne, archive, archive_le,
-    to_char(archive_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS archive_jour, traite_par, prepare_par_tricobot`
-  const [mails, suivis, [bornes]] = await Promise.all([
+  const colonnes = sql.unsafe(COLONNES)
+  const [mails, suivis, [bornes], fils, depuis] = await Promise.all([
     sql<LigneMailFlux[]>`SELECT ${colonnes} FROM mail_flux WHERE boite = ${boite} AND le >= ${de} AND le < ${a}`,
     // Received before the end, and still in the inbox or out of it since the start.
     sql<LigneMailFlux[]>`
@@ -187,12 +281,15 @@ export async function lireMails(boite: string, deMs: number, aMs: number, catego
       SELECT to_char(min(le) AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS mails,
              to_char(min(archive_le) AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS archives
       FROM mail_flux WHERE boite = ${boite}`,
+    filsDesEnvoyes(boite, de, a),
+    expediteursDepuis(),
   ])
   return {
-    mails: mails.map((r) => versSerie(r, categories)),
-    suivis: suivis.map((r) => versSerie(r, null)),
+    mails: mails.map((r) => versSerie(r, categories, fils)),
+    suivis: suivis.map((r) => versSerie(r, null, null)),
     mailsDepuis: bornes?.mails ?? null,
     archivesDepuis: bornes?.archives ?? null,
+    expediteursDepuis: depuis,
   }
 }
 
