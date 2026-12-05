@@ -14,9 +14,11 @@
 // lots' and orders' history scripts still read the table.
 // ⚠️ Recording people's work is a monitoring device: the people concerned are
 // informed (Code du travail L1222-4) — keep the scope to what is written here,
-// and the purge (one year) running. ⚠️ That agent ran the purge at each report:
-// since its removal NOTHING calls `purgerJournal` (first rows are a year old on
-// 2027-10-06).
+// and the purge (one year) running. That agent ran the purge at each report;
+// since 2026-12-05 the automate « Charge opérationnelle » runs it every night,
+// AFTER aggregating the day's totals into `activite_jour`
+// (lib/charge-ops/activite.ts agregerPuisPurger): the totals per day, account
+// and screen outlive the purge, the rows themselves do not.
 //
 // Never blocks nor fails a request: the insert runs after the answer is sent,
 // and a database error is logged at most once a minute.

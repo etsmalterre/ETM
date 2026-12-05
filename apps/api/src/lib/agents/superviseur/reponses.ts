@@ -25,7 +25,7 @@ export const DOMAINES_GENERIQUES: ReadonlySet<string> = new Set([
 
 export const domaine = (email: string) => email.slice(email.lastIndexOf('@') + 1).toLowerCase()
 export const estInterne = (email: string) => DOMAINES_INTERNES.includes(domaine(email))
-const estNoReply = (email: string) => /^(no-?reply|ne-?pas-?repondre|donotreply|mailer-daemon|postmaster|notification)/i.test(email)
+export const estNoReply = (email: string) => /^(no-?reply|ne-?pas-?repondre|donotreply|mailer-daemon|postmaster|notification)/i.test(email)
 
 export interface ClientConnu {
   idClient: number

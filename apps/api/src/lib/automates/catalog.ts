@@ -9,6 +9,7 @@ import { declarerEtatInitial, type AutomateMode, type AutomateState, type Automa
 import * as videosurveillance from './videosurveillance/videosurveillance.js'
 import * as rapportsPointage from './rapports-pointage/rapports-pointage.js'
 import * as tachesRouges from './taches-rouges/taches-rouges.js'
+import * as chargeOps from './charge-ops/charge-ops.js'
 import { deLApp, type AppIa } from '../agents/app-scope.js'
 import { abonnementRapport } from '../rapports-pointage-envoi.js'
 import type { AbonnementAutomate } from './abonnement.js'
@@ -167,6 +168,38 @@ export const AUTOMATES: readonly AutomateDef[] = [
     executer: tachesRouges.executer,
     // Writes only its own register: live in production from the deploy; never on a dev or worktree
     // API (its scheduler is off anyway, the feed keeps the register fresh there).
+    etatInitial: () => ({ mode: process.env.NODE_ENV === 'production' ? 'actif' : 'essai' }),
+  },
+  {
+    slug: chargeOps.SLUG,
+    nom: 'Charge opérationnelle',
+    description:
+      'Relève chaque heure le flux de mails de quatre boîtes (contact@, Isabelle, Laetitia, Nico) et chaque nuit les écritures faites dans les applications, par compte et par écran. C’est ce qui alimente la section « Charge opérationnelle » de la console, pour voir sur le long terme si les agents font bouger les courbes.',
+    version: chargeOps.VERSION,
+    versions: chargeOps.VERSIONS,
+    declenchement: { type: 'releve', intervalleMs: 60 * 60_000 },
+    declencheur:
+      'Toutes les heures : les nouveaux mails de chaque boîte, puis ce qui est sorti de la boîte de réception. Une fois par jour, au premier passage après minuit : les écritures de la veille, puis la purge du journal d’activité.',
+    lit: [
+      'Les en-têtes des mails reçus et envoyés de chaque boîte, en lecture seule : la date, le sens, si une machine l’a écrit, si l’autre partie est de la maison. Jamais le texte d’un mail.',
+      'La liste des mails encore en boîte de réception : un mail traité est archivé, donc un mail qui en est sorti est compté comme traité, à l’heure du passage.',
+      'Le journal d’activité des applications (les écritures de chaque compte) et les points de Tricobot.',
+    ],
+    ecritures: [
+      'Son propre relevé : une ligne par mail, sans objet, sans adresse et sans texte ; et les totaux d’écritures par jour, par compte, par application et par écran.',
+      'Efface du journal d’activité les lignes de plus d’un an, une fois leurs totaux gardés.',
+      'Jamais une boîte mail : rien n’y est modifié, libellé ni archivé.',
+    ],
+    abstention:
+      'Une boîte qui ne peut pas être lue garde ce qui était relevé, les autres sont relevées quand même. Après un arrêt, chaque boîte reprend à son dernier mail relevé ; un mail archivé pendant l’arrêt est compté comme traité sans heure. La purge du journal n’a lieu que si les totaux de la nuit ont été écrits.',
+    modes: {
+      off: 'Ne relève rien. Les mails restent dans Gmail et seront relevés à la reprise, mais les heures d’archivage de la période sont perdues.',
+      essai: 'Lit les boîtes et compte ce qu’il relèverait, n’écrit rien et ne purge rien.',
+      actif: 'Relève chaque heure et écrit son relevé.',
+    },
+    executer: chargeOps.executer,
+    // Writes only its own tables: live in production from the deploy; never on a dev or worktree
+    // API (its scheduler is off, and a dev API has no access to the mailboxes).
     etatInitial: () => ({ mode: process.env.NODE_ENV === 'production' ? 'actif' : 'essai' }),
   },
 ]

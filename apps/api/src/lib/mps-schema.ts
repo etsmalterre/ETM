@@ -2647,6 +2647,72 @@ ${grantApi('SELECT, INSERT', 'envoi_relance')}
 ${grantApi('USAGE, SELECT', 'SEQUENCE envoi_relance_id_seq')}
 `,
   },
+  {
+    // Console › « Charge opérationnelle » (Vincent 2026-12-05, plan
+    // ~/.claude/plans/charge-operationnelle.md, lib/charge-ops/): the mail flow
+    // of four mailboxes and each account's writes in the apps, kept over the
+    // long term to see whether the AI agents move the curves.
+    //   - mail_flux: one row per mail, written by the hourly collector.
+    //     ⚠️ NO content on purpose: no subject, no address, no body. The screen
+    //     counts, it never reads; that keeps the device inside what the people
+    //     were told. Never add such a column.
+    //     `interne`: the other side is ours (a received mail's sender; a sent
+    //     mail whose every recipient is internal). `archive`: a received mail
+    //     that left the inbox (company rule 2026-10-07: handled = archived,
+    //     never deleted). `archive_le`: the pass that saw it leave, to the hour;
+    //     NULL on an archived mail = archived before we first saw it (the
+    //     reprise), its handling time is unknown. `traite_par`: 'tricobot' when
+    //     he handled AND archived the mail himself, said by him since Gmail
+    //     does not know who archives (marquerTraiteParTricobot). Categories are
+    //     not copied: read from the Triage runs by Gmail id.
+    //   - mail_releve: when each mailbox's inbox was last compared. An archive
+    //     is dated by a pass only when the previous one is recent enough for
+    //     « left the inbox at that hour » to be true (after an outage it is not).
+    //   - activite_jour: write totals per Paris day, account, app and screen,
+    //     aggregated from journal_activite so the curve outlives the journal's
+    //     one-year purge. idutilisateur 0 = Tricobot, counted from saisie_agent
+    //     (`ecritures` = points written alone, `propositions` = points prepared
+    //     for a person). `gestes` = clicks (writes of one account less than 2 s
+    //     apart are one), `refus` = writes answered 4xx / 5xx.
+    name: '0100_charge_ops',
+    sql: `
+CREATE TABLE mail_flux (
+  boite text NOT NULL,
+  gmail_id text NOT NULL,
+  thread_id text NOT NULL DEFAULT '',
+  le timestamptz NOT NULL,
+  sens text NOT NULL CHECK (sens IN ('recu', 'envoye')),
+  automatique boolean NOT NULL DEFAULT false,
+  interne boolean NOT NULL DEFAULT false,
+  archive boolean NOT NULL DEFAULT false,
+  archive_le timestamptz,
+  traite_par text CHECK (traite_par IN ('tricobot')),
+  prepare_par_tricobot boolean NOT NULL DEFAULT false,
+  releve_le timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (boite, gmail_id)
+);
+CREATE INDEX mail_flux_boite_le ON mail_flux (boite, le);
+CREATE INDEX mail_flux_en_attente ON mail_flux (boite) WHERE sens = 'recu' AND NOT archive;
+CREATE TABLE mail_releve (
+  boite text PRIMARY KEY,
+  archives_le timestamptz NOT NULL
+);
+CREATE TABLE activite_jour (
+  jour date NOT NULL,
+  idutilisateur bigint NOT NULL,
+  app text NOT NULL,
+  ecran text NOT NULL,
+  ecritures integer NOT NULL DEFAULT 0,
+  gestes integer NOT NULL DEFAULT 0,
+  refus integer NOT NULL DEFAULT 0,
+  propositions integer NOT NULL DEFAULT 0,
+  PRIMARY KEY (jour, idutilisateur, app, ecran)
+);
+${grantApi('SELECT, INSERT, UPDATE', 'mail_flux')}
+${grantApi('SELECT, INSERT, UPDATE', 'mail_releve')}
+${grantApi('SELECT, INSERT, DELETE', 'activite_jour')}
+`,
+  },
 ]
 
 export interface MigrationStatus {

@@ -78,6 +78,8 @@ import { demarrerAgents, enregistrerTaches } from './lib/agents/scheduler.js'
 import { journaliserActivite } from './lib/journal-activite.js'
 import { oublierApresEcriture } from './lib/taches/releve.js'
 import { createAutomatesRouter } from './routes/automates.js'
+import { createChargeOpsRouter } from './routes/charge-ops.js'
+import { CHARGE_OPS_ETM } from './lib/charge-ops/lecture.js'
 import { AGENTS_IA_ETM, AGENTS_IA_EXPE, AGENTS_IA_TRM } from './lib/agents/app-scope.js'
 import { tachesAutomates } from './lib/automates/execution.js'
 import { abonnementsRouter } from './routes/abonnements.js'
@@ -295,6 +297,10 @@ enregistrerTaches(tachesAutomates())
 app.use('/api/automates', exigerConsole(), createAutomatesRouter(AGENTS_IA_ETM))
 app.use('/api/automates-trm', exigerConsole(), createAutomatesRouter(AGENTS_IA_TRM))
 app.use('/api/automates-expe', exigerConsole(), createAutomatesRouter(AGENTS_IA_EXPE))
+// Console › « Charge opérationnelle » (read-only, membership alone): the mail flow of the
+// followed mailboxes and each account's writes over the long term, lib/charge-ops/.
+// One route set per app; ETM only today.
+app.use('/api/charge-ops', exigerConsole(), createChargeOpsRouter(CHARGE_OPS_ETM))
 // RH (Console Administration, then its Écrans grant): lib/rh-acces.ts, PostgreSQL `rh`.
 app.use('/api/rh', exigerConsole(), rhRouter)
 // The website (etsmalterre.fr customer space + QR sample page) — replaces the
