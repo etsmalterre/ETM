@@ -89,6 +89,7 @@ import { userProfilesRouter } from './routes/user-profiles.js'
 import { query, dbBackend, dbName } from './lib/hfsql-auto.js'
 import { attachUser } from './lib/auth.js'
 import { exigerConsole, POINTS_TABLEAU_DE_BORD } from './lib/console-acces.js'
+import { inventaireRouter } from './routes/inventaire.js'
 import { exigerExpe } from './lib/expe-acces.js'
 import { expeRouter } from './routes/expe.js'
 import { closeConnection } from './lib/hfsql-auto.js'
@@ -303,6 +304,8 @@ app.use('/api/automates-expe', exigerConsole(), createAutomatesRouter(AGENTS_IA_
 app.use('/api/charge-ops', exigerConsole(), createChargeOpsRouter(CHARGE_OPS_ETM))
 // RH (Console Administration, then its Écrans grant): lib/rh-acces.ts, PostgreSQL `rh`.
 app.use('/api/rh', exigerConsole(), rhRouter)
+// Console Administration › Inventaire: the yearly stock inventory (ETS Malterre).
+app.use('/api/inventaire', exigerConsole(), inventaireRouter)
 // The website (etsmalterre.fr customer space + QR sample page) — replaces the
 // WinDev webservice MPS_WS. PUBLIC through Caddy (alpha.etsmalterre.com →
 // /api/site/*): read-only documents + the catalogue-request form only.

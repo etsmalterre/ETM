@@ -2748,6 +2748,146 @@ ALTER TABLE mail_flux ADD COLUMN lu boolean NOT NULL DEFAULT false;
 UPDATE mail_flux SET lu = true;
 `,
   },
+  {
+    // Console Administration › Inventaire (2026-12-05): the yearly stock
+    // inventory of ETS Malterre, as WinDev printed it every December. The
+    // valuation (lib/valorisation-stock.ts) reads current-state columns and
+    // cannot be replayed, so an arrêté FREEZES what it valued
+    // (lib/inventaire-arrete.ts):
+    //   - inventaire_arrete: one per company and date. `source` 'windev' = a
+    //     closing WinDev printed (no lines: only its PDFs and its totals, read
+    //     from the prints), 'console' = made from the console, with who and when.
+    //   - inventaire_arrete_etat: the four états of an arrêté (fil, tm_dispo,
+    //     tm_en_cours, fini) and their totals. The FIGURES stay by four.
+    //   - inventaire_arrete_ligne: the frozen lines, `ordre` = print order
+    //     within the état. Amounts in double precision, unrounded: the totals
+    //     are their sum.
+    //   - inventaire_arrete_document: the PDFs of an arrêté in `ged`. The
+    //     DOCUMENTS are three (Vincent, 2026-12-05): fil, tm, fini. A console
+    //     arrêté files ONE tombé de métier PDF, under the new type_doc 34
+    //     « inventaire tm »; a WinDev closing has two (`ordre` 0 = disponible,
+    //     1 = en ennoblissement, types 10 and 11), served one after the other.
+    // The four WinDev closings are backfilled here, their documents found by
+    // NAME; the two reprints of 05/01/2023 are left alone. `inventaire_compta`
+    // is not touched: its rows stay what variation-stock.ts reads.
+    // ONE inventory per year and per company (Vincent, 2026-12-05): the unique
+    // index on the year is the rule, and what settles two clicks at once.
+    //   - inventaire_arrete_ligne.controle: the facts the inventory's checks
+    //     read beyond the printed line (valorisation-stock.ts ControleLigne).
+    //   - inventaire_verification: a problem marked « vérifié », by STOCK ITEM
+    //     (stock_fil / stock_ecru / stock_fini id) + nature, never by line: it
+    //     survives a regeneration and the years.
+    // type_doc 34: a plain INSERT on the primary key, so the migration FAILS
+    // if the id is taken (the document types are numbers in the code: never a
+    // silent reuse); the identity is moved past it.
+    name: '0103_inventaire',
+    sql: `
+CREATE TABLE inventaire_arrete (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idsociete smallint NOT NULL DEFAULT 1,
+  date_arrete date NOT NULL,
+  source text NOT NULL CHECK (source IN ('windev', 'console')),
+  cree_le timestamptz,
+  cree_par_id bigint,
+  cree_par text
+);
+CREATE UNIQUE INDEX inventaire_arrete_annee ON inventaire_arrete (idsociete, (EXTRACT(YEAR FROM date_arrete)));
+CREATE TABLE inventaire_arrete_etat (
+  idarrete bigint NOT NULL REFERENCES inventaire_arrete (id) ON DELETE CASCADE,
+  type text NOT NULL CHECK (type IN ('fil', 'tm_dispo', 'tm_en_cours', 'fini')),
+  lignes integer NOT NULL DEFAULT 0,
+  incompletes integer NOT NULL DEFAULT 0,
+  poids double precision NOT NULL DEFAULT 0,
+  brut double precision NOT NULL DEFAULT 0,
+  net double precision NOT NULL DEFAULT 0,
+  PRIMARY KEY (idarrete, type)
+);
+CREATE TABLE inventaire_arrete_ligne (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idarrete bigint NOT NULL REFERENCES inventaire_arrete (id) ON DELETE CASCADE,
+  type text NOT NULL CHECK (type IN ('fil', 'tm_dispo', 'tm_en_cours', 'fini')),
+  ordre integer NOT NULL,
+  idobjet bigint NOT NULL DEFAULT 0,
+  idmagasin bigint NOT NULL DEFAULT 0,
+  magasin text NOT NULL DEFAULT '',
+  reference text NOT NULL DEFAULT '',
+  numero text NOT NULL DEFAULT '',
+  fournisseur text,
+  date_entree date,
+  poids double precision NOT NULL DEFAULT 0,
+  prix_kg double precision NOT NULL DEFAULT 0,
+  brut double precision NOT NULL DEFAULT 0,
+  tranche text NOT NULL DEFAULT '',
+  taux double precision NOT NULL DEFAULT 0,
+  net double precision NOT NULL DEFAULT 0,
+  incomplete boolean NOT NULL DEFAULT false,
+  controle jsonb NOT NULL DEFAULT '{}'
+);
+CREATE UNIQUE INDEX inventaire_arrete_ligne_ordre ON inventaire_arrete_ligne (idarrete, type, ordre);
+
+CREATE TABLE inventaire_arrete_document (
+  idarrete bigint NOT NULL REFERENCES inventaire_arrete (id) ON DELETE CASCADE,
+  doc text NOT NULL CHECK (doc IN ('fil', 'tm', 'fini')),
+  ordre smallint NOT NULL DEFAULT 0,
+  idged bigint NOT NULL,
+  PRIMARY KEY (idarrete, doc, ordre)
+);
+CREATE TABLE inventaire_verification (
+  idsociete smallint NOT NULL DEFAULT 1,
+  objet text NOT NULL CHECK (objet IN ('fil', 'ecru', 'fini')),
+  idobjet bigint NOT NULL,
+  nature text NOT NULL CHECK (nature IN ('cout_incomplet', 'poids_nul', 'date_manquante', 'coloris_introuvable')),
+  verifie_le timestamptz NOT NULL DEFAULT now(),
+  verifie_par_id bigint NOT NULL,
+  verifie_par text NOT NULL,
+  PRIMARY KEY (idsociete, objet, idobjet, nature)
+);
+INSERT INTO type_doc (idtype_doc, nom) VALUES (34, 'inventaire tm');
+SELECT setval(pg_get_serial_sequence('type_doc', 'idtype_doc'), (SELECT max(idtype_doc) FROM type_doc));
+
+WITH windev (date_arrete, type, poids, brut, net, idtype_doc, nom) AS (VALUES
+  ('2022-12-23', 'fil', 36094, 247801, 229309, 9, 'Inventaire_Fil_23122022'),
+  ('2022-12-23', 'tm_dispo', 24272, 170010, 135152, 10, 'Inventaire_tm_dispo_23122022'),
+  ('2022-12-23', 'tm_en_cours', 11953, 142739, 140393, 11, 'Inventaire_tm_en_cours_23122022'),
+  ('2022-12-23', 'fini', 30421, 402685, 334575, 12, 'Inventaire_fini_23122022'),
+  ('2023-12-22', 'fil', 32626, 205967, 151597, 9, 'Inventaire_Fil_22122023'),
+  ('2023-12-22', 'tm_dispo', 11894, 103947, 83599, 10, 'Inventaire_tm_dispo_22122023'),
+  ('2023-12-22', 'tm_en_cours', 5445, 53779, 53467, 11, 'Inventaire_tm_en_cours_22122023'),
+  ('2023-12-22', 'fini', 23456, 308178, 205459, 12, 'Inventaire_fini_22122023'),
+  ('2024-12-27', 'fil', 28206, 199090, 122891, 9, 'Inventaire_Fil_27122024'),
+  ('2024-12-27', 'tm_dispo', 9797, 56372, 27937, 10, 'Inventaire_tm_dispo_27122024'),
+  ('2024-12-27', 'tm_en_cours', 8072, 44236, 43469, 11, 'Inventaire_tm_en_cours_27122024'),
+  ('2024-12-27', 'fini', 25613, 331978, 179142, 12, 'Inventaire_fini_27122024'),
+  ('2025-12-31', 'fil', 29418, 182976, 102648, 9, 'Inventaire_Fil_31122025'),
+  ('2025-12-31', 'tm_dispo', 11454, 68588, 38093, 10, 'Inventaire_tm_dispo_31122025'),
+  ('2025-12-31', 'tm_en_cours', 6388, 46831, 46497, 11, 'Inventaire_tm_en_cours_31122025'),
+  ('2025-12-31', 'fini', 21039, 283526, 125555, 12, 'Inventaire_fini_31122025')
+), arretes AS (
+  INSERT INTO inventaire_arrete (idsociete, date_arrete, source)
+  SELECT 1, d, 'windev' FROM (SELECT DISTINCT date_arrete::date AS d FROM windev) dates ORDER BY d
+  RETURNING id, date_arrete
+), etats AS (
+  INSERT INTO inventaire_arrete_etat (idarrete, type, poids, brut, net)
+  SELECT a.id, w.type, w.poids, w.brut, w.net
+  FROM windev w JOIN arretes a ON a.date_arrete = w.date_arrete::date
+  RETURNING 1
+)
+INSERT INTO inventaire_arrete_document (idarrete, doc, ordre, idged)
+SELECT a.id,
+       CASE w.type WHEN 'fil' THEN 'fil' WHEN 'fini' THEN 'fini' ELSE 'tm' END,
+       CASE w.type WHEN 'tm_en_cours' THEN 1 ELSE 0 END,
+       g.idged
+FROM windev w
+JOIN arretes a ON a.date_arrete = w.date_arrete::date
+JOIN LATERAL (
+  SELECT max(idged) AS idged FROM ged WHERE idtype_doc = w.idtype_doc AND nom = w.nom
+) g ON g.idged IS NOT NULL;
+
+${grantApi('SELECT, INSERT, UPDATE, DELETE', 'inventaire_arrete, inventaire_arrete_etat, inventaire_arrete_ligne, inventaire_arrete_document, inventaire_verification')}
+${grantApi('USAGE, SELECT', 'SEQUENCE inventaire_arrete_id_seq')}
+${grantApi('USAGE, SELECT', 'SEQUENCE inventaire_arrete_ligne_id_seq')}
+`,
+  },
 ]
 
 export interface MigrationStatus {

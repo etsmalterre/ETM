@@ -55,8 +55,19 @@
 // des clés par préfixe (`pickKey`), jamais de colonne accentuée nommée en SQL.
 // À l'inverse `stock_fil` porte des memos binaires : `SELECT *` y renvoie
 // 0 ligne sur Windows, donc ses colonnes sont nommées explicitement.
+//
+// LE DÉTAIL PAR LIGNE (2026-12-05, Console Administration › Inventaire)
+//
+// Le calcul produit d'abord ses LIGNES (un lot de fil, une pièce), et les
+// totaux en sont la somme : `valoriserStock` agrège les lignes dans l'ordre et
+// avec l'arithmétique d'avant, ses résultats sont identiques au bit près.
+// `valoriserStockDetail` rend les mêmes lignes avec leurs libellés (magasin,
+// « REF - coloris », lot ou numéro de pièce, fournisseur) pour l'état
+// d'inventaire : l'arrêté annuel les fige (lib/inventaire-arrete.ts), puisque
+// rien ici n'est rejouable.
 
 import { query } from './hfsql-auto.js'
+import { mpsPg } from './mps-pg.js'
 import { n } from './sst-shared.js'
 
 /** YYYYMMDD depuis ce que le driver renvoie pour une colonne date.
@@ -131,6 +142,84 @@ export interface ValorisationStock {
   }
 }
 
+/** Une ligne de l'inventaire : un lot de fil ou une pièce (écru, fini). */
+export interface LigneValorisation {
+  type: TypeStock
+  /** `IDstock_fil`, `IDstock_ecru` (tombé de métier) ou `IDstock_fini`. */
+  id: number
+  /** `IDmagasin` : un `sous_traitant`, 0 = l'usine. */
+  idmagasin: number
+  magasin: string
+  /** « REF - coloris ». */
+  reference: string
+  /** Numéro de lot (fil) ou de pièce (« 988/10 »). */
+  numero: string
+  /** Fil seulement. */
+  fournisseur: string | null
+  /** YYYY-MM-DD : date d'entrée (fil) ou de saisie (pièces). `null` si absente
+   *  (la pièce tombe alors dans la tranche la plus ancienne, comme avant). */
+  date: string | null
+  poids: number
+  prixKg: number
+  brut: number
+  /** Clé de la tranche du barème appliquée. */
+  tranche: string
+  trancheLabel: string
+  /** Dépréciation appliquée, 0..1. */
+  taux: number
+  net: number
+  /** Coût incomplet : la valeur de la ligne est sous-estimée. */
+  incomplete: boolean
+  /** Ce que les contrôles de l'inventaire lisent en plus de la ligne. */
+  controle: ControleLigne
+}
+
+/** Les faits qu'un contrôle de l'inventaire lit et que la ligne imprimée ne
+ *  porte pas (lib/inventaire.ts « problèmes »). Vide quand tout est en ordre :
+ *  il est figé avec la ligne (`inventaire_arrete_ligne.controle`, jsonb). */
+export interface ControleLigne {
+  /** Le coloris de la ligne ne se résout à rien (identifiant 0, -1, orphelin). */
+  colorisIntrouvable?: true
+  /** Coût incomplet : les lots de fil (les nôtres) sans prix d'achat connu.
+   *  Pour une ligne de fil, le lot lui-même. `idcommande` = la commande de fil
+   *  dont la ligne porte un prix à 0 ; 0 = le lot n'a pas de ligne de commande. */
+  lots?: Array<{ id: number; lot: string; idcommande: number }>
+  /** Fini pesé à 0 kg : la pièce écru d'origine (c'est ELLE que le calcul
+   *  pèse, comme l'état légataire) et ce que pèse le rouleau lui-même. */
+  origine?: { idecru: number; numero: string; poidsRouleau: number }
+}
+
+export interface ValorisationDetail {
+  valorisation: ValorisationStock
+  /** Dans l'ordre du calcul (fil, tombé de métier, fini) : l'ordre d'impression
+   *  est celui de `lib/inventaire.ts`. */
+  lignes: LigneValorisation[]
+}
+
+/** Le calcul avant libellés : ce que les totaux lisent. */
+interface LigneBrute {
+  type: TypeStock
+  id: number
+  idmagasin: number
+  idref: number
+  idcoloris: number
+  idfournisseur: number
+  numero: string
+  /** YYYYMMDD, ou '' */
+  date: string
+  poids: number
+  prixKg: number
+  brut: number
+  tranche: string
+  taux: number
+  net: number
+  incomplete: boolean
+  /** `stock_fil` sans prix d'achat connu qui rendent le coût incomplet. */
+  lotsSansPrix: number[]
+  /** Fini : sa pièce écru d'origine (celle qui donne le poids). 0 sinon. */
+  idecru: number
+}
+
 const LABELS: Record<TypeStock, string> = {
   fil: 'Fil',
   tm_dispo: 'Tombé de métier disponible',
@@ -203,67 +292,136 @@ function bucketFil(
   return 'plus_3_ans'
 }
 
-// ── Accumulateur ──────────────────────────────────────────────────────────
+// ── Les règles, telles qu'on les imprime ──────────────────────────────────
 
-class Accu {
-  private readonly b = new Map<string, Bucket>()
-  incompletes = 0
-  constructor(
-    private readonly type: TypeStock,
-    ordre: readonly string[],
-    bareme: Record<string, { label: string; taux: number }>,
-  ) {
-    for (const key of ordre) {
-      this.b.set(key, { key, label: bareme[key].label, taux: bareme[key].taux, lignes: 0, poids: 0, brut: 0, net: 0 })
-    }
+/** « -90 % », « 0 % » : le taux d'une tranche comme l'état l'imprime. */
+function tauxImprime(taux: number): string {
+  return taux === 0 ? '0 %' : `-${Math.round(taux * 100)} %`
+}
+
+/** Les règles de dépréciation de `type`, dans l'ordre où elles s'appliquent,
+ *  avec les taux du barème ci-dessus : l'état d'inventaire imprime ce que le
+ *  code applique, jamais un texte recopié (le fini de plus de 2 ans est à 90 %
+ *  depuis 2023, les états WinDev plus anciens disaient autre chose). */
+export function reglesDepreciation(type: TypeStock): string[] {
+  if (type === 'fil') {
+    const b = BAREME_FIL
+    return [
+      `Stocks 100 % élasthanne : ${tauxImprime(b.elasthanne.taux)}`,
+      `Stocks de moins de ${PETIT_LOT_KG} kg et de plus d'un an : ${tauxImprime(b.petit_lot.taux)}`,
+      `Stocks de moins d'un an : ${tauxImprime(b.moins_1_an.taux)}`,
+      `Stocks entre 1 et 2 ans : ${tauxImprime(b.de_1_a_2_ans.taux)}`,
+      `Stocks entre 2 et 3 ans : ${tauxImprime(b.de_2_a_3_ans.taux)}`,
+      `Stocks de plus de 3 ans : ${tauxImprime(b.plus_3_ans.taux)}`,
+    ]
   }
-  add(key: string, poids: number, brut: number): void {
-    const b = this.b.get(key)
-    if (!b) return
-    b.lignes++
-    b.poids += poids
-    b.brut += brut
-    b.net += brut * (1 - b.taux)
+  const b = BAREME_PIECE
+  return [
+    `Pièces second choix : ${tauxImprime(b.second_choix.taux)}`,
+    `Pièces de moins d'un an : ${tauxImprime(b.moins_1_an.taux)}`,
+    `Pièces entre 1 et 2 ans : ${tauxImprime(b.de_1_a_2_ans.taux)}`,
+    `Pièces de plus de 2 ans : ${tauxImprime(b.plus_2_ans.taux)}`,
+  ]
+}
+
+// ── Agrégation : les totaux sont la somme des lignes ──────────────────────
+
+const BAREMES: Record<TypeStock, { ordre: readonly string[]; bareme: Record<string, { label: string; taux: number }> }> = {
+  fil: { ordre: ORDRE_FIL, bareme: BAREME_FIL },
+  tm_dispo: { ordre: ORDRE_PIECE, bareme: BAREME_PIECE },
+  tm_en_cours: { ordre: ORDRE_PIECE, bareme: BAREME_PIECE },
+  fini: { ordre: ORDRE_PIECE, bareme: BAREME_PIECE },
+}
+const TYPES: readonly TypeStock[] = ['fil', 'tm_dispo', 'tm_en_cours', 'fini']
+
+/** Libellé de la tranche `key` du barème de `type`. */
+export function libelleTranche(type: TypeStock, key: string): string {
+  return BAREMES[type].bareme[key]?.label ?? key
+}
+
+/** ⚠️ Somme dans l'ordre des lignes, tranche par tranche : c'est l'arithmétique
+ *  de l'ancien accumulateur, donc les mêmes flottants. Ne pas « simplifier »
+ *  en sommant par type : les derniers bits changeraient. */
+function agregerType(type: TypeStock, lignes: readonly LigneBrute[]): ValorisationType {
+  const { ordre, bareme } = BAREMES[type]
+  const b = new Map<string, Bucket>()
+  for (const key of ordre) {
+    b.set(key, { key, label: bareme[key].label, taux: bareme[key].taux, lignes: 0, poids: 0, brut: 0, net: 0 })
   }
-  result(): ValorisationType {
-    const buckets = [...this.b.values()]
-    const sum = (k: 'lignes' | 'poids' | 'brut' | 'net') => buckets.reduce((t, x) => t + x[k], 0)
-    const brut = sum('brut')
-    const net = sum('net')
-    return {
-      type: this.type,
-      label: LABELS[this.type],
-      lignes: sum('lignes'),
-      poids: sum('poids'),
+  let incompletes = 0
+  for (const l of lignes) {
+    if (l.type !== type) continue
+    if (l.incomplete) incompletes++
+    const x = b.get(l.tranche)
+    if (!x) continue
+    x.lignes++
+    x.poids += l.poids
+    x.brut += l.brut
+    x.net += l.net
+  }
+  const buckets = [...b.values()]
+  const sum = (k: 'lignes' | 'poids' | 'brut' | 'net') => buckets.reduce((t, x) => t + x[k], 0)
+  const brut = sum('brut')
+  const net = sum('net')
+  return {
+    type,
+    label: LABELS[type],
+    lignes: sum('lignes'),
+    poids: sum('poids'),
+    brut,
+    net,
+    provision: brut - net,
+    taux_provision: brut > 0 ? (brut - net) / brut : null,
+    buckets,
+    incompletes,
+  }
+}
+
+function agreger(asOf: string, lignes: readonly LigneBrute[]): ValorisationStock {
+  const types = TYPES.map((type) => agregerType(type, lignes))
+  const t = (k: 'poids' | 'brut' | 'net') => types.reduce((s, x) => s + x[k], 0)
+  const brut = t('brut')
+  const net = t('net')
+  return {
+    date: asOf,
+    types,
+    total: {
+      poids: t('poids'),
       brut,
       net,
       provision: brut - net,
       taux_provision: brut > 0 ? (brut - net) / brut : null,
-      buckets,
-      incompletes: this.incompletes,
-    }
+    },
   }
 }
 
 // ── Le calcul ─────────────────────────────────────────────────────────────
 
 export async function valoriserStock(asOf: string = todayDigits()): Promise<ValorisationStock> {
+  return agreger(asOf, await calculerLignes(asOf))
+}
+
+/** Les lignes de l'inventaire, dans l'ordre du calcul : fil, puis l'écru encore
+ *  en stock (disponible et en ennoblissement mêlés), puis les rouleaux finis. */
+async function calculerLignes(asOf: string): Promise<LigneBrute[]> {
   const [
     fini, ecru, afo, afst, sfil, rfc, rfil, comp, lcs, recru, rfini, trf, tte, rfcol, afm, mp,
   ] = await Promise.all([
     query<Record<string, unknown>>(
       `SELECT IDstock_fini, IDstock_ecru, IDref_fini, IDColoris, second_choix, date_saisie,
-              IDligne_expedition, IDetat_stock_fini, IDref_commande_source
+              IDligne_expedition, IDetat_stock_fini, IDref_commande_source, IDmagasin, numero
        FROM stock_fini`),
     query<Record<string, unknown>>(
       `SELECT IDstock_ecru, poids, date_saisie, second_choix, IDordre_fabrication, IDref_ecru,
-              IDcolori_ecru, IDref_commande_source, IDref_commande_affectation, IDligne_expedition_ETM
+              IDcolori_ecru, IDref_commande_source, IDref_commande_affectation, IDligne_expedition_ETM,
+              IDmagasin, numero
        FROM stock_ecru WHERE IDsociete = 1`),
     query<Record<string, unknown>>(`SELECT IDordre_fabrication, IDstock_fil, pourcentage FROM asso_fil_of`),
     query<Record<string, unknown>>(`SELECT IDstock_ecru, IDstock_fil FROM asso_fil_stock_tm`),
     // stock_fil : colonnes nommées (SELECT * renvoie 0 ligne sur Windows — memos binaires)
     query<Record<string, unknown>>(
-      `SELECT IDstock_fil, IDref_fil, IDcolori_fil, IDref_fil_commande, IDclient, stock, date_entree
+      `SELECT IDstock_fil, IDref_fil, IDcolori_fil, IDref_fil_commande, IDclient, stock, date_entree,
+              IDMagasin, IDfournisseur, lot
        FROM stock_fil`),
     query<Record<string, unknown>>(`SELECT IDref_fil_commande, prix_unitaire FROM ref_fil_commande`),
     query<Record<string, unknown>>(`SELECT IDref_fil, prix_kg FROM ref_fil`),
@@ -342,11 +500,15 @@ export async function valoriserStock(asOf: string = todayDigits()): Promise<Valo
    *  interne → consommation réelle de l'OF ; pièce achetée à un tricoteur →
    *  composition de la référence appliquée aux lots qui lui sont affectés.
    *  Prix = celui de la COMMANDE, jamais le catalogue. */
-  function coutFilEcru(se: Record<string, unknown>): { prix: number; complet: boolean } {
+  function coutFilEcru(se: Record<string, unknown>): { prix: number; complet: boolean; sansPrix: number[] } {
     let prix = 0
     let complet = true
+    const sansPrix: number[] = []
     const marque = (lot: Record<string, unknown>) => {
-      if (n(lot.IDclient) === CLIENT_ETM && !prixCommandeFil.has(n(lot.IDref_fil_commande))) complet = false
+      if (n(lot.IDclient) === CLIENT_ETM && !prixCommandeFil.has(n(lot.IDref_fil_commande))) {
+        complet = false
+        if (!sansPrix.includes(n(lot.IDstock_fil))) sansPrix.push(n(lot.IDstock_fil))
+      }
     }
     const idOf = n(se.IDordre_fabrication)
     if (idOf !== 0) {
@@ -356,7 +518,7 @@ export async function valoriserStock(asOf: string = todayDigits()): Promise<Valo
         prix += (n(a.pourcentage) / 100) * (prixCommandeFil.get(n(lot.IDref_fil_commande)) ?? 0)
         marque(lot)
       }
-      return { prix, complet }
+      return { prix, complet, sansPrix }
     }
     for (const idLot of lotsByEcru.get(n(se.IDstock_ecru)) ?? []) {
       const lot = filById.get(idLot)
@@ -365,7 +527,7 @@ export async function valoriserStock(asOf: string = todayDigits()): Promise<Valo
       prix += (pct * (prixCommandeFil.get(n(lot.IDref_fil_commande)) ?? 0)) / 100
       marque(lot)
     }
-    return { prix, complet }
+    return { prix, complet, sansPrix }
   }
 
   /** Façon tricotage : le prix réel de la ligne sst, sinon le prix standard de
@@ -392,18 +554,36 @@ export async function valoriserStock(asOf: string = todayDigits()): Promise<Valo
     if (l) l.push(n(r.IDtraitement)); else traitementsOfRefFini.set(k, [n(r.IDtraitement)])
   }
 
+  const lignes: LigneBrute[] = []
+  /** `brut × (1 − taux)` : l'expression de l'ancien accumulateur, inchangée. */
+  const ligne = (
+    type: TypeStock, tranche: string, poids: number, prixKg: number, brut: number, incomplete: boolean,
+    ou: Pick<LigneBrute, 'id' | 'idmagasin' | 'idref' | 'idcoloris' | 'idfournisseur' | 'numero' | 'date' | 'lotsSansPrix' | 'idecru'>,
+  ) => {
+    const taux = BAREMES[type].bareme[tranche].taux
+    lignes.push({ type, ...ou, poids, prixKg, brut, tranche, taux, net: brut * (1 - taux), incomplete })
+  }
+  /** `IDmagasin` / `IDMagasin` selon la table : la casse de la clé n'est pas sûre. */
+  const magasinDe = (row: Record<string, unknown>) => n(pick(row, /^idmagasin$/i))
+  const texte = (v: unknown) => String(v ?? '').trim()
+
   // ── 1. FIL
-  const aFil = new Accu('fil', ORDRE_FIL, BAREME_FIL)
   for (const lot of sfil) {
     const kgLot = n(lot.stock)
     // Le fil confié (autres IDclient) est dans nos murs mais pas à notre bilan.
     if (kgLot <= 0 || n(lot.IDclient) !== CLIENT_ETM) continue
     const pu = prixCommandeFil.get(n(lot.IDref_fil_commande))
-    if (pu == null || pu <= 0) aFil.incompletes++
     const prixKg = pu != null && pu > 0 ? pu : prixCatalogueFil.get(n(lot.IDref_fil)) ?? 0
-    aFil.add(
-      bucketFil(refsElasthanne.has(n(lot.IDref_fil)), kgLot, d8(lot.date_entree), asOf),
-      kgLot, kgLot * prixKg,
+    const date = d8(lot.date_entree)
+    const sansPrix = pu == null || pu <= 0
+    ligne(
+      'fil', bucketFil(refsElasthanne.has(n(lot.IDref_fil)), kgLot, date, asOf),
+      kgLot, prixKg, kgLot * prixKg, sansPrix,
+      {
+        id: n(lot.IDstock_fil), idmagasin: magasinDe(lot), idref: n(lot.IDref_fil), idcoloris: n(lot.IDcolori_fil),
+        idfournisseur: n(pick(lot, /^idfournisseur$/i)), numero: texte(lot.lot), date,
+        lotsSansPrix: sansPrix ? [n(lot.IDstock_fil)] : [], idecru: 0,
+      },
     )
   }
 
@@ -416,30 +596,32 @@ export async function valoriserStock(asOf: string = todayDigits()): Promise<Valo
   // deux inventaires imprimés, donc le critère lui est orthogonal.
   const ecruConsomme = new Set<number>()
   for (const f of fini) { const s = n(f.IDstock_ecru); if (s > 0) ecruConsomme.add(s) }
-  const aDispo = new Accu('tm_dispo', ORDRE_PIECE, BAREME_PIECE)
-  const aEnCours = new Accu('tm_en_cours', ORDRE_PIECE, BAREME_PIECE)
   for (const se of ecru) {
     if (n(se.IDligne_expedition_ETM) !== 0) continue
     if (ecruConsomme.has(n(se.IDstock_ecru))) continue
     const poids = n(se.poids)
-    const { prix: cf, complet } = coutFilEcru(se)
+    const { prix: cf, complet, sansPrix } = coutFilEcru(se)
     // Un écru n'est pas encore ennobli : son coût est fil + façon tricotage.
     const prixKg = cf + coutTricotage(se, n(se.IDref_ecru))
-    const accu = n(se.IDref_commande_affectation) !== 0 ? aEnCours : aDispo
-    if (!complet) accu.incompletes++
-    accu.add(bucketPiece(n(se.second_choix) === 1, d8(se.date_saisie), asOf), poids, poids * prixKg)
+    const date = d8(se.date_saisie)
+    ligne(
+      n(se.IDref_commande_affectation) !== 0 ? 'tm_en_cours' : 'tm_dispo',
+      bucketPiece(n(se.second_choix) === 1, date, asOf), poids, prixKg, poids * prixKg, !complet,
+      {
+        id: n(se.IDstock_ecru), idmagasin: magasinDe(se), idref: n(se.IDref_ecru), idcoloris: n(se.IDcolori_ecru),
+        idfournisseur: 0, numero: texte(se.numero), date, lotsSansPrix: sansPrix, idecru: 0,
+      },
+    )
   }
 
   // ── 4. FINI
-  const aFini = new Accu('fini', ORDRE_PIECE, BAREME_PIECE)
   for (const roll of fini) {
     if (n(roll.IDligne_expedition) !== 0) continue
     if (n(roll.IDetat_stock_fini) !== ETAT_EN_STOCK) continue
     const se = ecruById.get(n(roll.IDstock_ecru))
     if (!se) continue
     const poids = n(se.poids)
-    const { prix: cf, complet } = coutFilEcru(se)
-    if (!complet) aFini.incompletes++
+    const { prix: cf, complet, sansPrix } = coutFilEcru(se)
     const ct = coutTricotage(se, refEcruOfFini.get(n(roll.IDref_fini)) ?? 0)
     let ce = prixLcs.get(n(roll.IDref_commande_source)) ?? 0
     if (!ce) {
@@ -447,24 +629,121 @@ export async function valoriserStock(asOf: string = todayDigits()): Promise<Valo
       for (const t of traitementsOfRefFini.get(n(roll.IDref_fini)) ?? []) traitements += prixTraitement.get(t) ?? 0
       ce = traitements + (prixTeinture.get(teintureOfColoris.get(n(roll.IDColoris)) ?? 0) ?? 0)
     }
-    aFini.add(bucketPiece(n(roll.second_choix) === 1, d8(roll.date_saisie), asOf), poids, poids * (cf + ct + ce))
+    const date = d8(roll.date_saisie)
+    // Le poids valorisé est celui de l'écru d'origine, comme sur l'état légataire.
+    const prixKg = cf + ct + ce
+    ligne(
+      'fini', bucketPiece(n(roll.second_choix) === 1, date, asOf), poids, prixKg, poids * prixKg, !complet,
+      {
+        id: n(roll.IDstock_fini), idmagasin: magasinDe(roll), idref: n(roll.IDref_fini), idcoloris: n(roll.IDColoris),
+        idfournisseur: 0, numero: texte(roll.numero), date, lotsSansPrix: sansPrix, idecru: n(roll.IDstock_ecru),
+      },
+    )
   }
 
-  const types = [aFil.result(), aDispo.result(), aEnCours.result(), aFini.result()]
-  const t = (k: 'poids' | 'brut' | 'net') => types.reduce((s, x) => s + x[k], 0)
-  const brut = t('brut')
-  const net = t('net')
-  return {
-    date: asOf,
-    types,
-    total: {
-      poids: t('poids'),
-      brut,
-      net,
-      provision: brut - net,
-      taux_provision: brut > 0 ? (brut - net) / brut : null,
-    },
+  return lignes
+}
+
+// ── Le détail : les mêmes lignes, avec leurs libellés ─────────────────────
+
+/** Magasin 0 = l'usine : pas de ligne `sous_traitant`. L'état d'inventaire a
+ *  toujours imprimé « Ets Malterre ». */
+export const MAGASIN_USINE = 'Ets Malterre'
+
+/** YYYYMMDD → YYYY-MM-DD, `null` si la date manque. */
+function iso(d: string): string | null {
+  return /^\d{8}$/.test(d) && d !== '00000000' ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}` : null
+}
+
+/** « REF - coloris » (CLAUDE.md § Conventions), ou la référence seule. */
+function article(ref: string | undefined, coloris: string | undefined): string {
+  const r = (ref ?? '').trim()
+  const c = (coloris ?? '').trim()
+  return r && c ? `${r} - ${c}` : r || c
+}
+
+/** La valorisation ET ses lignes libellées. Lit les libellés en PostgreSQL
+ *  natif (noms de colonnes en minuscules) : sept petites tables de plus, que
+ *  `valoriserStock` (appelé par les écrans finance) ne paie pas. */
+export async function valoriserStockDetail(asOf: string = todayDigits()): Promise<ValorisationDetail> {
+  const db = mpsPg()
+  type Nom = { id: number; nom: string | null }
+  const [brutes, refFil, colFil, frs, sst, refEcru, colEcru, refFini, colFini] = await Promise.all([
+    calculerLignes(asOf),
+    db<Nom[]>`SELECT idref_fil AS id, reference::text AS nom FROM ref_fil`,
+    db<Nom[]>`SELECT idcolori_fil AS id, reference::text AS nom FROM colori_fil`,
+    db<Nom[]>`SELECT idfournisseur AS id, nom::text AS nom FROM fournisseur`,
+    db<Nom[]>`SELECT idsous_traitant AS id, nom::text AS nom FROM sous_traitant`,
+    db<Nom[]>`SELECT idref_ecru AS id, reference::text AS nom FROM ref_ecru`,
+    db<Nom[]>`SELECT idcolori_ecru AS id, reference::text AS nom FROM colori_ecru`,
+    db<(Nom & { teinture: number })[]>`
+      SELECT idref_fini AS id, reference::text AS nom, avec_teinture AS teinture FROM ref_fini`,
+    db<Nom[]>`SELECT idref_fini_colori AS id, reference::text AS nom FROM ref_fini_colori`,
+  ])
+  const noms = (rows: readonly Nom[]) => new Map(rows.map((r) => [Number(r.id), (r.nom ?? '').trim()]))
+  const nRefFil = noms(refFil), nColFil = noms(colFil), nFrs = noms(frs), nSst = noms(sst)
+  const nRefEcru = noms(refEcru), nColEcru = noms(colEcru), nRefFini = noms(refFini), nColFini = noms(colFini)
+  const teinture = new Map(refFini.map((r) => [Number(r.id), Number(r.teinture) || 0]))
+
+  const coloris = (l: LigneBrute): string => {
+    if (l.type === 'fil') return nColFil.get(l.idcoloris) ?? ''
+    if (l.type !== 'fini') return nColEcru.get(l.idcoloris) ?? ''
+    // Le coloris d'un fini se lit selon `avec_teinture` : un lavé (0) garde
+    // celui de l'écru, un teint (1 / 2) a le sien (CLAUDE.md § polymorphism).
+    return ((teinture.get(l.idref) ?? 0) === 0 ? nColEcru.get(l.idcoloris) : nColFini.get(l.idcoloris)) ?? ''
   }
+  const reference = (l: LigneBrute): string =>
+    article((l.type === 'fil' ? nRefFil : l.type === 'fini' ? nRefFini : nRefEcru).get(l.idref), coloris(l))
+
+  // ── Ce que les contrôles de l'inventaire lisent en plus (rare : lu à part).
+  const idsLots = [...new Set(brutes.flatMap((l) => l.lotsSansPrix))]
+  const finisSansPoids = brutes.filter((l) => l.type === 'fini' && l.poids <= 0)
+  const [lots, rouleaux, ecrus] = await Promise.all([
+    idsLots.length === 0 ? [] : db<{ id: number; lot: string | null; idcommande: number | null }[]>`
+      SELECT s.idstock_fil AS id, s.lot::text AS lot, c.idcommande_fil AS idcommande
+      FROM stock_fil s LEFT JOIN ref_fil_commande c ON c.idref_fil_commande = s.idref_fil_commande
+      WHERE s.idstock_fil IN ${db(idsLots)}`,
+    finisSansPoids.length === 0 ? [] : db<{ id: number; poids: number | null }[]>`
+      SELECT idstock_fini AS id, poids FROM stock_fini WHERE idstock_fini IN ${db(finisSansPoids.map((l) => l.id))}`,
+    finisSansPoids.length === 0 ? [] : db<{ id: number; numero: string | null }[]>`
+      SELECT idstock_ecru AS id, numero::text AS numero FROM stock_ecru
+      WHERE idstock_ecru IN ${db(finisSansPoids.map((l) => l.idecru))}`,
+  ])
+  const lotDe = new Map(lots.map((r) => [Number(r.id), { id: Number(r.id), lot: (r.lot ?? '').trim(), idcommande: Number(r.idcommande) || 0 }]))
+  const poidsRouleau = new Map(rouleaux.map((r) => [Number(r.id), Number(r.poids) || 0]))
+  const numeroEcru = new Map(ecrus.map((r) => [Number(r.id), (r.numero ?? '').trim()]))
+  const controle = (l: LigneBrute): ControleLigne => {
+    const c: ControleLigne = {}
+    if (!coloris(l).trim()) c.colorisIntrouvable = true
+    if (l.lotsSansPrix.length > 0) {
+      c.lots = l.lotsSansPrix.map((id) => lotDe.get(id) ?? { id, lot: '', idcommande: 0 })
+    }
+    if (l.type === 'fini' && l.poids <= 0) {
+      c.origine = { idecru: l.idecru, numero: numeroEcru.get(l.idecru) ?? '', poidsRouleau: poidsRouleau.get(l.id) ?? 0 }
+    }
+    return c
+  }
+
+  const lignes = brutes.map((l): LigneValorisation => ({
+    type: l.type,
+    id: l.id,
+    idmagasin: l.idmagasin,
+    magasin: l.idmagasin === 0 ? MAGASIN_USINE : nSst.get(l.idmagasin) || `Magasin n° ${l.idmagasin}`,
+    reference: reference(l),
+    numero: l.numero,
+    fournisseur: l.type === 'fil' ? nFrs.get(l.idfournisseur) || null : null,
+    date: iso(l.date),
+    poids: l.poids,
+    prixKg: l.prixKg,
+    brut: l.brut,
+    tranche: l.tranche,
+    trancheLabel: libelleTranche(l.type, l.tranche),
+    taux: l.taux,
+    net: l.net,
+    incomplete: l.incomplete,
+    controle: controle(l),
+  }))
+  return { valorisation: agreger(asOf, brutes), lignes }
 }
 
 // ── Cache ─────────────────────────────────────────────────────────────────

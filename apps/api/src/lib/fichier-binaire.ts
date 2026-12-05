@@ -8,6 +8,7 @@
 // and crashed it twice in a minute — every app down, and the ged row created
 // before the file stayed behind empty.
 
+import type { Sql } from 'postgres'
 import { mpsPg } from './mps-pg.js'
 
 /** The tables that hold a document and their key column (PG lowercase names). */
@@ -19,9 +20,12 @@ const TABLES = {
 
 export type TableFichier = keyof typeof TABLES
 
-/** Store `fichier` on row `id` of `table`; `null` clears it. */
-export async function ecrireFichier(table: TableFichier, id: number, fichier: Buffer | null): Promise<void> {
-  const db = mpsPg()
+/** Store `fichier` on row `id` of `table`; `null` clears it. `db`: a
+ *  transaction of the native pool, when the row and its file must be written
+ *  or dropped together with something else (the yearly inventory's arrêté). */
+export async function ecrireFichier(
+  table: TableFichier, id: number, fichier: Buffer | null, db: Sql = mpsPg(),
+): Promise<void> {
   await db`UPDATE ${db(table)} SET fichier = ${fichier} WHERE ${db(TABLES[table])} = ${Math.trunc(id)}`
 }
 

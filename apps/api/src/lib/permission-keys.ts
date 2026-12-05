@@ -676,6 +676,18 @@ export const PERMISSION_KEYS = [
       'Autorise à corriger les catégories que Tricobot a données à un mail de contact@ (Agents IA › Exécutions du Triage, ou l’extension Gmail Tricobot), avec un pourquoi. La correction remplace les libellés Gmail et transmet le mail à l’agent de la nouvelle catégorie. Ne permet pas de piloter les agents.',
     category: 'Agents IA',
   },
+  // Console Administration › Inventaire (2026-12-05): reading the yearly
+  // inventory needs only the console (membership 'admin'); arrêter one, or
+  // deleting a trial arrêté, writes the figures the accounts are closed on
+  // (`inventaire_compta`, the GED archive), hence a right of its own, checked
+  // on every write of /api/inventaire.
+  {
+    key: 'arreter_inventaire',
+    label: 'Arrêter l’inventaire',
+    description:
+      'Autorise, dans la console Administration › Inventaire, à arrêter l’inventaire annuel du stock (fil, tombé de métier, fini) : ses lignes sont figées, ses quatre états sont archivés en PDF et ses chiffres servent de base à la variation de stock de l’année suivante. Autorise aussi à supprimer un arrêté fait depuis la console (un essai). Sans ce droit l’écran est en lecture seule.',
+    category: 'Inventaire',
+  },
 ] as const
 
 export type PermissionKey = (typeof PERMISSION_KEYS)[number]['key']

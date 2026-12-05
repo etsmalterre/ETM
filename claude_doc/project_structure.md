@@ -28,6 +28,8 @@ ETM/
 │   │       │   ├── pricing-trm.ts        # Tricoteur auto-pricing — PrixDeRevientTRM port
 │   │       │   ├── webservice-site*.ts   # Website API (/api/site, PUBLIC): -data = bulk loader, (pure) = legacy-shaped documents, -store = snapshot + content dates
 │   │       │   ├── composition-matieres.ts # Matière composition (fiche technique + website)
+│   │       │   ├── valorisation-stock.ts # Stock valuation, four types, line by line (finance EBE + the yearly inventory; load-bearing)
+│   │       │   ├── inventaire*.ts        # Console › Inventaire (/api/inventaire): (pure) = rules + JSON contract, -arrete = frozen arrêtés (PG), -pdf = render; pdf/InventairePdf.tsx + pdf/inventaire-pages.ts (computed pagination)
 │   │       │   └── pdf/                  # theme.ts, MalterreDocument.tsx, CommandeFournisseurPdf, CommandeSoustraitantPdf, SoumissionLotPdf, DemandeEtudeColorisPdf, SoumissionPdf, FeuilleColorisPdf
 │   │       ├── routes/                   # entreprises, fournisseurs, references-fil, references-ecru, references-fini, references-divers, stock, stock-fini, commandes-fil, commandes-sous-traitant, sous-traitants, etudes-coloris, prospects, auth, permissions, user-emails, webservice-site (website, public)
 │   │       └── index.ts
