@@ -86,9 +86,11 @@ const WEB_TIERS = [
   { key: 'trs',     label: 'TRS',     repo: TRM, dir: 'mps_trs',     src: 'apps/trs',     head: 'TRM' },
   { key: 'pointage', label: 'pointage', repo: TRM, dir: 'mps_pointage', src: 'apps/pointage', head: 'TRM' },
   { key: 'tirelle', label: 'tirelle', repo: ETM, dir: 'mps_tirelle', src: 'apps/tirelle', head: 'ETM' },
-  // etm: the console's screens and doctrines are ETM's files (see the ETM check below).
-  { key: 'admin',   label: 'admin',   repo: ADMIN, dir: 'mps_admin',  src: 'apps/web',     head: 'ADMIN', etm: true, doctrines: true },
-  // Expe (repo expe, 2026-11-23): its own screens, on ETM's design system. No doctrine in it.
+  // etm: the console's screens are ETM's files (see the ETM check below). Its
+  // Doctrines section, which embedded claude_doc/doctrine_*.md, was removed on
+  // 2026-12-05: a doctrine change no longer makes the console stale.
+  { key: 'admin',   label: 'admin',   repo: ADMIN, dir: 'mps_admin',  src: 'apps/web',     head: 'ADMIN', etm: true },
+  // Expe (repo expe, 2026-11-23): its own screens, on ETM's design system.
   { key: 'expe',    label: 'expe',    repo: EXPE,  dir: 'mps_expe',   src: 'apps/web',     head: 'EXPE',  etm: true },
 ]
 
@@ -168,12 +170,9 @@ for (const t of WEB_TIERS) {
   }
   if (t.etm) {
     // The ETM files this bundle shows, changed since the ETM it was built against.
-    // Without the list (older build), every ETM web or doctrine change counts.
-    // For a tier that embeds the doctrines (the console), a doctrine_*.md always
-    // counts: a new one joins the import.meta.glob.
+    // Without the list (older build), every ETM web change counts.
     const shown = etmSources[t.key]
     const e = rangeFiles(ETM, etmStamps[t.key], '.').filter((x) => x.startsWith('<')
-      || (t.doctrines && /^claude_doc\/doctrine_[^/]+\.md$/.test(x))
       || (shown ? shown.has(x) : x.startsWith('apps/web/src/')))
     if (e.length === 0) OK(`${t.label} is current with ETM (no shown ETM file changed since its ETM stamp)`)
     else {

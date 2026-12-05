@@ -1,7 +1,9 @@
 // RH › Entretiens: the individual interview campaigns of a company, the one
-// chosen on top of the list (components/rh/SocieteChoix.tsx, a choice shared
-// with RH › Employés; changing it remounts the screen, behind the
-// unsaved-changes guard). A Fiche:
+// of the console's entity selector: the route `/rh/:societe/entretiens` gives
+// the required `societe` prop (Vincent, 2026-12-05; a switch on top of the
+// list from 2026-12-04 to that day). Another company is another route: the
+// screen remounts, and the unsaved-changes guard stops the route change
+// first (`useBlocker`). A Fiche:
 // the campaigns in the list; in the centre what one works on, under two
 // master tabs, « Partie générale » (the points gone through with everybody)
 // and « Parties personnelles » (one participant at a time: their own points
@@ -57,7 +59,6 @@ import { UnsavedChangesDialog } from '@/components/shared/UnsavedChangesDialog'
 import { useUnsavedGuard } from '@/hooks/useUnsavedGuard'
 import { useAutoSelectFirst } from '@/hooks/useAutoSelectFirst'
 import { RhGate } from '@/components/rh/RhGate'
-import { SocieteChoix, memoriserSociete, useSocieteRh } from '@/components/rh/SocieteChoix'
 import { memoriserEmploye, useEmployes } from '@/components/rh/EmployeList'
 import { PointsEdition, PointsLecture } from '@/components/rh/EntretienPoints'
 import { StatutPill } from '@/components/rh/EntretiensCard'
@@ -110,11 +111,10 @@ function draftDe(e: EntretienDetail): Draft {
 
 const egal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
-export function RhEntretiens() {
-  const [societe, setSociete] = useSocieteRh()
+export function RhEntretiens({ societe }: { societe: SocieteRh }) {
   return (
     <RhGate>
-      <RhEntretiensScreen key={societe} societe={societe} onSociete={setSociete} />
+      <RhEntretiensScreen key={societe} societe={societe} />
     </RhGate>
   )
 }
@@ -122,7 +122,7 @@ export function RhEntretiens() {
 type CentreTab = 'generale' | 'personnelles'
 type SidebarTab = 'participants' | 'informations'
 
-function RhEntretiensScreen({ societe, onSociete }: { societe: SocieteRh; onSociete: (s: SocieteRh) => void }) {
+function RhEntretiensScreen({ societe }: { societe: SocieteRh }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [selectedId, setSelectedId] = useState<number | null>(null)
@@ -251,14 +251,6 @@ function RhEntretiensScreen({ societe, onSociete }: { societe: SocieteRh; onSoci
     })
   }, [guard])
 
-  /** To the other company: like another row, behind the unsaved-changes guard. */
-  const handleSociete = useCallback((s: SocieteRh) => {
-    guard.guardAction(() => {
-      setIsEditing(false)
-      onSociete(s)
-    })
-  }, [guard, onSociete])
-
   /** To another participant: what was typed is saved first, without a question. */
   const allerAuParticipant = useCallback(async (id: number) => {
     if (isEditing && isDirty) {
@@ -293,13 +285,15 @@ function RhEntretiensScreen({ societe, onSociete }: { societe: SocieteRh; onSoci
   })
 
   const ouvrirFiche = (p: ParticipantEntretien) => {
-    // The console routes this screen at /rh/entretiens and the fiches at
-    // /rh/employes, which opens on the shared company choice, on the employee
-    // remembered for that company, and on its « Entretiens » tab: that is
-    // where the signed paper is filed.
-    memoriserSociete(p.societe)
+    // The console routes this screen at /rh/:societe/entretiens and the
+    // fiches at /rh/:societe/employes, which opens on the employee remembered
+    // for that company, and on its « Entretiens » tab: that is where the
+    // signed paper is filed. The company of the address is the PERSON's: the
+    // campaign's own in every case the screens allow (a participant is added
+    // from the campaign's company), and still the right list for a fiche the
+    // API moved to the other company since.
     memoriserEmploye(p.societe, p.idemploye)
-    navigate('../employes', { relative: 'path', state: etatOngletFiche('entretiens') })
+    navigate(`../../${p.societe}/employes`, { relative: 'path', state: etatOngletFiche('entretiens') })
   }
 
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => (d ? { ...d, [k]: v } : d))
@@ -309,8 +303,6 @@ function RhEntretiensScreen({ societe, onSociete }: { societe: SocieteRh; onSoci
       <MasterDetailLayout
         list={
           <EntretienList
-            societe={societe}
-            onSocieteChange={handleSociete}
             entretiens={filtered}
             isLoading={isLoading}
             isError={isError}
@@ -384,7 +376,7 @@ function RhEntretiensScreen({ societe, onSociete }: { societe: SocieteRh; onSoci
         onClose={() => setSaisie(null)}
         onCree={(id, dans) => {
           queryClient.invalidateQueries({ queryKey: ['rh', 'entretiens'] })
-          // A duplicate made for the other company lives in the other tab's list.
+          // A duplicate made for the other company lives in that company's list.
           if (dans !== societe) return
           setSearchQuery('')
           setSelectedId(id)
@@ -418,9 +410,7 @@ function RhEntretiensScreen({ societe, onSociete }: { societe: SocieteRh; onSoci
 
 // ── Left panel: the campaigns ──────────────────────────
 
-function EntretienList({ societe, onSocieteChange, entretiens, isLoading, isError, selectedId, onSelect, searchQuery, onSearchChange, onNew, isEditing }: {
-  societe: SocieteRh
-  onSocieteChange: (s: SocieteRh) => void
+function EntretienList({ entretiens, isLoading, isError, selectedId, onSelect, searchQuery, onSearchChange, onNew, isEditing }: {
   entretiens: EntretienResume[]
   isLoading: boolean
   isError: boolean
@@ -433,8 +423,7 @@ function EntretienList({ societe, onSocieteChange, entretiens, isLoading, isErro
 }) {
   return (
     <div className="flex flex-col h-full rounded-lg border shadow-sm bg-zinc-100/80">
-      <div className="p-3 border-b rounded-t-lg bg-zinc-200/50 space-y-2">
-        <SocieteChoix societe={societe} onChange={onSocieteChange} />
+      <div className="p-3 border-b rounded-t-lg bg-zinc-200/50">
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <input

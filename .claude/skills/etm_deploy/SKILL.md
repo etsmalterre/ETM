@@ -305,7 +305,7 @@ Ets Malterre. **From the console's repo, `/admin_deploy` drives it end to end**
 (`admin-malterre/.claude/skills/admin_deploy`). Since 2026-10-29 the console carries a
 second stamp, `DEPLOYED_ETM_SHA` (the ETM it was built against), and its build writes
 `dist/etm-sources.txt` (the ETM files it embeds): `preflight.mjs` intersects the ETM
-commits since that stamp with the list, so an ETM change to a screen or doctrine the
+commits since that stamp with the list, so an ETM change to a screen the
 console shows reports « admin is BEHIND ETM » (before, only admin-malterre's own commits
 counted, and an ETM-only change left the console stale under a green preflight). After an
 ETM web deploy that preflight flags this way, bump the console (patch or minor) and
@@ -317,7 +317,7 @@ its own screens, built against the ETM checkout for the design system (`@etm`), 
 version, both stamps like the console (`DEPLOYED_SHA`, `DEPLOYED_ETM_SHA`, `dist/etm-sources.txt`).
 nginx site `expe.malterre` (dist `/home/debian/mps_expe/dist`), Caddy `@expe`, smoke probe in
 `deploy-api.mjs`, tier in `preflight.mjs` (« expe is BEHIND » for its own commits, « expe is
-BEHIND ETM » for an ETM file it embeds; no doctrine in it). Its API routes (`/api/expe`) ship
+BEHIND ETM » for an ETM file it embeds). Its API routes (`/api/expe`) ship
 with the API, first. **From Expe's repo, `/expe_deploy` drives it end to end**
 (`expe/.claude/skills/expe_deploy`).
 

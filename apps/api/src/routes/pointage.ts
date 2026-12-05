@@ -11,7 +11,7 @@
 //   The screens (enrolled tablet; reads also open to an admin session):
 //     GET  /en-poste                        the home table: every open line (legacy TABLE_Pointage)
 //     GET  /salaries                        the face grid, with each one's status
-//     GET  /salaries/:id/photo?size=        portrait through id_mps → bonnetier.photo
+//     GET  /salaries/:id/photo?size=        portrait through id_mps → the bonnetier's photo (his RH fiche's when linked, lib/bonnetier-photo.ts)
 //     GET  /salaries/:id/etat               buttons, open line, messages, week
 //     GET  /salaries/:id/journees           last 7 worked days, judged by the daily email's rules
 //     POST /salaries/:id/pointage           { action, ligneId } → 409 when stale
@@ -35,7 +35,7 @@ import {
   typeAppareil,
   type AppareilAtelier,
 } from '../lib/appareils-atelier.js'
-import { photoBonnetier, taillePhoto } from '../lib/bonnetier-photo.js'
+import { repondrePhotoBonnetier, taillePhoto } from '../lib/bonnetier-photo.js'
 import { enrolementContourne } from '../lib/pointage-dev.js'
 import {
   POSTE_OUVERT_MAX_S,
@@ -262,15 +262,13 @@ pointageRouter.get('/salaries/:id/photo', async (req: Request, res: Response) =>
     if (!(await gateLecture(req, res))) return
     const s = await salarieDeLaRoute(req, res)
     if (!s) return
-    const out = s.idMps > 0 ? await photoBonnetier(s.idMps, taillePhoto(req.query.size)) : null
-    if (!out) {
+    if (s.idMps <= 0) {
       res.status(404).json({ error: 'No photo' })
       return
     }
-    res.setHeader('Content-Type', 'image/jpeg')
-    res.setHeader('Cache-Control', 'private, max-age=86400')
-    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin')
-    res.send(out)
+    // The salarié's bonnetier, whose photo is the RH fiche's when one is
+    // linked to him (lib/bonnetier-photo.ts): revalidated at each load.
+    await repondrePhotoBonnetier(req, res, s.idMps, taillePhoto(req.query.size))
   } catch (err) {
     erreur(res, 'photo', err)
   }

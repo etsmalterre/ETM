@@ -11,7 +11,8 @@
 //   PUT    /api/rh/employes/:id
 //   DELETE /api/rh/employes/:id
 //   PUT    /api/rh/employes/:id/depart   { dateDepart }    « Archiver » (a date) / « Désarchiver » (null)
-//   GET|PUT|DELETE /api/rh/employes/:id/photo
+//   GET|PUT|DELETE /api/rh/employes/:id/photo    linked to a bonnetier, it is the workshop's photo too
+//   GET    /api/rh/bonnetiers                              the bonnetiers a fiche can be linked to, with who holds each
 //   GET    /api/rh/employes/:id/documents                 never the bytes
 //   POST   /api/rh/employes/:id/documents    multipart    `fichier` + `libelle` (+ `categorie` = contrat, else an ordinary document)
 //   GET    /api/rh/employes/:id/documents/:did            the file
@@ -36,7 +37,6 @@
 
 import { Router, type Request, type Response, type NextFunction, type Router as RouterType } from 'express'
 import multer from 'multer'
-import sharp from 'sharp'
 import { z } from 'zod'
 import { requireRh, personneRhAutorisee } from '../lib/rh-acces.js'
 import {
@@ -78,7 +78,11 @@ import {
   chaineComplete,
   RectificatifInvalide,
   SOCIETES_RH,
+  estLienDejaPris,
 } from '../lib/rh-store.js'
+import { oublierLiensPhoto, photoDeFiche } from '../lib/bonnetier-photo.js'
+import { apresLien, listerBonnetiersRh, refusApresConflit, refusLien } from '../lib/rh-bonnetier-lien.js'
+import { messageRefusLien, type RefusLien } from '../lib/rh-bonnetier.js'
 import { TYPES_EVENEMENT, verifierChaine } from '../lib/rh-suivi.js'
 import { MESSAGE_DEPART_AVANT_EMBAUCHE, aujourdhuiParis, refusDepart } from '../lib/rh-depart.js'
 import {
@@ -197,6 +201,11 @@ const UpdateSchema = z.object({
   // la carte compte etm »). Omitted = the link is left as it is; a number or
   // null still writes it (a console bundle from before, the import script).
   idutilisateur: z.number().int().positive().nullable().optional(),
+  // The bonnetier this fiche is (2026-12-05, lib/rh-bonnetier.ts). Optional:
+  // omitted = the link is left as it is (a console bundle from before, an ETS
+  // Malterre fiche), null = unlinked. Linked, the fiche's photo is the one of
+  // the atelier, the pointeuse and the TRS.
+  idbonnetier: z.number().int().positive().nullable().optional(),
   // Optional since 2026-12-04: the fiche no longer shows nor sends the contract
   // hours nor the company (Vincent: « Supprimer ces champs »). Both columns
   // stay; a console bundle from before still sends them and they are written.
@@ -227,6 +236,11 @@ function refuserDepart(res: Response): void {
   })
 }
 
+/** 409 when another fiche holds the bonnetier, 400 when it does not exist. */
+function refuserLien(res: Response, refus: RefusLien): void {
+  res.status(refus.code === 'bonnetier_deja_lie' ? 409 : 400).json({ error: refus.code, message: messageRefusLien(refus) })
+}
+
 rhRouter.put('/employes/:id', h(async (req, res) => {
   const id = idParam(req)
   const parsed = UpdateSchema.safeParse(req.body)
@@ -244,12 +258,43 @@ rhRouter.put('/employes/:id', h(async (req, res) => {
     refuserDepart(res)
     return
   }
-  if (!(await modifierEmploye(id, parsed.data, req.personneRh!.cle))) {
-    res.status(404).json({ error: 'Not found' })
-    return
+  // The link to a bonnetier, when this save moves it: checked before anything
+  // is written, so a refusal leaves the whole fiche as it was.
+  const lien = parsed.data.idbonnetier
+  const lienChange = lien !== undefined && lien !== actuel.idbonnetier
+  if (lienChange && lien !== null) {
+    const refus = await refusLien(id, lien)
+    if (refus) {
+      refuserLien(res, refus)
+      return
+    }
+  }
+  try {
+    if (!(await modifierEmploye(id, parsed.data, req.personneRh!.cle))) {
+      res.status(404).json({ error: 'Not found' })
+      return
+    }
+  } catch (err) {
+    // Two saves at once took the same bonnetier: the unique index kept one.
+    if (lienChange && lien !== null && estLienDejaPris(err)) {
+      refuserLien(res, await refusApresConflit(id, lien))
+      return
+    }
+    throw err
   }
   await journaliser(req.personneRh!.cle, 'modification_employe', String(id))
+  if (lienChange) {
+    // A fiche without a photo adopts its bonnetier's: the answer below carries it.
+    const adoptee = await apresLien(id, lien, req.personneRh!.cle)
+    await journaliser(req.personneRh!.cle, 'lien_bonnetier', `${id}:${lien ?? 'efface'}${adoptee ? ':photo_adoptee' : ''}`)
+  }
   res.json(await lireEmploye(id))
+}))
+
+// The bonnetiers of the workshop, for the fiche's « Bonnetier » field: each
+// with the fiche that already holds it (one fiche per bonnetier).
+rhRouter.get('/bonnetiers', h(async (_req, res) => {
+  res.json(await listerBonnetiersRh())
 }))
 
 // The departure date alone: « Archiver » sends a date, « Désarchiver » null.
@@ -296,12 +341,18 @@ rhRouter.delete('/employes/:id', h(async (req, res) => {
     res.status(404).json({ error: 'Not found' })
     return
   }
+  // Its bonnetier, if it had one, is back on `bonnetier.photo`.
+  oublierLiensPhoto()
   const perdus = [documents > 0 ? `${documents} documents` : '', arrets > 0 ? `${arrets} arrets` : ''].filter(Boolean)
   await journaliser(req.personneRh!.cle, 'suppression_employe', perdus.length > 0 ? `${id}:${perdus.join(', ')}` : String(id))
   res.json({ ok: true })
 }))
 
 // ── Photo (stored resized in PostgreSQL, never on disk) ──
+// RH is where a photo is loaded or changed. On a fiche linked to a bonnetier
+// it is also the photo of the atelier, the pointeuse and the TRS, served
+// there by lib/bonnetier-photo.ts: each write below makes those readers look
+// again (`oublierLiensPhoto`), and a photo removed here is gone everywhere.
 
 rhRouter.get('/employes/:id/photo', h(async (req, res) => {
   const id = idParam(req)
@@ -328,11 +379,7 @@ rhRouter.put('/employes/:id/photo', upload.single('photo'), h(async (req, res) =
   }
   let jpeg: Buffer
   try {
-    jpeg = await sharp(req.file.buffer)
-      .rotate()
-      .resize(512, 512, { fit: 'cover', position: 'attention' })
-      .jpeg({ quality: 85 })
-      .toBuffer()
+    jpeg = await photoDeFiche(req.file.buffer)
   } catch {
     res.status(400).json({ error: 'photo_illisible', message: 'Ce fichier n’est pas une image lisible.' })
     return
@@ -342,12 +389,14 @@ rhRouter.put('/employes/:id/photo', upload.single('photo'), h(async (req, res) =
     res.status(404).json({ error: 'Not found' })
     return
   }
+  oublierLiensPhoto()
   res.json({ photoMaj })
 }))
 
 rhRouter.delete('/employes/:id/photo', h(async (req, res) => {
   const id = idParam(req)
   if (id) await ecrirePhoto(id, null, req.personneRh!.cle)
+  oublierLiensPhoto()
   res.json({ photoMaj: null })
 }))
 

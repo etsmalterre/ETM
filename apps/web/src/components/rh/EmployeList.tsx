@@ -4,7 +4,6 @@ import { AlertCircle, IdCard, Loader2, Plus, Search } from 'lucide-react'
 import { Avatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { SocieteChoix } from '@/components/rh/SocieteChoix'
 import { apiFetch } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { initiales, nomComplet, photoUrl, type Employe, type SocieteRh } from '@/lib/rh'
@@ -18,7 +17,7 @@ const STORAGE_KEY = 'rh-employe'
 /** The selected employee, remembered for the browser tab so coming back to RH
  *  opens the same person. One memory per company: the other company's list
  *  does not hold that person. Read once: the screen remounts when the company
- *  changes (RhEmployes `key`). */
+ *  changes (the console's entity selector, then RhEmployes `key`). */
 export function useEmployeSelection(societe: SocieteRh): [number | null, (id: number | null) => void] {
   const cle = `${STORAGE_KEY}-${societe}`
   const [id, setId] = useState<number | null>(() => {
@@ -67,9 +66,7 @@ export function filtrerParEtat(employes: Employe[] | undefined, filtre: FiltreEt
   return employes.filter((e) => (filtre === 'archives' ? e.archive : !e.archive))
 }
 
-export function EmployeList({ societe, onSocieteChange, employes, isLoading, isError, selectedId, onSelect, searchQuery, onSearchChange, filtre, onFiltreChange, onNew, isCreating, isEditing }: {
-  societe: SocieteRh
-  onSocieteChange: (s: SocieteRh) => void
+export function EmployeList({ employes, isLoading, isError, selectedId, onSelect, searchQuery, onSearchChange, filtre, onFiltreChange, onNew, isCreating, isEditing }: {
   employes: Employe[]
   isLoading: boolean
   isError: boolean
@@ -87,7 +84,6 @@ export function EmployeList({ societe, onSocieteChange, employes, isLoading, isE
   return (
     <div className="flex flex-col h-full rounded-lg border shadow-sm bg-zinc-100/80">
       <div className="p-3 border-b rounded-t-lg bg-zinc-200/50 space-y-2">
-        <SocieteChoix societe={societe} onChange={onSocieteChange} />
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <input

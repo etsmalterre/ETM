@@ -5,7 +5,9 @@
 // windev_migration docs/plan.md D9: data WinDev never had is born in
 // PostgreSQL, in its own database. Its own database rather than a table in
 // `espace_client` because it is personal data (birthdays, photos) that only two
-// people may read. Linked to HFSQL by `idutilisateur` only.
+// people may read. Linked to `mps` by two ids only: `idutilisateur` (the ERP
+// account) and `idbonnetier` (the workshop's bonnetier, whose photo the fiche
+// then decides: lib/rh-bonnetier.ts).
 // Without RH_PG_URL the feature is off: the routes answer 503.
 
 import postgres from 'postgres'
@@ -240,6 +242,15 @@ export const MIGRATIONS: string[] = [
    ALTER TABLE employe ADD COLUMN IF NOT EXISTS ville text NOT NULL DEFAULT '';
    ALTER TABLE employe ADD COLUMN IF NOT EXISTS urgence_nom text NOT NULL DEFAULT '';
    ALTER TABLE employe ADD COLUMN IF NOT EXISTS urgence_telephone text NOT NULL DEFAULT '';`,
+  // Slot 11: the bonnetier a fiche is (2026-12-05, lib/rh-bonnetier.ts):
+  // `mps.bonnetier.IDbonnetier`, NULL = none. Once linked, the fiche's photo is
+  // the bonnetier's everywhere in the workshop (lib/bonnetier-photo.ts). One
+  // fiche per bonnetier at most: the partial unique index is the last word,
+  // the writers check first to name the fiche that holds it. No foreign key:
+  // the bonnetier lives in another database. Additive and idempotent.
+  `ALTER TABLE employe ADD COLUMN IF NOT EXISTS idbonnetier integer;
+   CREATE UNIQUE INDEX IF NOT EXISTS employe_idbonnetier ON employe (idbonnetier)
+     WHERE idbonnetier IS NOT NULL;`,
 ]
 
 function db(): Sql {
@@ -322,6 +333,9 @@ export interface Employe {
    *  Computed at read time, never stored. */
   arretEnCours: { id: number; dateFin: string } | null
   idutilisateur: number | null
+  /** `mps.bonnetier.IDbonnetier` of the bonnetier this fiche is, or null. Linked,
+   *  the fiche's photo is the one of the workshop (lib/rh-bonnetier.ts). */
+  idbonnetier: number | null
   heuresContrat: number
   /** ISO timestamp of the photo, null = no photo (also the cache-buster). */
   photoMaj: string | null
@@ -353,6 +367,7 @@ interface EmployeRow {
   date_naissance: string | null
   date_depart: string | null
   idutilisateur: number | null
+  idbonnetier: number | null
   heures_contrat: string
   photo_maj: Date | null
   arret_id: number | null
@@ -382,6 +397,7 @@ function versEmploye(r: EmployeRow, aujourdhui: string): Employe {
     archive,
     arretEnCours: !archive && r.arret_id && r.arret_fin ? { id: r.arret_id, dateFin: r.arret_fin } : null,
     idutilisateur: r.idutilisateur,
+    idbonnetier: r.idbonnetier,
     heuresContrat: Number(r.heures_contrat),
     photoMaj: r.photo_maj ? r.photo_maj.toISOString() : null,
     ...(r.email_perso === undefined ? {} : {
@@ -403,7 +419,7 @@ const COLONNES_EMPLOYE = `id, prenom, nom, societe, poste, email,
   to_char(date_embauche, 'YYYY-MM-DD') AS date_embauche,
   to_char(date_naissance, 'YYYY-MM-DD') AS date_naissance,
   to_char(date_depart, 'YYYY-MM-DD') AS date_depart,
-  idutilisateur, heures_contrat, photo_maj`
+  idutilisateur, idbonnetier, heures_contrat, photo_maj`
 
 // $1 = today in Paris. The arrêt that covers it: at most one, arrêts never
 // overlap. The lateral exposes only names `employe` does not have.
@@ -453,6 +469,9 @@ export interface ChampsEmploye {
   /** Omitted = the ERP account link is left as it is; null clears it. The fiche
    *  no longer shows nor sends it since 2026-12-04. */
   idutilisateur?: number | null
+  /** Omitted = the bonnetier link is left as it is; null clears it. The caller
+   *  checks it first and follows it up (lib/rh-bonnetier-lien.ts). */
+  idbonnetier?: number | null
   /** Omitted = the contract hours are left as they are (the fiche no longer
    *  shows nor sends them since 2026-12-04; the column is kept). */
   heuresContrat?: number
@@ -476,7 +495,9 @@ export async function modifierEmploye(id: number, c: ChampsEmploye, par: string)
     UPDATE employe SET
       prenom = ${c.prenom}, nom = ${c.nom}, poste = ${c.poste}, email = ${c.email},
       date_embauche = ${c.dateEmbauche}, date_naissance = ${c.dateNaissance},
-      idutilisateur = ${c.idutilisateur === undefined ? s`idutilisateur` : c.idutilisateur}, heures_contrat = COALESCE(${c.heuresContrat ?? null}, heures_contrat),
+      idutilisateur = ${c.idutilisateur === undefined ? s`idutilisateur` : c.idutilisateur},
+      idbonnetier = ${c.idbonnetier === undefined ? s`idbonnetier` : c.idbonnetier},
+      heures_contrat = COALESCE(${c.heuresContrat ?? null}, heures_contrat),
       societe = COALESCE(${c.societe ?? null}, societe),
       date_depart = ${c.dateDepart === undefined ? s`date_depart` : c.dateDepart},
       email_perso = COALESCE(${c.emailPerso ?? null}, email_perso),
@@ -519,6 +540,51 @@ export async function ecrirePhoto(id: number, jpeg: Buffer | null, par: string):
       modifie_le = now(), modifie_par = ${par}
     WHERE id = ${id} RETURNING photo_maj`
   return row?.photo_maj ? row.photo_maj.toISOString() : null
+}
+
+/** A photo for a fiche that has none (a bonnetier's, adopted when the two are
+ *  linked): never over a photo loaded in RH. False when the fiche has one. */
+export async function ecrirePhotoSiAbsente(id: number, jpeg: Buffer, par: string): Promise<boolean> {
+  const s = await conn()
+  const r = await s`
+    UPDATE employe SET photo = ${jpeg}, photo_maj = now(), modifie_le = now(), modifie_par = ${par}
+    WHERE id = ${id} AND photo IS NULL`
+  return r.count > 0
+}
+
+// ── The bonnetier a fiche is (lib/rh-bonnetier.ts) ──
+
+export interface FicheBonnetier {
+  idEmploye: number
+  idBonnetier: number
+  prenom: string
+  nom: string
+  /** null = the fiche has no photo. */
+  photoMaj: Date | null
+}
+
+/** Every fiche linked to a bonnetier. Names and the photo's date, never its bytes. */
+export async function listerFichesBonnetiers(): Promise<FicheBonnetier[]> {
+  const s = await conn()
+  const rows = await s<{ id: number; idbonnetier: number; prenom: string; nom: string; photo_maj: Date | null }[]>`
+    SELECT id, idbonnetier, prenom, nom, photo_maj FROM employe WHERE idbonnetier IS NOT NULL`
+  return rows.map((r) => ({ idEmploye: r.id, idBonnetier: r.idbonnetier, prenom: r.prenom, nom: r.nom, photoMaj: r.photo_maj }))
+}
+
+/** Write the link alone; null clears it. Throws on a bonnetier another fiche
+ *  holds (`estLienDejaPris`). */
+export async function ecrireLienBonnetier(id: number, idbonnetier: number | null, par: string): Promise<boolean> {
+  const s = await conn()
+  const r = await s`
+    UPDATE employe SET idbonnetier = ${idbonnetier}, modifie_le = now(), modifie_par = ${par}
+    WHERE id = ${id}`
+  return r.count > 0
+}
+
+/** The unique index refused a second fiche for one bonnetier (two saves at once). */
+export function estLienDejaPris(err: unknown): boolean {
+  const e = err as { code?: string; constraint_name?: string } | null
+  return e?.code === '23505' && e.constraint_name === 'employe_idbonnetier'
 }
 
 // ── Documents (ordinary files of a fiche, lib/rh-documents.ts) ──

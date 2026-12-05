@@ -50,7 +50,8 @@
 
 import { Router, type Request, type Response, type Router as RouterType } from 'express'
 import { z } from 'zod'
-import { query, queryRaw, fixEncoding } from '../lib/hfsql-auto.js'
+import { query, fixEncoding } from '../lib/hfsql-auto.js'
+import { repondrePhotoBonnetier, taillePhoto } from '../lib/bonnetier-photo.js'
 import { trmUserHasPermission } from '../lib/permissions-trm.js'
 import { isEffectiveAdmin } from '../lib/auth.js'
 import { n } from '../lib/sst-shared.js'
@@ -528,43 +529,19 @@ ofTrmRouter.get('/lookups/lots', async (req: Request, res: Response) => {
   }
 })
 
-// GET /api/of-trm/bonnetiers/:id/photo — bonnetier portrait blob for the event
-// timelines. Same blob rules as the etudes-coloris photo proxy: empty BinMemo
-// passes IS NOT NULL, so 404 on an empty buffer and let the Avatar fall back
-// to initials.
+// GET /api/of-trm/bonnetiers/:id/photo[?size=96]: bonnetier portrait for the
+// event timelines: the photo of the RH fiche linked to him, else
+// bonnetier.photo, resized and revalidated at each load like every other
+// reader (lib/bonnetier-photo.ts). 404 when there is none: the Avatar falls
+// back to initials.
 ofTrmRouter.get('/bonnetiers/:id/photo', async (req: Request, res: Response) => {
   try {
     const id = parseInt(String(req.params.id), 10)
     if (isNaN(id) || id <= 0) { res.status(400).json({ error: 'Invalid ID' }); return }
-
-    const rows = await queryRaw(`SELECT photo FROM bonnetier WHERE IDbonnetier = ${id}`)
-    if (rows.length === 0) { res.status(404).json({ error: 'Not found' }); return }
-    const raw = (rows[0] as any).photo
-    if (raw == null) { res.status(404).json({ error: 'No photo' }); return }
-    let buf: Buffer
-    if (raw instanceof ArrayBuffer) buf = Buffer.from(raw)
-    else if (Buffer.isBuffer(raw)) buf = raw
-    else { res.status(404).json({ error: 'No photo' }); return }
-    if (buf.length === 0 || (buf.length === 1 && buf[0] === 0)) {
-      res.status(404).json({ error: 'No photo' }); return
-    }
-
-    let contentType = 'application/octet-stream'
-    if (buf.length >= 4) {
-      const h = buf.subarray(0, 4)
-      if (h[0] === 0x89 && h[1] === 0x50 && h[2] === 0x4e && h[3] === 0x47) contentType = 'image/png'
-      else if (h[0] === 0xff && h[1] === 0xd8) contentType = 'image/jpeg'
-    }
-    res.setHeader('Content-Type', contentType)
-    res.setHeader('Content-Disposition', 'inline')
-    res.setHeader('Cache-Control', 'private, max-age=3600')
-    res.removeHeader('X-Frame-Options')
-    res.removeHeader('Content-Security-Policy')
-    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin')
-    res.send(buf)
+    await repondrePhotoBonnetier(req, res, id, taillePhoto(req.query.size))
   } catch (err) {
     console.error('Error fetching bonnetier photo:', err)
-    res.status(500).json({ error: 'Internal server error' })
+    if (!res.headersSent) res.status(500).json({ error: 'Internal server error' })
   }
 })
 

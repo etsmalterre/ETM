@@ -7,13 +7,20 @@
 // apps/api/src/lib/rh-acces.ts). Data in the PostgreSQL database `rh`
 // (apps/api/src/lib/rh-store.ts), never in HFSQL.
 //
-// One screen for both companies (2026-12-03). The company is chosen IN the
-// screen, on top of the list (2026-12-04, components/rh/SocieteChoix.tsx: no
-// header tab, a choice shared with RH › Entretiens), and the list then holds
-// that company's employees only. A fiche created there belongs to it; the
-// field « Société » moves a fiche to the other one. Changing company remounts
-// the screen (`key`), so no selection, search nor draft crosses over; the
-// unsaved-changes guard runs first.
+// RH is where a photo is loaded or changed (2026-12-05). A Tricotage Malterre
+// fiche names its bonnetier (Identité, edit mode, « Bonnetier »): its photo is
+// then the one of the atelier, the pointeuse and the TRS, and a fiche without
+// a photo takes the bonnetier's existing one when the two are linked (API
+// lib/rh-bonnetier.ts).
+//
+// One screen for both companies (2026-12-03). The company comes from the
+// console: its entity selector, under the logo, and the route
+// `/rh/:societe/employes` give the required `societe` prop (Vincent,
+// 2026-12-05; from 2026-12-04 to that day it was a switch in the screen, on
+// top of the list). The list holds that company's employees only, and a fiche
+// created there belongs to it. Another company is another route: the screen
+// remounts (`key`), so no selection, search nor draft crosses over, and the
+// unsaved-changes guard stops the route change first (`useBlocker`).
 //
 // Someone who left is ARCHIVED, never deleted (2026-12-03): the departure date
 // is the one source of truth (API lib/rh-depart.ts, `employe.archive` computed
@@ -49,13 +56,13 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { MasterDetailLayout } from '@/components/layout/MasterDetailLayout'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { PopoverSelect } from '@/components/ui/popover-select'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { UnsavedChangesDialog } from '@/components/shared/UnsavedChangesDialog'
 import { useUnsavedGuard } from '@/hooks/useUnsavedGuard'
 import { useAutoSelectFirst } from '@/hooks/useAutoSelectFirst'
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout'
 import { RhGate } from '@/components/rh/RhGate'
-import { useSocieteRh } from '@/components/rh/SocieteChoix'
 import { EmployeList, filtrerEmployes, filtrerParEtat, useEmployeSelection, useEmployes, type FiltreEtat } from '@/components/rh/EmployeList'
 import { SuiviCard } from '@/components/rh/SuiviCard'
 import { ArretsCard, useArretsRh } from '@/components/rh/ArretsCard'
@@ -76,6 +83,7 @@ import {
   ongletDemande,
   photoUrl,
   todayIso,
+  type BonnetierRh,
   type Employe,
   type OngletFiche,
   type SocieteRh,
@@ -100,6 +108,8 @@ interface Draft {
   ville: string
   urgenceNom: string
   urgenceTelephone: string
+  /** The bonnetier this fiche is, 0 = none (Tricotage Malterre fiches only). */
+  idbonnetier: number
 }
 
 function draftDe(e: Employe): Draft {
@@ -118,19 +128,19 @@ function draftDe(e: Employe): Draft {
     ville: e.coordonnees?.ville ?? '',
     urgenceNom: e.coordonnees?.urgenceNom ?? '',
     urgenceTelephone: e.coordonnees?.urgenceTelephone ?? '',
+    idbonnetier: e.idbonnetier ?? 0,
   }
 }
 
-export function RhEmployes() {
-  const [societe, setSociete] = useSocieteRh()
+export function RhEmployes({ societe }: { societe: SocieteRh }) {
   return (
     <RhGate>
-      <RhEmployesScreen key={societe} societe={societe} onSociete={setSociete} />
+      <RhEmployesScreen key={societe} societe={societe} />
     </RhGate>
   )
 }
 
-function RhEmployesScreen({ societe, onSociete }: { societe: SocieteRh; onSociete: (s: SocieteRh) => void }) {
+function RhEmployesScreen({ societe }: { societe: SocieteRh }) {
   const queryClient = useQueryClient()
   const [selectedId, setSelectedId] = useEmployeSelection(societe)
   const [searchQuery, setSearchQuery] = useState('')
@@ -144,8 +154,8 @@ function RhEmployesScreen({ societe, onSociete }: { societe: SocieteRh; onSociet
   const [confirmDesarchiver, setConfirmDesarchiver] = useState(false)
   // A link may name the centre tab to open (RH › Entretiens › « Fiche » opens
   // « Entretiens », where the signed paper is filed). The request is read
-  // once, then cleared from the history entry so that a company switch or a
-  // reload does not replay it.
+  // once, then cleared from the history entry so that a reload does not
+  // replay it.
   const location = useLocation()
   const navigate = useNavigate()
   const [ongletInitial] = useState<OngletFiche | null>(() => ongletDemande(location.state))
@@ -235,11 +245,20 @@ function RhEmployesScreen({ societe, onSociete }: { societe: SocieteRh; onSociet
           ville: draft.ville.trim(),
           urgenceNom: draft.urgenceNom.trim(),
           urgenceTelephone: draft.urgenceTelephone.trim(),
+          // The bonnetier link is a Tricotage Malterre field: an ETS Malterre
+          // fiche does not send it, and the API leaves it as it is.
+          ...(detail?.societe === 'trm' ? { idbonnetier: draft.idbonnetier || null } : {}),
         }),
       })
     },
-    onSuccess: () => { invalidate(); setIsEditing(false) },
-    onError: (err: Error & { body?: { issues?: Array<{ path: string[] }> } }) => {
+    // A fiche just linked may have taken its bonnetier's photo: the refetch
+    // of the fiche and of the list brings it, with who holds which bonnetier.
+    onSuccess: () => {
+      invalidate()
+      queryClient.invalidateQueries({ queryKey: ['rh', 'bonnetiers'] })
+      setIsEditing(false)
+    },
+    onError: (err: Error & { body?: { message?: string; issues?: Array<{ path: string[] }> } }) => {
       const champ = err.body?.issues?.[0]?.path?.[0]
       const libelles: Record<string, string> = {
         prenom: 'Le prénom est obligatoire.',
@@ -247,7 +266,8 @@ function RhEmployesScreen({ societe, onSociete }: { societe: SocieteRh; onSociet
         emailPerso: 'L’email perso n’est pas une adresse valide.',
         dateDepart: 'La date de départ ne peut pas précéder la date d’embauche.',
       }
-      setSaveError((champ && libelles[champ]) || 'L’enregistrement a échoué.')
+      // A refused bonnetier link comes with its own sentence (the fiche that holds him).
+      setSaveError((champ && libelles[champ]) || err.body?.message || 'L’enregistrement a échoué.')
     },
   })
 
@@ -315,14 +335,6 @@ function RhEmployesScreen({ societe, onSociete }: { societe: SocieteRh; onSociet
     })
   }, [guard, setSelectedId])
 
-  /** To the other company: like another row, behind the unsaved-changes guard. */
-  const handleSociete = useCallback((s: SocieteRh) => {
-    guard.guardAction(() => {
-      setIsEditing(false)
-      onSociete(s)
-    })
-  }, [guard, onSociete])
-
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => (d ? { ...d, [k]: v } : d))
 
   return (
@@ -330,8 +342,6 @@ function RhEmployesScreen({ societe, onSociete }: { societe: SocieteRh; onSociet
       <MasterDetailLayout
         list={
           <EmployeList
-            societe={societe}
-            onSocieteChange={handleSociete}
             employes={filtered}
             isLoading={isLoading}
             isError={isError}
@@ -531,14 +541,13 @@ function DetailHeader({ employe, isLoading, isEditing, draft, onStartEdit, onCan
   const depart = employe?.dateDepart ?? null
   return (
     <div className="flex-shrink-0 pt-0.5">
-      <div className="flex items-center gap-3">
-        {employe && !isEditing ? (
-          <Avatar className="h-11 w-11 rounded-lg text-sm" src={photoUrl(employe)} alt={nomComplet(employe)} fallback={initiales(employe)} />
-        ) : (
-          <div className={cn('h-11 w-11 rounded-lg flex items-center justify-center', isEditing ? 'bg-accent/15' : 'icon-box-gold')}>
-            <IdCard className="h-5 w-5" />
-          </div>
-        )}
+      {/* No photo and no icon box in this header, the name only (Vincent,
+          2026-12-05, on two captures: « enleve la photo d'ici », then « enleve
+          aussi l'icone, je ne veux que le prenom et nom »). His decision for
+          this screen, against mps_designer § 6 which prescribes the box: do
+          not put it back. `min-h-11` keeps the height the box gave the row,
+          so the header does not move between view, edit and loading. */}
+      <div className="flex items-center gap-3 min-h-11">
         <div className="min-w-0 flex-1">
           {isLoading ? (
             <div className="h-8 w-48 bg-muted animate-pulse rounded" />
@@ -783,6 +792,9 @@ function IdentiteTab({ employe, isEditing, draft, onDraft, onPhotoChanged, autoF
             <Field label="Poste">
               <input className={inputClass} value={draft.poste} onChange={(e) => onDraft('poste', e.target.value)} placeholder="Ex. Accueil et expéditions" />
             </Field>
+            {employe.societe === 'trm' && (
+              <BonnetierField employeId={employe.id} value={draft.idbonnetier} onChange={(id) => onDraft('idbonnetier', id)} />
+            )}
             <Field label="Date de naissance">
               <input className={inputClass} type="date" value={draft.dateNaissance} onChange={(e) => onDraft('dateNaissance', e.target.value)} />
             </Field>
@@ -809,6 +821,45 @@ function IdentiteTab({ employe, isEditing, draft, onDraft, onPhotoChanged, autoF
       )}
       <CoordonneesCards employe={employe} isEditing={isEditing} draft={draft} onDraft={onDraft} />
     </>
+  )
+}
+
+/** Which bonnetier of the workshop this fiche is (Tricotage Malterre, edit
+ *  mode). Offered: the bonnetiers no other fiche holds, those still in the
+ *  workshop first. Mounted in edit mode only, so the list is read on demand. */
+function BonnetierField({ employeId, value, onChange }: {
+  employeId: number
+  value: number
+  onChange: (id: number) => void
+}) {
+  const { data: bonnetiers, isLoading } = useQuery<BonnetierRh[]>({
+    queryKey: ['rh', 'bonnetiers'],
+    queryFn: () => apiFetch('/rh/bonnetiers'),
+  })
+  const options = useMemo(
+    () => (bonnetiers ?? [])
+      .filter((b) => !b.fiche || b.fiche.id === employeId)
+      .map((b) => ({
+        id: b.id,
+        primary: [b.prenom, b.nom].filter(Boolean).join(' ') || `Bonnetier ${b.id}`,
+        secondary: b.archive ? 'archivé' : undefined,
+      })),
+    [bonnetiers, employeId],
+  )
+  return (
+    <Field label="Bonnetier">
+      <PopoverSelect
+        options={options}
+        value={value}
+        onChange={onChange}
+        emptyLabel="Aucun"
+        mutedSecondary
+        disabled={isLoading}
+      />
+      <p className="text-[11px] text-muted-foreground">
+        La photo de cette fiche est alors celle de l’atelier, de la pointeuse et du TRS.
+      </p>
+    </Field>
   )
 }
 
@@ -1056,7 +1107,6 @@ function PhotoBlock({ employe, isEditing, onChanged, children }: {
             </Button>
           )}
           {erreur && <p className="text-xs text-destructive flex items-center gap-1"><AlertCircle className="h-3 w-3" />{erreur}</p>}
-          <p className="text-[11px] text-muted-foreground">Enregistrée tout de suite, recadrée en carré.</p>
         </div>
       ) : (
         <div className="min-w-0 flex-1 space-y-0.5">{children}</div>

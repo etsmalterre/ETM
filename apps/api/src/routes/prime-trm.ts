@@ -3,7 +3,7 @@ import React from 'react'
 import { renderToBuffer } from '@react-pdf/renderer'
 import { query, fixEncoding, queryB64Text } from '../lib/hfsql-auto.js'
 import { resolveMachineLabels } from '../lib/production-trm.js'
-import { photoBonnetier, taillePhoto } from '../lib/bonnetier-photo.js'
+import { repondrePhotoBonnetier, taillePhoto } from '../lib/bonnetier-photo.js'
 import { PrimePdf, type PrimePdfData } from '../lib/pdf/PrimePdf.js'
 import { baremePour } from '../lib/bareme-prime-trm.js'
 
@@ -607,9 +607,11 @@ primeTrmRouter.get('/', async (req: Request, res: Response) => {
   }
 })
 
-// GET /api/prime-trm/bonnetiers/:id/photo?size=96 — JPEG portrait from
-// bonnetier.photo (lib/bonnetier-photo.ts, shared with the pointage tablet).
-// 404 when absent/unreadable; the web falls back to an initials avatar.
+// GET /api/prime-trm/bonnetiers/:id/photo?size=96: JPEG portrait of a
+// bonnetier: the photo of the RH fiche linked to him, else bonnetier.photo
+// (lib/bonnetier-photo.ts, shared with the OF timelines and the pointage
+// tablet). Revalidated at each load (ETag, 304). 404 when there is none; the
+// web falls back to an initials avatar.
 primeTrmRouter.get('/bonnetiers/:id/photo', async (req: Request, res: Response) => {
   try {
     const id = parseInt(String(req.params.id), 10)
@@ -617,19 +619,10 @@ primeTrmRouter.get('/bonnetiers/:id/photo', async (req: Request, res: Response) 
       res.status(400).json({ error: 'Invalid id' })
       return
     }
-    const out = await photoBonnetier(id, taillePhoto(req.query.size))
-    if (!out) {
-      res.status(404).json({ error: 'No photo' })
-      return
-    }
-
-    res.setHeader('Content-Type', 'image/jpeg')
-    res.setHeader('Cache-Control', 'private, max-age=86400')
-    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin')
-    res.send(out)
+    await repondrePhotoBonnetier(req, res, id, taillePhoto(req.query.size))
   } catch (err) {
     console.error('Error fetching bonnetier photo:', err)
-    res.status(500).json({ error: 'Internal server error' })
+    if (!res.headersSent) res.status(500).json({ error: 'Internal server error' })
   }
 })
 

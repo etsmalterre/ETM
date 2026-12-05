@@ -37,6 +37,10 @@ export interface Employe {
    *  someone who left. Never derive it here. */
   arretEnCours: { id: number; dateFin: string } | null
   idutilisateur: number | null
+  /** The bonnetier of the workshop this fiche is, or null. Linked, the fiche's
+   *  photo is the one of the atelier, the pointeuse and the TRS (API
+   *  lib/rh-bonnetier.ts). */
+  idbonnetier: number | null
   heuresContrat: number
   photoMaj: string | null
   /** Personal contact details: on a fiche read, never in the list. */
@@ -55,6 +59,16 @@ export interface CoordonneesEmploye {
   urgenceTelephone: string
 }
 export const MAX_TELEPHONE = 30
+
+/** A bonnetier a fiche can be linked to (GET /rh/bonnetiers), with the fiche
+ *  that already holds it: one fiche per bonnetier. */
+export interface BonnetierRh {
+  id: number
+  prenom: string
+  nom: string
+  archive: boolean
+  fiche: { id: number; nom: string } | null
+}
 
 // ── Documents (apps/api/src/lib/rh-documents.ts) ──
 

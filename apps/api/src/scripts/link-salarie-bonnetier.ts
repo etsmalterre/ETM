@@ -2,7 +2,9 @@
  * Link a pointage salarié to his MPS bonnetier: `pointage.lst_salarie.id_mps`.
  *
  * Two things hang off that id: the photo on the pointage tablet
- * (routes/pointage.ts → bonnetier.photo) and the presence journal the TRS read
+ * (routes/pointage.ts → the bonnetier's photo: his RH fiche's when one is
+ * linked to him, else bonnetier.photo, lib/bonnetier-photo.ts; the RH link is
+ * another script, rh-lier-bonnetiers.ts) and the presence journal the TRS read
  * (`mps.pointage`, written only when id_mps > 0 — by the tablet, and by the
  * old WinDev pointeuse as well).
  *
