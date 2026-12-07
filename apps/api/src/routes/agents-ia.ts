@@ -57,6 +57,7 @@ import { apportMesures, conseiller, libelleEtat, mesurer, MODES_COMPETENCE, FENE
 import { changerModeCompetence, etatCompetence, modePlafonne, noteBinaire, reglerCycle } from '../lib/agents/store.js'
 import { competenceDuRun, pointsBl, referenceBl, runsDesCompetences } from '../lib/agents/flux-ennoblisseur/competences-flux.js'
 import { mailsDuFlux } from '../lib/agents/flux-ennoblisseur/mails.js'
+import { indexerTriage, sourceDuFil } from '../lib/charge-ops/lecture.js'
 import { NOTE_MAX } from '../lib/agents/notes-courtes.js'
 
 const routes: RouterType = Router()
@@ -772,17 +773,32 @@ routes.get('/:slug/runs/:id/mail', async (req, res) => {
   if (session(req, res) === null) return
   const def = agentOu404(req, res)
   if (!def || !triageOu409(def, res)) return
-  const r = await lireRun(def.slug, req.params.id)
+  // Every run read once: the run itself, and the Triage of each message of the thread.
+  const runs = await lireRuns(def.slug)
+  const r = runs.find((x) => x.id === req.params.id)
   if (!r?.message?.threadId) { res.status(404).json({ error: 'exécution introuvable' }); return }
+  // The categories that stand per message (latest run, after correction): the
+  // same index as Charge opérationnelle.
+  const triage = indexerTriage(runs)
   try {
     const fil = await lireFil(TRIAGE_BOITE, r.message.threadId)
     res.json({
       messageId: r.message.id,
-      messages: fil.map((m) => ({
+      messages: fil.map((m, i) => {
+        // A sent mail without its own run borrows the categories of the latest
+        // triaged received mail before it (Charge opérationnelle's rule).
+        const source = triage.parMail.has(m.id) || !m.envoye
+          ? null
+          : sourceDuFil(fil.slice(0, i).filter((x) => !x.envoye).map((x) => x.id).reverse(), triage.parMail)
+        return {
         id: m.id, de: m.de, a: m.a, cc: m.cc, sujet: m.sujet, date: m.date, envoye: m.envoye,
+        categories: triage.parMail.get(source ?? m.id) ?? null,
+        categoriesDe: source,
+        runId: triage.runs.get(m.id)?.id ?? null,
         texte: m.texte.length > 20_000 ? `${m.texte.slice(0, 20_000)}…` : m.texte,
         piecesJointes: m.piecesJointes.map((p, n) => ({ n, nom: p.nom, mimeType: p.mimeType, taille: p.taille })),
-      })),
+        }
+      }),
     })
   } catch (err) {
     console.error('[agents-ia] triage mail failed:', err)

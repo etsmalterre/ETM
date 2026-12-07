@@ -13,6 +13,7 @@
 
 import * as fs from 'node:fs'
 import { google, type gmail_v1 } from 'googleapis'
+import { gmailDevActif, lireFilDev, pieceJointeDev } from './gmail-dev.js'
 
 type JwtClient = InstanceType<typeof google.auth.JWT>
 
@@ -163,6 +164,7 @@ function complet(m: gmail_v1.Schema$Message): MessageComplet {
 
 /** Every message of a thread with its body, oldest first. */
 export async function lireFil(mailbox: string, threadId: string): Promise<MessageComplet[]> {
+  if (gmailDevActif()) return lireFilDev(threadId)
   const r = await client(mailbox).users.threads.get({ userId: 'me', id: threadId, format: 'full' })
   return (r.data.messages ?? []).map(complet)
 }
@@ -180,6 +182,8 @@ export async function listerTousMessages(mailbox: string, q: string, max = 1000)
 }
 
 export async function lirePieceJointe(mailbox: string, messageId: string, attachmentId: string): Promise<Buffer> {
+  // Dev fixture: the attachment id is « <nom>|<mimeType> », see seed-gmail-dev.ts.
+  if (gmailDevActif()) { const [nom, mime] = attachmentId.split('|'); return pieceJointeDev(nom ?? '', mime ?? '') }
   const r = await client(mailbox).users.messages.attachments.get({ userId: 'me', messageId, id: attachmentId })
   return Buffer.from(r.data.data ?? '', 'base64url')
 }

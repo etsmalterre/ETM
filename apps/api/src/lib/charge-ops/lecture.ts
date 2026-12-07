@@ -124,15 +124,18 @@ interface LigneMailFlux {
 /** Unmarked = a person: only the code that sends without one marks its mails. */
 const expediteurDe = (v: string | null): Expediteur => (v === 'tricobot' || v === 'application' ? v : 'personne')
 
-/** The categories of a sent mail: those of the latest triaged received mail of
- *  its thread dated before it (`recus`, latest first). */
-function categoriesDuFil(recus: readonly string[] | undefined, categories: Map<string, string[]> | null): string[] | null {
+/** The received mail a sent mail borrows its categories from: the latest
+ *  triaged received mail of its thread dated before it (`recus`, latest first).
+ *  Also read by the Triage run's thread (routes/agents-ia.ts). */
+export function sourceDuFil(recus: readonly string[] | undefined, categories: ReadonlyMap<string, string[]> | null): string | null {
   if (!recus || !categories) return null
-  for (const id of recus) {
-    const c = categories.get(id)
-    if (c) return c
-  }
-  return null
+  return recus.find((id) => categories.has(id)) ?? null
+}
+
+/** The categories of a sent mail: those of its `sourceDuFil`. */
+function categoriesDuFil(recus: readonly string[] | undefined, categories: Map<string, string[]> | null): string[] | null {
+  const id = sourceDuFil(recus, categories)
+  return id === null ? null : categories!.get(id)!
 }
 
 /** `fils` = for each sent mail, the received mails of its thread dated before
