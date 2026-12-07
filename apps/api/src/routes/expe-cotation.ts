@@ -252,9 +252,12 @@ async function filARelancer(t: Transport, objet: ObjetRelance, idcotation: numbe
     const c = await filCotation(t.idenvoi, idcotation)
     return c ? { to: c.to, cc: c.cc, sujet: c.sujet, message_id: c.message_id, thread_id: c.thread_id } : null
   }
+  // A request declared by hand (someone else asked the carrier) has no mail
+  // to answer.
   const [d] = await mpsPg()<{ detail: Record<string, unknown> | null }[]>`
     SELECT detail FROM envoi_evenement
      WHERE idenvoi = ${t.idenvoi} AND type = 'enlevement_demande' AND annule_le IS NULL
+       AND detail->>'sans_mail' IS DISTINCT FROM 'true'
      ORDER BY cree_le DESC LIMIT 1`
   if (!d?.detail) return null
   const liste = (v: unknown) => (Array.isArray(v) ? v.map(String).filter(Boolean) : [])

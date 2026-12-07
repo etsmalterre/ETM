@@ -22,9 +22,17 @@
 // THE STATUS IS COMPUTED from dated facts, never stored (docs/plan.md §3):
 //   en_preparation   the transport exists, the racks are not counted yet
 //   pret_a_partir    the number of racks is known: the goods are packed
-//   depart_demande   the pickup request was e-mailed to the carrier
+//   depart_demande   the pickup request was e-mailed to the carrier, or a
+//                    person declared it asked (someone else ordered the truck)
 //   en_transit       a person declared the truck gone
 //   livre            a person confirmed the delivery
+//
+// THE STATUS PILL OF EXPE (« Changer », Vincent 2026-12-07) still writes no
+// status: choosing one dates the fact that proves it and cancels the facts
+// beyond it. `changementsStatut` is the one place that says what each choice
+// does, read by the screen (Transport.changements_statut) and by the write.
+// Why it exists: MATEL orders Cognard itself for what leaves from its dock,
+// so our pickup mail never goes and the transport stayed « prêt à partir ».
 //
 // RED AND AMBER (one rule for every Malterre app): red = Malterre must act
 // now, amber = Malterre could act now, neutral = someone else works in normal
@@ -72,6 +80,10 @@ export interface Fait {
   par: string
   /** Who a mail was sent to (request, announcement). */
   destinataires: string[]
+  /** A pickup request declared by a person: Expe sent no mail, someone else
+   *  asked the carrier (the sous-traitant, a phone call). Cancellable, unlike
+   *  a request that left by mail. */
+  sans_mail: boolean
 }
 
 /** A document a transport carries. */
@@ -172,6 +184,9 @@ export interface Transport {
   nb_fichiers: number
   /** A pickup was asked: the transport can no longer be undone. */
   engage: boolean
+  /** What choosing each of the five statuses by hand would do (the pill
+   *  « Changer »), in the order of the steps. */
+  changements_statut: ChangementStatut[]
   /** The prices asked to carriers (tab « Prix »), oldest first. */
   cotations: Cotation[]
   /** The offer kept (envoi_offre.id), null when none. */
@@ -256,6 +271,55 @@ export function statutTransport(t: { nb_racks: number | null; faits: readonly Pi
   if (dernier(t.faits, 'parti')) return 'en_transit'
   if (dernier(t.faits, 'enlevement_demande')) return 'depart_demande'
   return t.nb_racks != null && t.nb_racks > 0 ? 'pret_a_partir' : 'en_preparation'
+}
+
+export const ORDRE_STATUTS: readonly StatutTransport[] = ['en_preparation', 'pret_a_partir', 'depart_demande', 'en_transit', 'livre']
+
+/** The fact that proves each of the three steps a fact proves. */
+const PREUVE: Partial<Record<StatutTransport, 'enlevement_demande' | 'parti' | 'livre'>> = {
+  depart_demande: 'enlevement_demande', en_transit: 'parti', livre: 'livre',
+}
+
+/** What choosing a status by hand does. */
+export interface ChangementStatut {
+  statut: StatutTransport
+  /** Why it cannot be chosen, or null. */
+  bloque: string | null
+  /** The fact a person dates to get there. Null when it stands already, and
+   *  for the two first steps: those are read from the racks, never declared. */
+  declare: 'enlevement_demande' | 'parti' | 'livre' | null
+  /** The facts cancelled on the way back. */
+  annule: Pick<Fait, 'id' | 'type' | 'date'>[]
+}
+
+/** What choosing each status does, in the order of the steps. Going forward
+ *  dates the fact that proves the step (no step in between is required: a
+ *  truck MATEL ordered has no racks counted here); going back cancels the
+ *  facts beyond it. A request that left by mail cannot be taken back, and the
+ *  two first steps follow the racks. The current status changes nothing. */
+export function changementsStatut(t: {
+  statut: StatutTransport
+  nb_racks: number | null
+  faits: readonly Pick<Fait, 'id' | 'type' | 'date' | 'sans_mail'>[]
+}): ChangementStatut[] {
+  const racks = t.nb_racks != null && t.nb_racks > 0
+  const etapeProuvee = (type: TypeFait) => ORDRE_STATUTS.findIndex((s) => PREUVE[s] === type)
+  return ORDRE_STATUTS.map((statut, rang): ChangementStatut => {
+    if (statut === t.statut) return { statut, bloque: null, declare: null, annule: [] }
+    const annule = t.faits.filter((f) => etapeProuvee(f.type) > rang)
+    const preuve = PREUVE[statut] ?? null
+    const bloque = annule.some((f) => f.type === 'enlevement_demande' && !f.sans_mail)
+      ? 'La demande d’enlèvement est partie par e-mail : elle ne peut pas être annulée.'
+      : statut === 'pret_a_partir' && !racks ? 'Saisissez d’abord les racks (Modifier).'
+      : statut === 'en_preparation' && racks ? 'Les racks sont comptés : le transport est prêt à partir.'
+      : null
+    return {
+      statut,
+      bloque,
+      declare: preuve && !t.faits.some((f) => f.type === preuve) ? preuve : null,
+      annule: annule.map((f) => ({ id: f.id, type: f.type, date: f.date })),
+    }
+  })
 }
 
 const jourMois = (ymd: string) => `${ymd.slice(8, 10)}/${ymd.slice(5, 7)}`
@@ -522,7 +586,7 @@ export interface FaitBrut {
   date: string
   cree_le: string
   par: string | null
-  detail: { to?: unknown; cc?: unknown } | null
+  detail: { to?: unknown; cc?: unknown; sans_mail?: unknown } | null
   annule_le?: string | null
   annule_par?: string | null
 }
@@ -569,14 +633,18 @@ export function journalDe(
 ): EntreeJournal[] {
   const out: EntreeJournal[] = [{ cle: 'cree', quand: e.cree_le, par: txt(e.cree_par), titre: 'Transport créé', details: [], annule: false, idfait: null }]
   for (const f of faits) {
-    const jourFait = f.type === 'parti' || f.type === 'livre'
+    // Declared by a person on a day (a mail carries its own date and cannot
+    // be taken back): the three facts the status pill writes and cancels.
+    const sansMail = f.type === 'enlevement_demande' && f.detail?.sans_mail === true
+    const jourFait = f.type === 'parti' || f.type === 'livre' || sansMail
     const a = [...adresses(f.detail?.to), ...adresses(f.detail?.cc)]
+    const titre = sansMail ? 'Enlèvement déclaré demandé' : TITRE_FAIT[f.type]
     out.push({
       cle: `fait-${f.id}`,
       quand: f.cree_le,
       par: txt(f.par),
-      titre: jourFait ? `${TITRE_FAIT[f.type]} le ${dateFr(f.date)}` : TITRE_FAIT[f.type],
-      details: a.length > 0 ? [`À ${a.join(', ')}`] : [],
+      titre: jourFait ? `${titre} le ${dateFr(f.date)}` : titre,
+      details: sansMail ? ['Sans e-mail d’Expe : demandé par quelqu’un d’autre'] : a.length > 0 ? [`À ${a.join(', ')}`] : [],
       annule: !!f.annule_le,
       idfait: jourFait && !f.annule_le ? Number(f.id) : null,
     })
@@ -585,8 +653,8 @@ export function journalDe(
         cle: `annule-${f.id}`,
         quand: f.annule_le,
         par: txt(f.annule_par),
-        titre: f.type === 'parti' ? 'Départ annulé' : f.type === 'livre' ? 'Livraison annulée' : 'Fait annulé',
-        details: [`${TITRE_FAIT[f.type]} le ${dateFr(f.date)} par erreur`],
+        titre: f.type === 'parti' ? 'Départ annulé' : f.type === 'livre' ? 'Livraison annulée' : sansMail ? 'Demande d’enlèvement annulée' : 'Fait annulé',
+        details: [`${titre} le ${dateFr(f.date)} par erreur`],
         annule: false,
         idfait: null,
       })
@@ -666,6 +734,7 @@ function faitDe(f: FaitBrut): Fait {
   return {
     id: Number(f.id), type: f.type, date: f.date, cree_le: f.cree_le, par: txt(f.par),
     destinataires: [...adresses(f.detail?.to), ...adresses(f.detail?.cc)],
+    sans_mail: f.detail?.sans_mail === true,
   }
 }
 
@@ -712,6 +781,7 @@ export function transportDe(
     journal: journalDe(e, tousFaits, lignesJournal, consultation),
     nb_fichiers: nbFichiers,
     engage: lesFaits.some((f) => f.type === 'enlevement_demande' || f.type === 'parti' || f.type === 'livre'),
+    changements_statut: changementsStatut({ statut, nb_racks: nbRacks, faits: lesFaits }),
     cotations: cotationsDe(consultation, Number(e.id), maintenant),
     idoffre_retenue: e.idoffre_retenue != null ? Number(e.idoffre_retenue) : null,
     prix_convenu: e.prix_convenu != null ? num(e.prix_convenu) : null,
@@ -813,6 +883,7 @@ export async function lireTransport(idenvoi: number, sql: Sql = mpsPg()): Promis
 export type CodeRefus =
   | 'transport_introuvable' | 'document_introuvable' | 'document_bloque' | 'bon_vide' | 'trajets_differents' | 'deja_dans_transport'
   | 'transport_engage' | 'transporteur_introuvable' | 'deja_declare' | 'date_invalide' | 'fait_introuvable' | 'fichier_introuvable'
+  | 'statut_refuse'
 
 /** A refusal the route turns into an HTTP status and a French message. */
 export class RefusTransport extends Error {
@@ -831,6 +902,7 @@ export const STATUT_REFUS: Record<CodeRefus, number> = {
   deja_dans_transport: 409,
   transport_engage: 409,
   deja_declare: 409,
+  statut_refuse: 409,
   date_invalide: 400,
 }
 
@@ -1204,12 +1276,63 @@ export async function declarerFait(
   })
 }
 
-/** Cancel a departure or a delivery declared by mistake. The row stays. A
- *  mail that was sent cannot be taken back: those facts are not cancellable. */
+const corpsStatut = z.object({
+  statut: z.enum(['en_preparation', 'pret_a_partir', 'depart_demande', 'en_transit', 'livre']),
+  date: jour.nullish(),
+})
+
+/** The body of PUT /api/expe/envois/:id/statut, or null. */
+export function lireStatut(body: unknown): { statut: StatutTransport; date: string | null } | null {
+  const p = corpsStatut.safeParse(body)
+  return p.success ? { statut: p.data.statut, date: p.data.date ?? null } : null
+}
+
+/** A person chooses the status of a transport (the pill « Changer »): what
+ *  `changementsStatut` says of that choice is written in one go. `date` is
+ *  the day of the fact to declare, never a day to come. */
+export async function changerStatut(
+  idenvoi: number, vers: { statut: StatutTransport; date: string | null }, par: Auteur, sql: Sql = mpsPg(), aujourdHui = aujourdHuiParis(),
+): Promise<void> {
+  await sql.begin(async (t) => {
+    const tx = t as unknown as Sql
+    await documentsDe(tx, idenvoi)
+    // The plan is read from the facts: one change at a time on a transport.
+    const [envoi] = await tx<{ nb_racks: number | null }[]>`SELECT nb_racks FROM envoi WHERE id = ${idenvoi} FOR UPDATE`
+    const lus = await tx<{ id: number; type: TypeFait; date: string; sans_mail: boolean }[]>`
+      SELECT id, type, date_fait::text AS date, COALESCE(detail->>'sans_mail', '') = 'true' AS sans_mail
+        FROM envoi_evenement WHERE idenvoi = ${idenvoi} AND annule_le IS NULL ORDER BY cree_le, id`
+    const faits = lus.map((f) => ({ id: Number(f.id), type: f.type, date: f.date, sans_mail: f.sans_mail }))
+    const nbRacks = envoi?.nb_racks != null && num(envoi.nb_racks) > 0 ? num(envoi.nb_racks) : null
+    const statut = statutTransport({ nb_racks: nbRacks, faits })
+    // Already there (a second click, another session): nothing to write.
+    if (vers.statut === statut) return
+    const plan = changementsStatut({ statut, nb_racks: nbRacks, faits }).find((c) => c.statut === vers.statut)
+    if (!plan) return
+    if (plan.bloque) throw new RefusTransport('statut_refuse', plan.bloque)
+    if (plan.declare && !vers.date) throw new RefusTransport('date_invalide', 'Indiquez le jour.')
+    if (plan.declare && vers.date && vers.date > aujourdHui) throw new RefusTransport('date_invalide', 'Cette date n’est pas encore arrivée.')
+    if (plan.annule.length > 0) {
+      await tx`
+        UPDATE envoi_evenement SET annule_le = now(), annule_par_id = ${par.id}, annule_par = ${par.nom}
+         WHERE idenvoi = ${idenvoi} AND annule_le IS NULL AND id IN ${tx(plan.annule.map((f) => f.id))}`
+    }
+    if (plan.declare) {
+      await tx`
+        INSERT INTO envoi_evenement (idenvoi, type, date_fait, detail, cree_par_id, cree_par)
+        VALUES (${idenvoi}, ${plan.declare}, ${vers.date}::date,
+                ${plan.declare === 'enlevement_demande' ? tx.json({ sans_mail: true }) : null}, ${par.id}, ${par.nom})`
+    }
+  })
+}
+
+/** Cancel a departure, a delivery or a pickup request declared by mistake.
+ *  The row stays. A mail that was sent cannot be taken back: a request Expe
+ *  e-mailed is not cancellable. */
 export async function annulerFait(idenvoi: number, idfait: number, par: Auteur, sql: Sql = mpsPg()): Promise<void> {
   const fait = await sql`
     UPDATE envoi_evenement SET annule_le = now(), annule_par_id = ${par.id}, annule_par = ${par.nom}
-     WHERE id = ${idfait} AND idenvoi = ${idenvoi} AND annule_le IS NULL AND type IN ('parti', 'livre')
+     WHERE id = ${idfait} AND idenvoi = ${idenvoi} AND annule_le IS NULL
+       AND (type IN ('parti', 'livre') OR (type = 'enlevement_demande' AND detail->>'sans_mail' = 'true'))
      RETURNING id`
   if (fait.length === 0) throw new RefusTransport('fait_introuvable', 'Ce fait n’existe plus. Actualisez la liste.')
 }

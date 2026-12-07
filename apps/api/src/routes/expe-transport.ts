@@ -16,6 +16,9 @@
 //   DELETE /envois/:id                     undo it (no pickup asked yet)
 //   POST   /envois/:id/faits               declare « parti » or « livré » on a day
 //   DELETE /envois/:id/faits/:idfait       cancel one of those, declared by mistake
+//   PUT    /envois/:id/statut              the status chosen by hand (the pill
+//                                          « Changer »): dates the fact that
+//                                          proves it, cancels the facts beyond
 //   GET    /envois/:id/fichiers, POST (multipart `fichier`), GET|DELETE /fichiers/:idf
 //                                          files dropped on it (signed CMR, photo)
 //   GET    /envois/:id/proposition         the carrier and the pickup day to offer
@@ -43,8 +46,8 @@ import { z } from 'zod'
 import { isEffectiveAdmin } from '../lib/auth.js'
 import { lireJours } from '../lib/expe-departs.js'
 import {
-  RefusTransport, STATUT_REFUS, TAILLE_MAX_FICHIER, ajouterFichier, annulerFait, blocage, lireDocuments, aujourdHuiParis, creerTransport, declarerFait, libellePrix,
-  defaireTransport, derniereDemande, enregistrerMail, lireCreation, lireFait, lireFichier, lireModifTransport, lireTransport, listerAFairePartir,
+  RefusTransport, STATUT_REFUS, TAILLE_MAX_FICHIER, ajouterFichier, annulerFait, blocage, lireDocuments, aujourdHuiParis, changerStatut, creerTransport, declarerFait, libellePrix,
+  defaireTransport, derniereDemande, enregistrerMail, lireCreation, lireFait, lireFichier, lireModifTransport, lireStatut, lireTransport, listerAFairePartir,
   listerFichiers, listerTransports, modifierTransport, supprimerFichier,
   type DocumentTransporte, type Transport,
 } from '../lib/expe-transport.js'
@@ -227,6 +230,19 @@ expeTransportRouter.delete('/envois/:id/faits/:idfait', async (req: Request, res
     res.json({ ok: true })
   } catch (err) {
     repondreErreur(res, err, 'cancelling Expe transport fact')
+  }
+})
+
+expeTransportRouter.put('/envois/:id/statut', async (req: Request, res: Response) => {
+  try {
+    if (!(await peutModifier(req, res))) return
+    const id = idDe(req.params.id)
+    const vers = lireStatut(req.body)
+    if (!id || !vers) { res.status(400).json({ error: 'validation', message: 'Statut ou date invalide.' }); return }
+    await changerStatut(id, vers, await auteur(req))
+    res.json({ ok: true })
+  } catch (err) {
+    repondreErreur(res, err, 'changing Expe transport status')
   }
 })
 

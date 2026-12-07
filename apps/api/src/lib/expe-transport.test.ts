@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   POIDS_RACK_VIDE_KG, actionTransport, blocage, cleTrajet, lireCreation, lireFait, lireModifTransport, placesAuSol, poidsBrut,
-  changementsTransport, journalDe, statutTransport, transportDe, type DocLu, type EtatModifiable, type Fait, type TypeFait,
+  changementsStatut, changementsTransport, journalDe, lireStatut, statutTransport, transportDe, type DocLu, type EtatModifiable, type Fait,
+  type StatutTransport, type TypeFait,
   TRANSPORTS_DEPUIS, etatBon, listeBon, suiviBon,
 } from './expe-transport.js'
 
@@ -67,6 +68,58 @@ describe('statutTransport', () => {
   })
   it('a delivery declared without a departure is a delivery', () => {
     expect(statutTransport({ nb_racks: null, faits: [fait('livre')] })).toBe('livre')
+  })
+})
+
+describe('the status chosen by hand', () => {
+  let n = 0
+  const f = (type: TypeFait, sans_mail = false) => ({ id: ++n, type, date: '2026-12-03', sans_mail })
+  const vers = (t: Parameters<typeof changementsStatut>[0], statut: StatutTransport) => changementsStatut(t).find((c) => c.statut === statut)!
+
+  // MATEL orders Cognard itself: no rack counted, no mail from Expe.
+  it('jumps forward by dating the fact that proves the step, racks or not', () => {
+    const t = { statut: 'en_preparation' as const, nb_racks: null, faits: [] }
+    expect(vers(t, 'depart_demande')).toMatchObject({ bloque: null, declare: 'enlevement_demande', annule: [] })
+    expect(vers(t, 'en_transit')).toMatchObject({ bloque: null, declare: 'parti', annule: [] })
+    expect(vers(t, 'livre')).toMatchObject({ bloque: null, declare: 'livre', annule: [] })
+  })
+  it('changes nothing for the current status', () => {
+    expect(vers({ statut: 'pret_a_partir', nb_racks: 2, faits: [] }, 'pret_a_partir')).toEqual({ statut: 'pret_a_partir', bloque: null, declare: null, annule: [] })
+  })
+  it('leaves the two first steps to the racks', () => {
+    expect(vers({ statut: 'en_preparation', nb_racks: null, faits: [] }, 'pret_a_partir').bloque).toContain('racks')
+    expect(vers({ statut: 'pret_a_partir', nb_racks: 2, faits: [] }, 'en_preparation').bloque).toContain('racks')
+  })
+  it('goes back by cancelling the facts beyond the step', () => {
+    const demande = f('enlevement_demande', true)
+    const parti = f('parti')
+    const livre = f('livre')
+    const t = { statut: 'livre' as const, nb_racks: 2, faits: [demande, parti, livre] }
+    expect(vers(t, 'en_transit')).toMatchObject({ bloque: null, declare: null, annule: [{ id: livre.id, type: 'livre' }] })
+    expect(vers(t, 'depart_demande').annule.map((x) => x.type)).toEqual(['parti', 'livre'])
+    expect(vers(t, 'pret_a_partir')).toMatchObject({ bloque: null, declare: null })
+    expect(vers(t, 'pret_a_partir').annule.map((x) => x.type)).toEqual(['enlevement_demande', 'parti', 'livre'])
+    expect(vers(t, 'en_preparation').bloque).toContain('racks')
+  })
+  it('dates the missing step when going back to one never declared', () => {
+    const livre = f('livre')
+    const c = vers({ statut: 'livre', nb_racks: null, faits: [livre] }, 'en_transit')
+    expect(c).toMatchObject({ bloque: null, declare: 'parti', annule: [{ id: livre.id }] })
+  })
+  it('never takes back a request that left by mail', () => {
+    const t = { statut: 'en_transit' as const, nb_racks: 2, faits: [f('enlevement_demande'), f('parti')] }
+    expect(vers(t, 'pret_a_partir').bloque).toContain('e-mail')
+    expect(vers(t, 'depart_demande')).toMatchObject({ bloque: null, declare: null })
+  })
+  it('telling the recipient is never cancelled', () => {
+    const t = { statut: 'en_transit' as const, nb_racks: 2, faits: [f('destinataire_prevenu'), f('parti')] }
+    expect(vers(t, 'pret_a_partir').annule.map((x) => x.type)).toEqual(['parti'])
+  })
+  it('reads its body', () => {
+    expect(lireStatut({ statut: 'livre', date: '2026-12-04' })).toEqual({ statut: 'livre', date: '2026-12-04' })
+    expect(lireStatut({ statut: 'pret_a_partir' })).toEqual({ statut: 'pret_a_partir', date: null })
+    expect(lireStatut({ statut: 'perdu' })).toBeNull()
+    expect(lireStatut({ statut: 'livre', date: '04/12/2026' })).toBeNull()
   })
 })
 
@@ -240,6 +293,13 @@ describe('journalDe', () => {
   })
   it('offers to cancel a departure still standing', () => {
     expect(journalDe(envoi, [brut({ id: 9 })], [])[0].idfait).toBe(9)
+  })
+  it('a pickup request declared by hand is dated and cancellable, a mailed one is not', () => {
+    const main = journalDe(envoi, [brut({ id: 10, type: 'enlevement_demande', date: '2026-12-03', detail: { sans_mail: true } })], [])[0]
+    expect(main).toMatchObject({ titre: 'Enlèvement déclaré demandé le 03/12/2026', idfait: 10 })
+    expect(journalDe(envoi, [brut({ id: 11, type: 'enlevement_demande', detail: { to: ['a@b.fr'] } })], [])[0].idfait).toBeNull()
+    const annule = journalDe(envoi, [brut({ id: 12, type: 'enlevement_demande', detail: { sans_mail: true }, annule_le: '2026-12-03 16:00:00' })], [])
+    expect(annule[0].titre).toBe('Demande d’enlèvement annulée')
   })
   it('keeps cancelled facts out of the status', () => {
     const e = { id: 5, numero_suivi: '', nb_racks: 3, enlevement_prevu: null, livraison_prevue: null, cree_le: '2026-11-26 10:00:00' }
