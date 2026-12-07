@@ -110,7 +110,13 @@ node C:/dev/etsmalterre/ETM/scripts/deploy/preflight.mjs   # read-only; exit 1 =
 
 It prints what is live on each tier, what is behind (splitting runtime `apps/api/**` from
 `src/scripts/**`), whether each main checkout is **clean and on master**, and whether a landed
-feature still owes a seed on the prod host. It **fails closed**: unreachable servers exit 2
+feature still owes a seed on the prod host. When the API is behind it also prints the
+merge log's « **Deploy » lines of the pending range, each under its entry (a ⚠ in bold
+yellow = a step to do by hand), and every script ADDED under `src/scripts/` in it, whatever
+its name. Under « Working trees » it lists each repo's linked worktrees holding commits not
+on master or uncommitted files: an action line (that work is NOT in this deploy), never a
+blocker. Both since 2026-12-05, when `charge-ops-reprise.ts` was owed and the console half
+of charge-ops sat in a worktree, and nothing said so. It **fails closed**: unreachable servers exit 2
 rather than waving the deploy through. The prose below explains what it checks and why —
 read it when the script reports something you do not expect, not instead of running it.
 
@@ -235,7 +241,11 @@ the old process still serving and no restart; manual until 2026-10-06, when the 
 `HY090` / `Error` in the journal; smoke-checks **all four clients through their own
 nginx** — `mpsng`, `trm`, `atelier`, `trs` — and only then writes `DEPLOYED_SHA`, by its
 own call, re-reading `origin/master` first (a landing during the deploy is reported and
-the SHA actually shipped is what gets stamped).
+the SHA actually shipped is what gets stamped). **Last, it prints what the shipped range
+(previous stamp..shipped SHA) leaves to do by hand**: the same merge-log « **Deploy » lines
+and new scripts as preflight, because once stamped the range is empty and preflight can no
+longer see it. Read every ⚠ line and do it (or tell Vincent it is pending) before calling the
+deploy done. `--dry-run` prints the same block for the range it would ship.
 
 Remote commands are fed to `bash -s` on stdin (`scripts/deploy/lib.mjs`): nothing to
 escape, `set -e`, no `$(…)` / `$VAR` lost inside `wsl bash -c "ssh … '…'"` — the

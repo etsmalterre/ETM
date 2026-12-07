@@ -145,3 +145,105 @@ export function tarCreate(tarball, cwd) {
   const exe = process.platform === 'win32' ? 'C:\\Windows\\System32\\tar.exe' : 'tar'
   return spawnSync(exe, ['czf', tarball, '-C', cwd, '.'], { stdio: 'inherit' })
 }
+
+// ── What a shipped range still owes by hand ────────────────────────────────
+// 2026-12-05: the API deploy shipped feat/charge-ops, whose merge-log entry ends
+// with « ⚠️ Then ONCE on the API host: charge-ops-reprise.ts --write ». Nothing
+// printed it: preflight only matched scripts NAMED seed|fix|backfill|migrate-*,
+// and once the API is stamped the range is empty. These two helpers read the
+// range itself, so deploy-api can say it right after the stamp and preflight
+// before the deploy.
+export const MERGE_LOG = 'claude_doc/worktree-merge-log.md'
+
+// The « **Deploy… » text of every merge-log line ADDED in from..to, grouped under
+// its entry's « ## <date> · <branch> » heading. Returns [{ heading, lines }], in
+// the file's order (newest first). A Deploy sentence sometimes closes a paragraph
+// instead of opening a line: the text is taken from « **Deploy » onwards.
+export function mergeLogDeploys(repo, from, to) {
+  if (!from || from === 'none' || !to) return []
+  // The log passed 1 MB in 2026-12: execFileSync's default maxBuffer threw and
+  // git() turned that into '' (an empty list, the very silence this fixes).
+  const big = (args) => { try { return sh('git', ['-C', repo, ...args], { maxBuffer: 256 * 1024 * 1024 }) } catch { return '' } }
+  const diff = big(['diff', '-U0', `${from}..${to}`, '--', MERGE_LOG])
+  if (!diff) return []
+  const added = new Set()
+  let n = 0, inHunk = false
+  for (const l of diff.split('\n')) {
+    const h = l.match(/^@@ -\S+ \+(\d+)(?:,\d+)? @@/)
+    if (h) { n = Number(h[1]); inHunk = true; continue }
+    if (inHunk && l.startsWith('+')) { added.add(n); n++ }
+  }
+  const text = big(['show', `${to}:${MERGE_LOG}`])
+  const out = []
+  let heading = '(no heading)', cur = null
+  text.split('\n').forEach((line, i) => {
+    if (line.startsWith('## ')) { heading = line.slice(3).trim(); cur = null; return }
+    const at = line.indexOf('**Deploy')
+    if (at < 0 || !added.has(i + 1)) return
+    if (!cur) { cur = { heading, lines: [] }; out.push(cur) }
+    cur.lines.push(line.slice(at).trim())
+  })
+  return out
+}
+
+// Every file ADDED (not modified) under apps/api/src/scripts/ in from..to,
+// whatever its name: a one-off the range may owe on the host.
+export function newApiScripts(repo, from, to) {
+  if (!from || from === 'none' || !to) return []
+  const o = git(repo, ['diff', '--name-only', '--diff-filter=A', `${from}..${to}`, '--', 'apps/api/src/scripts/'])
+  return o ? o.split('\n').filter(Boolean).map((f) => f.replace('apps/api/src/scripts/', '')) : []
+}
+
+// Both of the above as printable lines (no colour codes in the text itself; a
+// line holding ⚠ is flagged `warn` so each caller colours it its own way).
+export function owedByRange(repo, from, to) {
+  const lines = []
+  for (const e of mergeLogDeploys(repo, from, to)) {
+    lines.push({ text: e.heading, head: true })
+    for (const l of e.lines) lines.push({ text: l, warn: l.includes('⚠') })
+  }
+  const scripts = newApiScripts(repo, from, to)
+  return { lines, scripts }
+}
+
+// Linked worktrees of a repo (never its main checkout) holding work that is not
+// on origin/master: commits ahead of it, or uncommitted files. [{ name, path,
+// ahead, dirty }]; a worktree at origin/master and clean is left out.
+export function openWorktrees(repo) {
+  const o = git(repo, ['worktree', 'list', '--porcelain'])
+  if (!o) return []
+  const paths = o.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9))
+  const res = []
+  for (const p of paths.slice(1)) { // the first entry is the main checkout
+    if (!fs.existsSync(p)) continue
+    const ahead = Number(git(p, ['rev-list', '--count', 'origin/master..HEAD']) || 0)
+    const st = git(p, ['status', '--porcelain'])
+    const dirty = st ? st.split('\n').filter(Boolean).length : 0
+    if (!ahead && !dirty) continue
+    const base = path.basename(p), main = path.basename(repo)
+    const name = base.startsWith(main + '-') ? base.slice(main.length + 1) : base
+    res.push({ name, path: p, ahead, dirty })
+  }
+  return res
+}
+
+// owedByRange as coloured lines ready to print, each prefixed by `indent`. Empty
+// when the range owes nothing. A ⚠ line is bold yellow: a step still to do by hand.
+export function formatOwed(repo, from, to, indent = '  ') {
+  if (!from || from === 'none') return [`${indent}${yellow('⚠')} previous stamp unknown: cannot list what the range owes; read ${MERGE_LOG} by hand`]
+  const { lines, scripts } = owedByRange(repo, from, to)
+  const out = []
+  if (lines.length) {
+    out.push(`${indent}Merge-log « Deploy » lines of ${short(from)}..${short(to)} (read each; a ${yellow('⚠')} is a step still to do by hand):`)
+    for (const l of lines) {
+      if (l.head) out.push(`${indent}  ## ${l.text}`)
+      else out.push(`${indent}    ` + (l.warn ? `\u001b[1;33m⚠ ${l.text}\u001b[0m` : l.text))
+    }
+  }
+  if (scripts.length) {
+    out.push(`${indent}${scripts.length} new script(s) under apps/api/src/scripts/ in this range: check whether each still needs running on the host:`)
+    for (const s of scripts) out.push(`${indent}    ${s}`)
+    out.push(`${indent}  (node --env-file=.env --import tsx src/scripts/<x>.ts, dry run first; restart after one that writes data/*.json)`)
+  }
+  return out
+}

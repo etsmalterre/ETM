@@ -14,6 +14,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { formatOwed, openWorktrees } from './lib.mjs'
 
 // Resolve the MAIN checkouts, never a worktree: this script may itself live in one,
 // and 'is the tree clean' is a question about the tree a deploy would build from.
@@ -145,18 +146,14 @@ else if (apiRuntime.length === 0) {
   say('       \u26a0 A sub-route added to an already-mounted router passes check-api-routes.mjs')
   say('         while prod serves the OLD handler. Only this SHA diff catches that.')
 }
-// One-off scripts a landed feature may still OWE on the host (seed a permission key,
-// backfill a column, free rows the old code mis-stamped). The code diff cannot tell
-// whether they ran; it can at least NAME them so nobody has to find them in the
-// merge-log prose. 2026-09-07: fix-choix2-affectation-trm.ts was only known from
-// CLAUDE.md. Run on the host as
-//   node --env-file=.env --import tsx src/scripts/<x>.ts   (dry-run first; --write)
-// and RESTART after any that writes data/*.json (module-load cache).
-const owed = apiFiles.filter((f) => /^apps\/api\/src\/scripts\/(seed|fix|backfill|migrate)-[^/]+\.ts$/.test(f))
-if (owed.length) {
-  say(`       ${owed.length} one-off script(s) landed in this range — check whether each still needs running on the host:`)
-  owed.forEach((f) => say(`         ${f.replace('apps/api/src/scripts/', '')}`))
-}
+// What a landed feature may still OWE on the host (seed a permission key, backfill a
+// column, a reprise). The code diff cannot tell whether it ran; it can at least NAME
+// it: the merge log's « **Deploy » lines of the pending range (a ⚠ = a step by hand)
+// and every script ADDED under src/scripts in it, whatever its name. 2026-09-07:
+// fix-choix2-affectation-trm.ts was only known from CLAUDE.md; 2026-12-05:
+// charge-ops-reprise.ts slipped past the old seed|fix|backfill|migrate name filter.
+// deploy-api.mjs prints the same block after its stamp (this range is empty then).
+if (apiFiles.length) formatOwed(ETM, stamps.api, heads.ETM, '       ').forEach((l) => say(l))
 
 // 2. the web bundles - each diffed against ITS OWN source path. Diffing them all
 // against 'apps/web' is what produced the false green above: a change confined
@@ -202,6 +199,16 @@ for (const [name, repo] of REPOS) {
   else if (ahead) BLOCK(`${name} master has ${ahead} local commit(s) not on origin/master (diverged) — push or drop them first`)
   else if (behind) BLOCK(`${name} main checkout is ${behind} commit(s) BEHIND origin/master — build would ship stale code under a fresh SHA. Fix: git -C ${repo} merge --ff-only origin/master`)
   else OK(`${name} clean on master, at origin/master`)
+  // Its linked worktrees: work that exists and is NOT in a deploy built from master
+  // (2026-12-05: the console half of charge-ops sat in ../admin-malterre-charge-ops,
+  // the console shipped without the section, and nothing said so). An open worktree
+  // is normal: an action line to read, never a blocker.
+  for (const w of openWorktrees(repo)) {
+    const parts = []
+    if (w.ahead) parts.push(`${w.ahead} commit(s) not on master`)
+    if (w.dirty) parts.push(`${w.dirty} uncommitted file(s)`)
+    TODO(`${name} worktree ${w.name}: ${parts.join(', ')}: NOT in this deploy (${w.path})`)
+  }
 }
 
 // 4. owed one-off prod scripts (heuristic — the gates compare code, never state)

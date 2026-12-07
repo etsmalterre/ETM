@@ -24,16 +24,22 @@
 //               espace_client databases migrate themselves at API start-up.
 //   7. smoke    every client through its own nginx: mpsng, trm, atelier, trs, pointage, tirelle, admin, expe
 //   8. stamp    DEPLOYED_SHA — last, its own call, only after 6 and 7
+//   9. owed     the « **Deploy » lines the merge log gained in the range just shipped
+//               (previous stamp..shipped SHA), each under its entry, a ⚠ in bold, and
+//               every script ADDED under src/scripts in that range. Printed after the
+//               stamp because preflight can no longer see the range once it is stamped
+//               (2026-12-05: charge-ops-reprise.ts was owed and nothing said so).
 //
 // One restart blips EVERY client (ETM, TRM, atelier, TRS, pointage) — which is why step 7
 // checks all of them and why an src/scripts-only change should not come through here
 // (preflight.mjs says so; run the script on the host by hand instead).
-// --dry-run stops after step 5's tarball (nothing leaves this machine).
+// --dry-run stops after step 5's tarball (nothing leaves this machine) and prints step 9
+// for the range it would ship.
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import {
-  API_HOST, ETM, assertReachable, die, git, guardTree, httpCode, ok, red, remote,
+  API_HOST, ETM, assertReachable, die, formatOwed, git, guardTree, httpCode, ok, red, remote,
   remoteScript, scp, short, stagingDir, step, tarCreate,
 } from './lib.mjs'
 
@@ -47,6 +53,15 @@ const REMOTE = '/home/debian/mps_api'
 step('guard — the API builds from ' + ETM)
 const sha = guardTree(ETM, 'ETM checkout')
 assertReachable(API_HOST)
+// The stamp BEFORE this deploy: step 9 lists what the range from it owes.
+const before = remote(API_HOST, `cat ${REMOTE}/DEPLOYED_SHA 2>/dev/null || echo none`) || 'none'
+const printOwed = (label) => {
+  step(label)
+  if (before === sha) { ok('same SHA as the previous stamp: nothing new owed'); return }
+  const lines = formatOwed(ETM, before, sha)
+  if (lines.length) console.log(lines.join('\n'))
+  else ok(`no merge-log « Deploy » line and no new script in ${short(before)}..${short(sha)}`)
+}
 
 // 2. orphans in prod's src/scripts
 step('orphans — prod src/scripts vs repo')
@@ -100,7 +115,11 @@ const t = tarCreate(tarball, stage)
 if (t.status !== 0) die('tar failed')
 ok(`${tarball} (${(fs.statSync(tarball).size / 1024 / 1024).toFixed(1)} MB)`)
 
-if (dryRun) { ok(`dry run — API ${short(sha)} is ready to ship; nothing uploaded, no restart`); process.exit(0) }
+if (dryRun) {
+  ok(`dry run: API ${short(sha)} is ready to ship; nothing uploaded, no restart`)
+  printOwed(`owed: what ${short(before)}..${short(sha)} would leave to do by hand`)
+  process.exit(0)
+}
 
 // 6. upload, extract, restart, health, journal
 step(`deploy → ${API_HOST}:${REMOTE} (restart blips every client)`)
@@ -155,4 +174,4 @@ if (tip !== sha) console.log(`  ⚠ origin/master moved to ${short(tip)} during 
 const st = remoteScript(API_HOST, `echo ${sha} > ${REMOTE}/DEPLOYED_SHA && cat ${REMOTE}/DEPLOYED_SHA`, { quiet: true })
 if (st.code !== 0 || st.out.trim() !== sha) die(`stamp failed: ${st.out}`)
 ok(`MPS API ${short(sha)} live — stamped ${REMOTE}/DEPLOYED_SHA`)
-console.log('  Owed one-off scripts (seed-*/fix-* landed in this range) are listed by preflight.mjs — run them on the host, then restart again if they write data/*.json.')
+printOwed(`owed: what ${short(before)}..${short(sha)} leaves to do by hand (preflight cannot see this range any more)`)
