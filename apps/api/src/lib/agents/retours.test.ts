@@ -26,6 +26,23 @@ describe('Tricobot feedback (silence = juste, a correction = échec with a why)'
     expect(enMemoire.evaluation).toMatchObject({ note: 'echec', commentaire: '3505/14 poids 21,4 → 24,1 kg' })
   })
 
+  it('a réussite keeps what the person wrote with it (« Oui, tu as bien fait de demander » + why the case was doubtful)', async () => {
+    await enregistrerRetour({ ...base, cle: null, juste: true, commentaire: '  Deux lots sur le même BL  ', garderEchec: true })
+    expect(enMemoire.evaluation).toMatchObject({ note: 'reussite', commentaire: 'Deux lots sur le même BL', par })
+    expect(enMemoire.evaluation?.corrections).toBeUndefined()
+  })
+
+  it('a silent réussite is stored with an empty comment', async () => {
+    await enregistrerRetour({ ...base, cle: null, juste: true, commentaire: '   ' })
+    expect(enMemoire.evaluation).toMatchObject({ note: 'reussite', commentaire: '' })
+  })
+
+  it('a réussite with a comment still leaves an échec in place when asked to', async () => {
+    await enregistrerRetour({ ...base, cle: null, juste: false, commentaire: 'lot faux', garderEchec: true })
+    await enregistrerRetour({ ...base, cle: null, juste: true, commentaire: 'cas douteux', garderEchec: true })
+    expect(enMemoire.evaluation).toMatchObject({ note: 'echec', commentaire: 'lot faux' })
+  })
+
   it('a correction without a why is refused', async () => {
     await expect(enregistrerRetour({ ...base, cle: null, juste: false, commentaire: '  ' })).rejects.toThrow()
   })

@@ -8,6 +8,13 @@
 //     échec, with why — what the next prompt version is written from.
 // Never given in Agents IA (the admin side only shows it).
 //
+// A réussite needs no words, but it keeps the ones a person wrote (2026-12-07):
+// « Oui » to « Avais-je raison de demander ton avis ? » comes with an optional
+// « Qu'est-ce qui rendait ce cas douteux ? », and that answer is a lesson too.
+// Until then every réussite was stored with an empty comment, so the console
+// never showed it. A caller whose comment only makes sense with a correction
+// (the réception dialog, one comment for several lots) passes '' itself.
+//
 // Storage stays on the run (`evaluation` for an agent scored per run, BL;
 // `avisPoints[cle]` for one scored per item) until the agent stores move to
 // PostgreSQL. Factures writes its line scores through its own table
@@ -21,9 +28,10 @@ export interface Retour {
   runId: string
   /** The item within the run, or null for an agent scored per run. */
   cle: string | null
-  /** true = silence (nobody had anything to correct). */
+  /** true = nobody had anything to correct (most often in silence). */
   juste: boolean
-  /** What the person wrote. Required when not juste, unless corrections say it. */
+  /** What the person wrote. Required when not juste, unless corrections say it;
+   *  optional when juste, and kept when given. */
   commentaire: string
   /** BL: the fields the person changed in the pre-fill, one line each — stored
    *  apart from the comment so both stay readable (2026-10-12). */
@@ -38,7 +46,7 @@ export interface Retour {
 export async function enregistrerRetour(r: Retour): Promise<boolean> {
   if (!r.juste && !r.commentaire.trim() && !r.corrections?.length) throw new Error('Une correction de Tricobot se donne avec un pourquoi.')
   const e: Evaluation = r.juste
-    ? { note: 'reussite', commentaire: '', par: r.par, le: new Date().toISOString() }
+    ? { note: 'reussite', commentaire: r.commentaire.trim(), par: r.par, le: new Date().toISOString() }
     : { note: 'echec', commentaire: r.commentaire.trim(), ...(r.corrections?.length ? { corrections: r.corrections } : {}), par: r.par, le: new Date().toISOString() }
   const run = await modifierRun(r.slug, r.runId, (x) => {
     const avant = r.cle ? x.avisPoints?.[r.cle] : x.evaluation

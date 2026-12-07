@@ -419,5 +419,6 @@ export async function trancher(
   await sql`UPDATE saisie_agent SET doute_justifie = ${avis.justifie}, doute_commentaire = ${pq || null} WHERE id = ${id}`
   // A BL's run carries the same answer: in Agents IA the score of an « à
   // vérifier » run IS « was it right to ask? » (competences-flux.ts pointsBl).
+  // The why rides along on a « oui » too (optional there): the console reads it on the run.
   await retourBl(s, avis.justifie, pq, par)
 }
