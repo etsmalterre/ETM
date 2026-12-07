@@ -78,16 +78,41 @@ export async function listerMessages(mailbox: string, q: string, max = 50): Prom
 
 const b64 = (s: string | null | undefined): string => (s ? Buffer.from(s, 'base64url').toString('utf8') : '')
 
+// Named references a mail body actually carries; an unknown name is left as typed.
+const ENTITES: Record<string, string> = {
+  nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
+  laquo: '«', raquo: '»', euro: '€', deg: '°', copy: '©', reg: '®', hellip: '…', ndash: '\u2013', mdash: '\u2014',
+  rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', bull: '•', middot: '·',
+  agrave: 'à', aacute: 'á', acirc: 'â', auml: 'ä', ccedil: 'ç', egrave: 'è', eacute: 'é', ecirc: 'ê', euml: 'ë',
+  icirc: 'î', iuml: 'ï', ocirc: 'ô', ouml: 'ö', ugrave: 'ù', ucirc: 'û', uuml: 'ü', yuml: 'ÿ', szlig: 'ß', oelig: 'œ',
+  Agrave: 'À', Acirc: 'Â', Auml: 'Ä', Ccedil: 'Ç', Egrave: 'È', Eacute: 'É', Ecirc: 'Ê', Euml: 'Ë',
+  Icirc: 'Î', Iuml: 'Ï', Ocirc: 'Ô', Ouml: 'Ö', Ugrave: 'Ù', Ucirc: 'Û', Uuml: 'Ü', OElig: 'Œ',
+}
+
+/**
+ * Decode HTML character references (`&#233;`, `&#xE9;`, `&eacute;`) in ONE pass, so
+ * `&amp;#160;` gives `&#160;` and is never decoded twice. A non-breaking space
+ * (160) becomes a plain space; an invalid or unknown reference is kept as is.
+ */
+export function decoderEntites(texte: string): string {
+  return texte.replace(/&(#\d{1,7}|#x[0-9a-f]{1,6}|[a-z][a-z0-9]{1,8});/gi, (brut, ref: string) => {
+    if (ref[0] !== '#') return ENTITES[ref] ?? brut
+    const code = ref[1] === 'x' || ref[1] === 'X' ? parseInt(ref.slice(2), 16) : parseInt(ref.slice(1), 10)
+    if (code === 160) return ' '
+    if (!code || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return brut
+    return String.fromCodePoint(code)
+  })
+}
+
 /** A mail's HTML body as plain text (also used by the Superviseur's boites.ts). */
 export function htmlVersTexte(html: string): string {
-  return html
-    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<br\s*\/?>|<\/p>|<\/div>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
+  // Tags go first, references after: a decoded `&lt;` never becomes a tag.
+  return decoderEntites(
+    html
+      .replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
+      .replace(/<br\s*\/?>|<\/p>|<\/div>/gi, '\n')
+      .replace(/<[^>]+>/g, ' '),
+  )
     .replace(/[ \t]+/g, ' ')
     .replace(/\n\s*\n+/g, '\n\n')
     .trim()
@@ -157,7 +182,8 @@ function complet(m: gmail_v1.Schema$Message): MessageComplet {
     date: new Date(Number(m.internalDate ?? 0)).toISOString(),
     envoye: (m.labelIds ?? []).includes('SENT'),
     libelles: m.labelIds ?? [],
-    texte: (acc.plain || htmlVersTexte(acc.html)).trim(),
+    // Some webmails (Orange forwards) put references in the text/plain part too.
+    texte: (acc.plain ? decoderEntites(acc.plain) : htmlVersTexte(acc.html)).trim(),
     piecesJointes,
   }
 }

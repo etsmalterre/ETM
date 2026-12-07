@@ -11,7 +11,7 @@
 import * as fs from 'node:fs'
 import { google, type gmail_v1 } from 'googleapis'
 // A pure text helper only — never the gmail-reader client (its scope can modify).
-import { htmlVersTexte } from '../../gmail-reader.js'
+import { decoderEntites, htmlVersTexte } from '../../gmail-reader.js'
 
 type JwtClient = InstanceType<typeof google.auth.JWT>
 
@@ -104,7 +104,7 @@ export async function lireFil(boite: string, threadId: string, maxTexte = 4000):
     const h = (n: string) => headers.find((x) => x.name?.toLowerCase() === n)?.value ?? ''
     const acc = { plain: '', html: '', pjs: [] as MessageFil['piecesJointes'] }
     parcourir(m.payload, acc)
-    const texte = (acc.plain || htmlVersTexte(acc.html)).trim()
+    const texte = (acc.plain ? decoderEntites(acc.plain) : htmlVersTexte(acc.html)).trim()
     return {
       id: m.id ?? '',
       de: h('from'),
@@ -124,7 +124,7 @@ export async function lireMessage(boite: string, id: string): Promise<{ texte: s
   const r = await client(boite).users.messages.get({ userId: 'me', id, format: 'full' })
   const acc = { plain: '', html: '', pjs: [] as MessageFil['piecesJointes'] }
   parcourir(r.data.payload, acc)
-  return { texte: (acc.plain || htmlVersTexte(acc.html)).trim(), piecesJointes: acc.pjs }
+  return { texte: (acc.plain ? decoderEntites(acc.plain) : htmlVersTexte(acc.html)).trim(), piecesJointes: acc.pjs }
 }
 
 /** Message ids matching a Gmail search, newest first (at most `max`, paged). */
