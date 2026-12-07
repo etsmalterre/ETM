@@ -248,6 +248,57 @@ describe('corrigerTriage', () => {
     expect(correctionTransmet(run('actif', '', '2026-12-01T10:00:00.000Z'), Date.parse('2026-12-02T10:00:00.000Z'))).toBe(true)
   })
 
+  it('remplace: the author amends the latest correction in place, from what stands now', async () => {
+    etats.set('factures-ennoblisseur', { mode: 'actif', options: {} })
+    reponse = { raison: 'Point du jour.', categories: ['sous_traitant'] }
+    const r = await trierMessage('m1', 't1', { mode: 'actif', version, source: 'gmail', lancePar: null })
+    await corrigerTriage(r.id, ['qualite'], 'Dans le mauvais sens.', par)
+    labels.length = 0
+    const c = await corrigerTriage(r.id, ['facture_sous_traitant'], 'La facture FA2974 est jointe.', par, undefined, undefined, { remplace: true })
+    const res = resultatTriage(c!.run)
+    expect(res.categories).toEqual(['facture_sous_traitant'])
+    expect(res.corrections).toHaveLength(1)
+    expect(res.corrections[0]).toMatchObject({ avant: ['sous_traitant'], apres: ['facture_sous_traitant'], commentaire: 'La facture FA2974 est jointe.' })
+    expect(labels.map((l) => l.op)).toEqual(['remove', 'add'])
+    expect(labels[1].nom).toBe('ETM/Facture sous-traitant/MATEL')
+    expect(recusFactures).toEqual(['m1'])
+    expect(c!.run.evaluation).toMatchObject({ note: 'echec', commentaire: 'La facture FA2974 est jointe.' })
+  })
+
+  it('remplace: the why alone, no label nor hand-over work; a why is still required', async () => {
+    reponse = { raison: 'Point du jour.', categories: ['sous_traitant'] }
+    const r = await trierMessage('m1', 't1', { mode: 'actif', version, source: 'gmail', lancePar: null })
+    await corrigerTriage(r.id, ['qualite'], 'Réclamtion.', par)
+    labels.length = 0
+    await expect(corrigerTriage(r.id, ['qualite'], ' ', par, undefined, undefined, { remplace: true })).rejects.toThrow(CorrectionInvalide)
+    const c = await corrigerTriage(r.id, ['qualite'], 'Réclamation.', par, undefined, undefined, { remplace: true })
+    expect(labels).toEqual([])
+    expect(c!.dejaTraites).toEqual([])
+    const res = resultatTriage(c!.run)
+    expect(res.corrections).toHaveLength(1)
+    expect(res.corrections[0]).toMatchObject({ avant: ['sous_traitant'], apres: ['qualite'], commentaire: 'Réclamation.' })
+    expect(c!.run.evaluation).toMatchObject({ note: 'echec', commentaire: 'Réclamation.' })
+    // Without remplace the same categories are still refused.
+    await expect(corrigerTriage(r.id, ['qualite'], 'x', par)).rejects.toThrow(CorrectionInvalide)
+  })
+
+  it('remplace: back to the model’s categories withdraws the score, the entry stays', async () => {
+    const r = await trierMessage('m1', 't1', { mode: 'essai', version, source: 'gmail', lancePar: null })
+    await corrigerTriage(r.id, ['qualite'], 'Réclamation.', par)
+    const c = await corrigerTriage(r.id, ['bl_ennoblisseur'], '', par, undefined, undefined, { remplace: true })
+    expect(c!.run.evaluation).toBeNull()
+    expect(resultatTriage(c!.run).corrections).toHaveLength(1)
+    expect(resultatTriage(c!.run).categories).toEqual(['bl_ennoblisseur'])
+  })
+
+  it('remplace: refused without a correction, or for someone else’s', async () => {
+    const r = await trierMessage('m1', 't1', { mode: 'essai', version, source: 'gmail', lancePar: null })
+    await expect(corrigerTriage(r.id, ['qualite'], 'x', par, undefined, undefined, { remplace: true })).rejects.toThrow('pas de correction')
+    await corrigerTriage(r.id, ['qualite'], 'Réclamation.', par)
+    const autre = { id: 2, nom: 'Isabelle' }
+    await expect(corrigerTriage(r.id, ['sous_traitant'], 'y', autre, undefined, undefined, { remplace: true })).rejects.toThrow('auteur')
+  })
+
   it('an essai run is corrected without label nor hand-off', async () => {
     etats.set('factures-ennoblisseur', { mode: 'actif', options: {} })
     const r = await trierMessage('m1', 't1', { mode: 'essai', version, source: 'gmail', lancePar: null })

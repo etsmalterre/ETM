@@ -834,6 +834,8 @@ routes.get('/:slug/runs/:id/mail/:messageId/pieces/:n', async (req, res) => {
 const categoriesBody = z.object({
   categories: z.array(z.string().min(1).max(60)).min(1).max(CATEGORIES.length),
   commentaire: z.string().trim().max(2000).default(''),
+  /** Amend the run's latest correction, the caller's own (corrigerTriage). */
+  remplace: z.boolean().optional(),
 })
 
 /** 401 / 403 unless the caller may correct the Triage: a pilot, or the
@@ -861,7 +863,7 @@ routes.put('/:slug/runs/:id/categories', async (req, res) => {
   const p = categoriesBody.safeParse(req.body)
   if (!p.success || p.data.categories.some((c) => !CATEGORIES.some((x) => x.cle === c))) { res.status(400).json({ error: 'catégories invalides' }); return }
   try {
-    const r = await corrigerTriage(req.params.id, p.data.categories, p.data.commentaire, await auteur(uid))
+    const r = await corrigerTriage(req.params.id, p.data.categories, p.data.commentaire, await auteur(uid), undefined, undefined, { remplace: p.data.remplace })
     if (!r) { res.status(404).json({ error: 'exécution introuvable' }); return }
     res.json({ run: r.run, dejaTraites: r.dejaTraites })
   } catch (err) {

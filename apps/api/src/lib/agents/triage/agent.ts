@@ -348,7 +348,16 @@ const memes = (a: readonly string[], b: readonly string[]) => a.length === b.len
  *  run as « non transmis » with its reason). The score: échec with why — back to
  *  the model's own categories = the correction is withdrawn (no score).
  *  What an agent already did for a category now removed is NOT undone: the
- *  answer lists it (`dejaTraites`) for the person to handle there. */
+ *  answer lists it (`dejaTraites`) for the person to handle there.
+ *
+ *  `remplace` (Vincent 2026-12-07: a correction given the wrong way round):
+ *  the author of the run's LATEST correction amends it in place instead of
+ *  stacking a second one. The entry keeps its `avant` (what stood before that
+ *  correction) and takes the new categories, why, author and date. The same
+ *  categories are allowed then (the why alone changes: no label nor hand-over
+ *  work); new ones move the labels and the hand-overs from what stands now,
+ *  exactly as a correction does. Back to the model's categories = no score,
+ *  the entry stays (as a plain return keeps its own). */
 export async function corrigerTriage(
   runId: string,
   cles: readonly string[],
@@ -356,23 +365,33 @@ export async function corrigerTriage(
   par: Auteur,
   destinataires: Record<string, Destinataire> = DESTINATAIRES,
   maintenant: number = Date.now(),
+  options: { remplace?: boolean } = {},
 ): Promise<{ run: AgentRun; dejaTraites: Transmission[] } | null> {
   const avant = (await lireRuns(TRIAGE_SLUG)).find((r) => r.id === runId)
   if (!avant) return null
   if (avant.statut !== 'trie') throw new CorrectionInvalide('Seul un mail trié se corrige.')
   const res = resultatTriage(avant)
   const apres = normaliserCategories(cles)
-  if (memes(apres, res.categories)) throw new CorrectionInvalide('Ce sont déjà ses catégories.')
+  const remplace = options.remplace === true
+  const derniere = res.corrections?.at(-1)
+  if (remplace) {
+    if (!derniere) throw new CorrectionInvalide('Ce mail n’a pas de correction à modifier.')
+    if (derniere.par?.id !== par.id) throw new CorrectionInvalide('Seul l’auteur de la dernière correction peut la modifier.')
+  }
+  const inchangees = memes(apres, res.categories)
+  if (inchangees && !remplace) throw new CorrectionInvalide('Ce sont déjà ses catégories.')
   const retour = memes(apres, res.categoriesAgent)
   if (!retour && !commentaire.trim()) throw new CorrectionInvalide('Une correction de Tricobot se donne avec un pourquoi.')
   const messageId = avant.message!.id
   const org = res.expediteur.organisation
 
   let transmissions: Transmission[] = []
-  let sousCategories: Record<string, string | null>
+  let sousCategories: Record<string, string | null> = res.sousCategories
   let libelles = res.libelles
   let erreurLibelles = res.erreurLibelles
-  if (correctionTransmet(avant, maintenant)) {
+  if (inchangees) {
+    // A why-only amendment: labels and hand-overs stand as they are.
+  } else if (correctionTransmet(avant, maintenant)) {
     const a = await appliquer(apres, messageId, org, res.transmissions, par, undefined, destinataires)
     transmissions = a.transmissions
     sousCategories = a.sousCategories
@@ -392,16 +411,19 @@ export async function corrigerTriage(
     sousCategories = {}
     for (const c of apres) sousCategories[c] = await sousCategorie(categorie(c)!, org, res.transmissions, destinataires)
   }
-  if (avant.mode === 'actif') {
+  if (avant.mode === 'actif' && !inchangees) {
     const l = await poserLibelles(messageId, apres.map((c) => libelleGmail(categorie(c)!, sousCategories[c])), res.libelles)
     libelles = l.libelles
     erreurLibelles = l.erreur
   }
-  const dejaTraites = res.transmissions.filter((t) => t.statut === 'transmis' && !apres.includes(t.categorie))
+  const dejaTraites = inchangees ? [] : res.transmissions.filter((t) => t.statut === 'transmis' && !apres.includes(t.categorie))
   const le = new Date().toISOString()
   const run = await modifierRun(TRIAGE_SLUG, runId, (x) => {
     const y = resultatTriage(x)
-    y.corrections = [...(y.corrections ?? []), { avant: y.categories, apres, commentaire: commentaire.trim(), par, le }]
+    const anciennes = y.corrections ?? []
+    y.corrections = remplace
+      ? [...anciennes.slice(0, -1), { avant: anciennes.at(-1)!.avant, apres, commentaire: commentaire.trim(), par, le }]
+      : [...anciennes, { avant: y.categories, apres, commentaire: commentaire.trim(), par, le }]
     y.categories = apres
     y.sousCategories = sousCategories
     y.transmissions = [...y.transmissions, ...transmissions]
@@ -413,6 +435,6 @@ export async function corrigerTriage(
     x.evaluation = retour ? null : { note: 'echec', commentaire: commentaire.trim(), par, le }
   })
   if (!run) return null
-  console.log(`[agents] triage: run ${runId} corrected by ${par.nom}: ${libellesCategories(res.categories).join(' + ')} → ${libellesCategories(apres).join(' + ')}`)
+  console.log(`[agents] triage: run ${runId} ${remplace ? 'correction amended' : 'corrected'} by ${par.nom}: ${libellesCategories(res.categories).join(' + ')} → ${libellesCategories(apres).join(' + ')}`)
   return { run, dejaTraites }
 }
