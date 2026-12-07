@@ -4,7 +4,7 @@
 // the app over the long term (plan ~/.claude/plans/charge-operationnelle.md).
 //
 //   GET /comptes                                   the left list: team, persons, Tricobot
-//   GET /mails?compte=&du=&au=&pas=                the mail series of an entry that has a mailbox (the team's = the shared one)
+//   GET /mails?compte=&du=&au=&pas=[&categorie=]   the mail series of an entry that has a mailbox (the team's = the shared one)
 //   GET /mails/liste?compte=&du=&au=&sens=…        the mails behind one part of a mail chart
 //   GET /mails/correspondants?(same filters)       those mails counted by who wrote them (or whom they went to)
 //   GET /ecritures?compte=&du=&au=&pas=            the write series of the team, a person or Tricobot
@@ -44,8 +44,22 @@ const MAX_ECRANS = 8
 
 const jour = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((s) => !isNaN(Date.parse(`${s}T00:00:00Z`)), 'date invalide')
 
+/** `categorie=` of /mails, /mails/liste and /mails/correspondants: category keys, comma-separated. */
+const categorie = z.string().min(1).max(400).optional()
+
+/** The keys of a `categorie=`, checked against the legend. A refusal = a 400
+ *  message; categories exist on the shared mailbox only. */
+function lireCategories(brut: string | undefined, partagee: boolean): { categories?: string[] } | { refus: string } {
+  const categories = brut?.split(',').map((c) => c.trim()).filter(Boolean)
+  if (!categories?.length) return {}
+  if (!partagee) return { refus: 'categorie : boîte partagée seulement' }
+  const inconnue = categories.find((c) => !LIBELLES_CATEGORIES.has(c))
+  if (inconnue) return { refus: `catégorie inconnue : ${inconnue}` }
+  return { categories }
+}
+
 const periode = z
-  .object({ compte: z.string().min(1).max(40), du: jour, au: jour, pas: z.enum(PAS as [string, ...string[]]).default('jour') })
+  .object({ compte: z.string().min(1).max(40), du: jour, au: jour, pas: z.enum(PAS as [string, ...string[]]).default('jour'), categorie })
   .refine((q) => q.du <= q.au, { message: 'du après au' })
   .refine((q) => decalerJour(q.du, PERIODE_MAX_J) >= q.au, { message: `période de plus de ${PERIODE_MAX_J} jours` })
 
@@ -69,7 +83,7 @@ const filtres = (limiteMax: number, limiteDefaut: number) =>
       sens: z.enum(['recu', 'envoye'], { errorMap: () => ({ message: 'sens : recu ou envoye' }) }),
       origine: z.enum(['externes', 'internes', 'auto']).optional(),
       destinataire: z.enum(['externes', 'internes']).optional(),
-      categorie: z.string().min(1).max(400).optional(),
+      categorie,
       traitement: z.enum(['personne', 'tricobotPuisPersonne', 'tricobot']).optional(),
       expediteur: z.enum(['personne', 'tricobot', 'application']).optional(),
       // One `cle` of /mails/correspondants: a domain, or an address.
@@ -83,6 +97,9 @@ const filtres = (limiteMax: number, limiteDefaut: number) =>
 
 const liste = filtres(LISTE_MAX, LISTE_MAX)
 const correspondants = filtres(CORRESPONDANTS_MAX, CORRESPONDANTS_DEFAUT)
+
+/** The later of two days, null when either source has nothing yet. */
+const plusTard = (a: string | null, b: string | null): string | null => (a === null || b === null ? null : a > b ? a : b)
 
 function echec(res: Response, err: unknown, quoi: string): void {
   console.error(`[charge-ops] ${quoi}:`, err)
@@ -99,7 +116,7 @@ function lirePeriode(req: Request, res: Response) {
   const maintenantMs = Date.now()
   const aujourdhui = jourDe(maintenantMs)
   const au = q.data.au > aujourdhui ? aujourdhui : q.data.au
-  return { compte: q.data.compte, du: q.data.du, au, pas: q.data.pas as (typeof PAS)[number], maintenantMs }
+  return { compte: q.data.compte, du: q.data.du, au, pas: q.data.pas as (typeof PAS)[number], categorie: q.data.categorie, maintenantMs }
 }
 
 export function createChargeOpsRouter(scope: ChargeOpsScope): RouterType {
@@ -123,6 +140,11 @@ export function createChargeOpsRouter(scope: ChargeOpsScope): RouterType {
         return
       }
       const partagee = compte.boite === scope.boitePartagee
+      const filtre = lireCategories(p.categorie, partagee)
+      if ('refus' in filtre) {
+        res.status(400).json({ error: 'requete_invalide', message: filtre.refus })
+        return
+      }
       const triage = partagee ? await categoriesTriage() : null
       // A period wholly in the future has no day left once cut at today.
       const vide = p.du > p.au
@@ -134,11 +156,13 @@ export function createChargeOpsRouter(scope: ChargeOpsScope): RouterType {
         du: p.du,
         au: p.au,
         // The first day each source can tell. Null = that source has nothing yet.
-        bornes: { mails: l.mailsDepuis, categories: triage?.depuis ?? null, archives: l.archivesDepuis, expediteurs: l.expediteursDepuis },
+        // Filtered by category, no mail before the Triage's first day has one,
+        // so the series starts there (the later of both days; none = null).
+        bornes: { mails: filtre.categories ? plusTard(l.mailsDepuis, triage?.depuis ?? null) : l.mailsDepuis, categories: triage?.depuis ?? null, archives: l.archivesDepuis, expediteurs: l.expediteursDepuis },
         categories: partagee ? LEGENDE_CATEGORIES : null,
         points: vide ? [] : serieMails(l.mails, l.suivis, {
           du: p.du, au: p.au, pas: p.pas, partagee, categoriesDepuis: triage?.depuis ?? null, archivesDepuis: l.archivesDepuis, expediteursDepuis: l.expediteursDepuis,
-          maintenantMs: p.maintenantMs,
+          maintenantMs: p.maintenantMs, categories: filtre.categories,
         }),
       })
     } catch (err) {
@@ -163,10 +187,10 @@ export function createChargeOpsRouter(scope: ChargeOpsScope): RouterType {
       return null
     }
     const partagee = compte.boite === scope.boitePartagee
-    const categories = q.data.categorie?.split(',').map((c) => c.trim()).filter(Boolean)
-    if (!partagee && (categories || q.data.traitement)) return refus('categorie et traitement : boîte partagée seulement')
-    const inconnue = categories?.find((c) => !LIBELLES_CATEGORIES.has(c))
-    if (inconnue) return refus(`catégorie inconnue : ${inconnue}`)
+    if (!partagee && q.data.traitement) return refus('traitement : boîte partagée seulement')
+    const lues = lireCategories(q.data.categorie, partagee)
+    if ('refus' in lues) return refus(lues.refus)
+    const { categories } = lues
     const aujourdhui = jourDe(Date.now())
     const au = q.data.au > aujourdhui ? aujourdhui : q.data.au
     const du = q.data.du

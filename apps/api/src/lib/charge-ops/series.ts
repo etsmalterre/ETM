@@ -274,12 +274,31 @@ export interface OptionsMails extends ContexteMails {
   /** First day an archive was dated for this mailbox, null = none yet. */
   archivesDepuis: string | null
   maintenantMs: number
+  /** The category chips of the screen: only the mails counted under one of
+   *  them (`classerMail(...).categories`, a sent mail by its thread's), the SAME
+   *  test as /mails/liste's `categorie`, in every measure of the point
+   *  (received, sent, bands, senders, waiting, handling time). A mail under two
+   *  of them counts once there, and in `categories*` under each ASKED key only
+   *  (what the list's `occurrences` adds up to). A mail from before the Triage's
+   *  first day has no category, so no filter finds it: the route moves
+   *  `bornes.mails` to that day. Absent = no filter. */
+  categories?: readonly string[]
+}
+
+/** The keys of a classification an asked category set keeps; null = the mail
+ *  is not counted. Without a filter, every key it has. */
+function categoriesRetenues(cl: Classement, filtre: readonly string[] | undefined): string[] | null {
+  if (!filtre) return cl.categories
+  const k = (cl.categories ?? []).filter((c) => filtre.includes(c))
+  return k.length ? k : null
 }
 
 /** `mails` = the mails of the period; `suivis` = the received mails that were,
  *  or may have been, in the inbox during it (received before its end, and not
  *  archived or archived since its start). */
-export function serieMails(mails: readonly MailSerie[], suivis: readonly MailSerie[], o: OptionsMails): PointMails[] {
+export function serieMails(mails: readonly MailSerie[], suivisTous: readonly MailSerie[], o: OptionsMails): PointMails[] {
+  // A received mail followed in the inbox passes the chips by its own classification.
+  const suivis = o.categories ? suivisTous.filter((m) => categoriesRetenues(classerMail(m, o), o.categories) !== null) : suivisTous
   const points = new Map<string, PointMails>()
   for (const debut of seaux(o.du, o.au, o.pas)) {
     const fin = finSeau(debut, o.pas)
@@ -317,14 +336,16 @@ export function serieMails(mails: readonly MailSerie[], suivis: readonly MailSer
     const p = points.get(debutSeau(m.jour, o.pas))
     if (!p) continue
     const cl = classerMail(m, o)
+    const categories = categoriesRetenues(cl, o.categories)
+    if (o.categories && categories === null) continue
     if (cl.destinataire !== null) {
       p.envoyes++
       if (cl.destinataire === 'internes') p.envoyesInternes++
       if (m.reponse) p.envoyesReponses++
       if (p.envoyesPar && cl.envoyePar) p.envoyesPar[cl.envoyePar]++
-      if (cl.categories && p.categoriesEnvoyes && p.categoriesEnvoyesParDestinataire) {
+      if (categories && p.categoriesEnvoyes && p.categoriesEnvoyesParDestinataire) {
         const parDestinataire = p.categoriesEnvoyesParDestinataire[cl.destinataire]
-        for (const c of cl.categories) {
+        for (const c of categories) {
           p.categoriesEnvoyes[c] = (p.categoriesEnvoyes[c] ?? 0) + 1
           parDestinataire[c] = (parDestinataire[c] ?? 0) + 1
         }
@@ -332,9 +353,9 @@ export function serieMails(mails: readonly MailSerie[], suivis: readonly MailSer
       continue
     }
     const origine = cl.origine ?? 'externes'
-    if (cl.categories && p.categories && p.categoriesParOrigine) {
+    if (categories && p.categories && p.categoriesParOrigine) {
       const parOrigine = p.categoriesParOrigine[origine]
-      for (const c of cl.categories) {
+      for (const c of categories) {
         p.categories[c] = (p.categories[c] ?? 0) + 1
         parOrigine[c] = (parOrigine[c] ?? 0) + 1
       }

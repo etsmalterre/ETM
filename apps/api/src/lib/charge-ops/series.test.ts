@@ -425,6 +425,52 @@ describe('filtrerMails: the list behind a chart part is the series’ number', (
     }
   })
 
+  it('the series filtered by categories: each total = the list of the same chips, a mail in two counted once', () => {
+    const chips = ['bl_ennoblisseur', 'qualite']
+    for (const pas of ['jour', 'semaine', 'mois'] as const) {
+      const p = serieMails(mails, [], opts({ du, au, pas, ...ctx, categories: chips }))
+      const s = (lire: (x: PointMails) => number | undefined) => p.reduce((n, x) => n + (lire(x) ?? 0), 0)
+      const liste = (f: Omit<FiltreMails, 'categories'>) => filtrerMails(mails, ctx, { ...f, categories: chips }, du, au)
+      // Received: 4 mails (one in BL + qualité), none automatic.
+      expect(s((x) => x.recus + x.recusAuto)).toBe(liste({ sens: 'recu' }).mails.length)
+      expect(s((x) => x.recus)).toBe(4)
+      // Sent: by their thread's categories (the 5th's two), the third one has none.
+      expect(s((x) => x.envoyes)).toBe(liste({ sens: 'envoye' }).mails.length)
+      expect(s((x) => x.envoyes)).toBe(2)
+      for (const b of ['personne', 'tricobotPuisPersonne', 'tricobot'] as const) {
+        expect(s((x) => x.traitement?.[b])).toBe(liste({ sens: 'recu', traitement: b }).mails.length)
+      }
+      for (const e of ['personne', 'tricobot', 'application'] as const) {
+        expect(s((x) => x.envoyesPar?.[e])).toBe(liste({ sens: 'envoye', expediteur: e }).mails.length)
+      }
+      // The category stacks hold the asked keys only, and add up to `occurrences`.
+      expect(Object.keys(p.reduce((o, x) => ({ ...o, ...x.categories }), {})).sort()).toEqual(chips)
+      expect(s((x) => (x.categories?.bl_ennoblisseur ?? 0) + (x.categories?.qualite ?? 0))).toBe(liste({ sens: 'recu' }).occurrences)
+      expect(s((x) => (x.categoriesEnvoyes?.bl_ennoblisseur ?? 0) + (x.categoriesEnvoyes?.qualite ?? 0))).toBe(liste({ sens: 'envoye' }).occurrences)
+    }
+  })
+
+  it('the series filtered by categories: waiting mails and handling time follow the chips', () => {
+    const suivis = [
+      mail({ le: '2026-12-03 09:00', categories: ['qualite'] }),
+      mail({ le: '2026-12-03 10:00', categories: ['transport'] }),
+      mail({ le: '2026-12-03 11:00', categories: ['qualite'], archiveLe: '2026-12-04 11:00' }),
+      mail({ le: '2026-12-03 12:00', categories: ['transport'], archiveLe: '2026-12-04 08:00' }),
+      // Before the Triage: no category, never under a chip.
+      mail({ le: '2026-12-01 09:00' }),
+    ]
+    const o = opts({ du, au, ...ctx, archivesDepuis: '2026-12-01', categories: ['qualite'] })
+    const p = serieMails([], suivis, o)
+    const jour = (j: string) => p.find((x) => x.debut === j)!
+    expect(jour('2026-12-03').enAttente).toBe(2)
+    expect(jour('2026-12-05').enAttente).toBe(1)
+    expect(jour('2026-12-04')).toMatchObject({ delaiMedianH: 24, delaiN: 1 })
+    // Unfiltered, the same day holds both.
+    const tous = serieMails([], suivis, { ...o, categories: undefined })
+    expect(tous.find((x) => x.debut === '2026-12-03')!.enAttente).toBe(5)
+    expect(tous.find((x) => x.debut === '2026-12-04')).toMatchObject({ delaiN: 2 })
+  })
+
   it('several categories: the mail is listed once, `occurrences` is what the stacked segment adds up to', () => {
     const l = filtrerMails(mails, ctx, { sens: 'recu', categories: ['bl_ennoblisseur', 'qualite', 'transport'] }, du, au)
     // 3 BL + 2 qualité + 1 transport in the series, over 4 mails.
