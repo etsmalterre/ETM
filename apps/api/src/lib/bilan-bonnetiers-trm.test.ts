@@ -80,7 +80,7 @@ describe('pointeuse', () => {
       jours: 4,
       auDela: 2,
       moyenneMin: 20.8,
-      depassementMin: 4,
+      soldeMin: 3,
       sansPause: 1,
       tranches: [0, 2, 1, 1],
     })

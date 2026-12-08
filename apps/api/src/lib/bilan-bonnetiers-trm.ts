@@ -173,8 +173,9 @@ export interface BilanBonnetier extends Personne {
     auDela: number
     /** Their average, to one decimal; null without one. */
     moyenneMin: number | null
-    /** Σ of the minutes beyond 20 on those days. */
-    depassementMin: number
+    /** Σ (pause − 20) on those days, signed (Vincent 2026-12-08): a short
+     *  pause offsets a long one, where « beyond 20 » only ever added up. */
+    soldeMin: number
     /** Closed days with no Pause pressed and no sortie: out of the figures, counted. */
     sansPause: number
     /** Those days by length: under 18, 18-20, 21-22, over 22 min (whole minutes). */
@@ -255,7 +256,7 @@ export function bilanPauses(fermes: readonly JourPointe[]): BilanBonnetier['paus
     jours: reels.length,
     auDela: reels.filter((j) => j.pauseMin > PAUSE_CIBLE_MIN).length,
     moyenneMin: reels.length ? un(total / reels.length) : null,
-    depassementMin: reels.reduce((s, j) => s + Math.max(0, j.pauseMin - PAUSE_CIBLE_MIN), 0),
+    soldeMin: Math.round(total - PAUSE_CIBLE_MIN * reels.length),
     // A day with a sortie between two lines and no Pause pressed is an
     // arrangement (Vincent 2026-12-08): ignored, not « sans pause ».
     sansPause: fermes.filter((j) => j.pauseMin === 0 && j.pauses.length === 0).length,
