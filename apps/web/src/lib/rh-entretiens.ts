@@ -30,6 +30,10 @@ export const MAX_POINTS = 30
 export const MAX_TITRE_POINT = 200
 export const MAX_TEXTE_POINT = 5000
 export const MAX_SCAN_BYTES = 15 * 1024 * 1024
+export const MAX_ANNEXES = 10
+export const MAX_ANNEXE_BYTES = 15 * 1024 * 1024
+/** What prints with the part: a PDF's pages, an image as a page. */
+export const TYPES_ANNEXE = ['application/pdf', 'image/png', 'image/jpeg']
 
 export interface PointEntretien {
   titre: string
@@ -67,6 +71,18 @@ export interface PartieParticipant {
   } | null
 }
 
+/** A file joined to a part, appended to its printed PDF. Never the bytes. */
+export interface AnnexeEntretien {
+  id: number
+  libelle: string
+  nomFichier: string
+  typeMime: string
+  taille: number
+  sha256: string
+  ajouteLe: string
+  ajoutePar: string
+}
+
 export interface ParticipantEntretien {
   id: number
   idemploye: number
@@ -77,6 +93,8 @@ export interface ParticipantEntretien {
   archive: boolean
   /** The personal part. */
   points: PointEntretien[]
+  /** The personal part's annexes, in print order. */
+  annexes: AnnexeEntretien[]
   generale: PartieParticipant
   personnelle: PartieParticipant
 }
@@ -103,7 +121,9 @@ export interface EntretienDetail {
   creeLe: string
   /** The general part, the same for every participant. */
   points: PointEntretien[]
-  /** A general part is signed: the general points are frozen. */
+  /** The general part's annexes, in print order. */
+  annexes: AnnexeEntretien[]
+  /** A general part is signed: the general points and annexes are frozen. */
   generaleFigee: boolean
   /** A document is signed: title, type and period are frozen, no delete. */
   signe: boolean
@@ -118,4 +138,16 @@ export function documentPartieUrl(identretien: number, idparticipant: number, pa
 /** Every participant's documents in one file. */
 export function documentsEntretienUrl(identretien: number): string {
   return `${API_URL}/rh/entretiens/${identretien}/documents.pdf`
+}
+
+/** One annex, to view. */
+export function annexeUrl(identretien: number, idannexe: number): string {
+  return `${API_URL}/rh/entretiens/${identretien}/annexes/${idannexe}`
+}
+
+/** Where a part's annexes are added: the general part, or one participant's. */
+export function annexesPartieUrl(identretien: number, idparticipant: number | null): string {
+  return idparticipant === null
+    ? `${API_URL}/rh/entretiens/${identretien}/annexes`
+    : `${API_URL}/rh/entretiens/${identretien}/participants/${idparticipant}/annexes`
 }

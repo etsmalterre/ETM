@@ -12,6 +12,9 @@
 // campaign's own fields. Rules: apps/api/src/lib/rh-entretiens.ts. Behind the
 // RH grant (components/rh/RhGate.tsx) like RH › Employés.
 //
+// - Annexes (components/rh/EntretienAnnexes.tsx): files joined to the general
+//   part or to a personal one, printed after it; added in edit mode but saved
+//   at once (never part of the draft), frozen with the part.
 // - Texts are written in edit mode. Going to another participant saves what
 //   was typed without a question, so nothing waits for the last « Enregistrer ».
 // - This screen PREPARES and PRINTS; nothing is signed here (Vincent,
@@ -61,6 +64,7 @@ import { useAutoSelectFirst } from '@/hooks/useAutoSelectFirst'
 import { RhGate } from '@/components/rh/RhGate'
 import { memoriserEmploye, useEmployes } from '@/components/rh/EmployeList'
 import { PointsEdition, PointsLecture } from '@/components/rh/EntretienPoints'
+import { AnnexesPartie } from '@/components/rh/EntretienAnnexes'
 import { StatutPill } from '@/components/rh/EntretiensCard'
 import { MasterTabBody, MasterTabs, useMasterTab, type MasterTab } from '@/components/shared/MasterTabs'
 import { apiFetch } from '@/lib/api'
@@ -642,6 +646,13 @@ function DetailMain({ entretien, isLoading, hasSelection, isEditing, isDirty, dr
                 <PointsLecture points={entretien.points} vide="Aucun point. « Modifier » pour écrire la partie générale." />
               </div>
             )}
+            <AnnexesPartie
+              entretienId={entretien.id}
+              idparticipant={null}
+              annexes={entretien.annexes}
+              isEditing={editable}
+              figee={entretien.generaleFigee}
+            />
           </>
         )}
 
@@ -716,6 +727,14 @@ function ParticipantVue({ entretien, participant: p, editable, isDirty, points, 
           )}
         </CardContent>
       </Card>
+
+      <AnnexesPartie
+        entretienId={entretien.id}
+        idparticipant={p.id}
+        annexes={p.annexes}
+        isEditing={editable}
+        figee={personnelleFigee}
+      />
 
       <Card className="card-premium">
         <CardHeader className="flex flex-row items-center gap-2 pb-2 space-y-0">

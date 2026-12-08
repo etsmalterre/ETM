@@ -1,16 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import {
+  MAX_ANNEXES,
   MAX_POINTS,
   MAX_TEXTE_POINT,
+  annexeAcceptee,
+  annexesFigees,
   estConflit,
   evenementDeRemplacement,
   intituleEntretien,
+  libelleAnnexe,
   nettoyerPoints,
   participantSigne,
+  refusAnnexe,
   refusPoints,
   refusSignature,
   statutPartie,
   texteDesPoints,
+  texteSigne,
   titreEvenement,
 } from './rh-entretiens.js'
 
@@ -118,5 +124,53 @@ describe('code de réponse d’un refus', () => {
     expect(estConflit('entretien_signe')).toBe(true)
     expect(estConflit('date_future')).toBe(false)
     expect(estConflit('partie_trop_longue')).toBe(false)
+  })
+})
+
+describe('annexes d’une partie', () => {
+  const pdf = { typeMime: 'application/pdf', taille: 1000 }
+
+  it('freezes the general part as soon as one general part is signed', () => {
+    expect(annexesFigees({ personnelle: false, generaleSignee: false, personnelleSignee: true })).toBe(false)
+    expect(annexesFigees({ personnelle: false, generaleSignee: true, personnelleSignee: false })).toBe(true)
+  })
+
+  it('freezes a personal part with its own signature only', () => {
+    expect(annexesFigees({ personnelle: true, generaleSignee: true, personnelleSignee: false })).toBe(false)
+    expect(annexesFigees({ personnelle: true, generaleSignee: false, personnelleSignee: true })).toBe(true)
+  })
+
+  it('refuses an annex on a signed part before anything else', () => {
+    expect(refusAnnexe({ figee: true, dejaLa: 0, ...pdf })).toBe('partie_signee')
+    expect(refusAnnexe({ figee: true, dejaLa: MAX_ANNEXES, typeMime: 'text/plain', taille: 0 })).toBe('partie_signee')
+  })
+
+  it('takes only what prints with the part: a PDF, a PNG or a JPEG', () => {
+    expect(refusAnnexe({ figee: false, dejaLa: 0, ...pdf })).toBeNull()
+    expect(refusAnnexe({ figee: false, dejaLa: 0, typeMime: 'image/png', taille: 10 })).toBeNull()
+    expect(refusAnnexe({ figee: false, dejaLa: 0, typeMime: 'image/jpeg', taille: 10 })).toBeNull()
+    expect(refusAnnexe({ figee: false, dejaLa: 0, typeMime: 'image/webp', taille: 10 })).toBe('annexe_refusee')
+    expect(refusAnnexe({ figee: false, dejaLa: 0, typeMime: 'application/vnd.ms-excel', taille: 10 })).toBe('annexe_refusee')
+    expect(annexeAcceptee('application/pdf')).toBe(true)
+  })
+
+  it('refuses an empty file and one annex too many', () => {
+    expect(refusAnnexe({ figee: false, dejaLa: 0, typeMime: 'application/pdf', taille: 0 })).toBe('fichier_manquant')
+    expect(refusAnnexe({ figee: false, dejaLa: MAX_ANNEXES - 1, ...pdf })).toBeNull()
+    expect(refusAnnexe({ figee: false, dejaLa: MAX_ANNEXES, ...pdf })).toBe('trop_d_annexes')
+    expect(estConflit('trop_d_annexes')).toBe(true)
+  })
+
+  it('labels an annex by what was typed, else its file name', () => {
+    expect(libelleAnnexe('  Comparatif prime ', 'x.pdf')).toBe('Comparatif prime')
+    expect(libelleAnnexe('', 'Prime ancien vs nouveau barème.pdf')).toBe('Prime ancien vs nouveau barème')
+    expect(libelleAnnexe(null, '.pdf')).toBe('.pdf')
+  })
+
+  it('seals the annexes with the text of the signed part', () => {
+    expect(texteSigne([pt('Prime', 'Nouveau barème.')], [])).toBe('1. Prime\nNouveau barème.')
+    expect(texteSigne([pt('Prime')], [{ libelle: 'Comparatif', nomFichier: 'c.pdf', sha256: 'ab12' }])).toBe(
+      '1. Prime\n\nAnnexes :\n1. Comparatif (c.pdf, SHA-256 ab12)',
+    )
   })
 })

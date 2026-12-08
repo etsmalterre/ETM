@@ -3,6 +3,9 @@
 // two documents: each carries the campaign, the employee, the numbered points,
 // an empty ruled zone for the employee's own remarks, and two signature boxes.
 // It is printed, signed by hand, scanned, and the scan goes to the Suivi.
+// The part's annexes are listed before the signatures, and their pages are
+// appended after this document by the route (routes/rh-entretiens.ts), so the
+// paper signed is the whole of what the person was given.
 
 import React from 'react'
 import { View, Text, StyleSheet } from '@react-pdf/renderer'
@@ -18,6 +21,8 @@ export interface EntretienPdfData {
   partie: PartieEntretien
   employe: { nom: string; poste: string }
   points: PointEntretien[]
+  /** The labels of the part's annexes, in print order. */
+  annexes?: string[]
 }
 
 // Typed text is set in Helvetica, a PDF standard font: the bundled Lato drops
@@ -42,6 +47,9 @@ const styles = StyleSheet.create({
   pointTitre: { fontSize: sizes.fontMd, fontFamily: TAPE_GRAS, color: colors.text, lineHeight: 1.3 },
   pointTexte: { fontSize: sizes.fontMd, fontFamily: TAPE, color: colors.text, lineHeight: 1.5, marginTop: 2 },
   pointTexteSeul: { marginTop: -1 },
+  annexes: { marginTop: 18 },
+  annexe: { flexDirection: 'row', gap: 6, marginTop: 4 },
+  annexeTexte: { flex: 1, fontSize: sizes.fontMd, fontFamily: TAPE, color: colors.text, lineHeight: 1.3 },
   // The closing block stays in one piece: remarks and signatures on one sheet.
   fin: { marginTop: 22 },
   ligne: { height: 20, borderBottomWidth: 0.5, borderBottomColor: colors.borderStrong },
@@ -88,6 +96,18 @@ export function EntretienPdf({ data }: { data: EntretienPdfData }) {
           </View>
         ))}
       </View>
+
+      {(data.annexes?.length ?? 0) > 0 && (
+        <View style={styles.annexes} wrap={false}>
+          <Text style={styles.label}>Annexes jointes</Text>
+          {data.annexes!.map((a, i) => (
+            <View key={i} style={styles.annexe}>
+              <Text style={styles.pointNum}>{i + 1}.</Text>
+              <Text style={styles.annexeTexte}>{a}</Text>
+            </View>
+          ))}
+        </View>
+      )}
 
       <View style={styles.fin} wrap={false}>
         <Text style={styles.label}>Observations du salarié</Text>

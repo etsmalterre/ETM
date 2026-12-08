@@ -17,6 +17,14 @@
 //   GET    /api/rh/entretiens/:id/participants/:pid/:partie.pdf          generale | personnelle
 //   GET    /api/rh/entretiens/:id/documents.pdf             every participant's documents, to print once
 //   POST   /api/rh/entretiens/:id/participants/:pid/signature  multipart  `donnees` { partie, dateEntretien } + `fichier`
+//   POST   /api/rh/entretiens/:id/annexes                  multipart  `fichier` + `libelle`: an annex of the general part
+//   POST   /api/rh/entretiens/:id/participants/:pid/annexes  multipart  the same, of that personal part
+//   GET    /api/rh/entretiens/:id/annexes/:aid             the file
+//   PUT    /api/rh/entretiens/:id/annexes/:aid  { libelle }
+//   DELETE /api/rh/entretiens/:id/annexes/:aid
+// Annexes (lib/rh-entretiens.ts): a PDF or a PNG / JPEG image, listed in GET
+// /entretiens/:id (never the bytes), appended to the part's printed PDF and to
+// documents.pdf, frozen with the part (409 partie_signee).
 //
 // The signed scan is an attachment of a Suivi event: it is read through the
 // Suivi's own route (/api/rh/employes/:id/evenements/:eid/pieces/:pid).
@@ -27,30 +35,41 @@ import { renderToBuffer } from '@react-pdf/renderer'
 import { PDFDocument } from 'pdf-lib'
 import { z } from 'zod'
 import { journaliser, SOCIETES_RH } from '../lib/rh-store.js'
+import { afficheEnLigne } from '../lib/rh-documents.js'
+import { annexeIllisible, joindreAnnexe } from '../lib/rh-entretiens-pdf.js'
 import { aujourdhuiParis } from '../lib/rh-depart.js'
 import {
+  MAX_LIBELLE_ANNEXE,
   MAX_PERIODE,
   MAX_TITRE_ENTRETIEN,
   MESSAGES_REFUS_ENTRETIEN,
   PARTIES,
   TYPES_ENTRETIEN,
+  annexeAcceptee,
   estConflit,
+  libelleAnnexe,
   refusSignature,
   type PartieEntretien,
   type TypeEntretien,
 } from '../lib/rh-entretiens.js'
 import {
   EntretienRefuse,
+  ajouterAnnexe,
   ajouterParticipant,
+  contenusAnnexes,
   creerEntretien,
   ecrirePoints,
+  lireAnnexe,
   lireEntretien,
   listerEntretiens,
   listerEntretiensEmploye,
   modifierEntretien,
+  renommerAnnexe,
   retirerParticipant,
   signerPartie,
+  supprimerAnnexe,
   supprimerEntretien,
+  type AnnexeEntretien,
   type EntretienDetail,
   type ParticipantEntretien,
 } from '../lib/rh-entretiens-store.js'
@@ -94,7 +113,25 @@ function repondreRefus(res: Response, err: unknown): void {
 
 const nomDe = (p: ParticipantEntretien) => [p.prenom, p.nom].filter(Boolean).join(' ')
 
-async function rendre(e: EntretienDetail, p: ParticipantEntretien, partie: PartieEntretien): Promise<Buffer> {
+type Contenus = Map<number, { typeMime: string; contenu: Buffer }>
+
+/** One part of one participant as printed: the document, then its annexes. */
+async function rendrePartie(
+  e: EntretienDetail,
+  p: ParticipantEntretien,
+  partie: PartieEntretien,
+  contenus: Contenus,
+): Promise<PDFDocument> {
+  const annexes: AnnexeEntretien[] = partie === 'generale' ? e.annexes : p.annexes
+  const out = await PDFDocument.load(await rendre(e, p, partie, annexes))
+  for (const a of annexes) {
+    const c = contenus.get(a.id)
+    if (c) await joindreAnnexe(out, c)
+  }
+  return out
+}
+
+async function rendre(e: EntretienDetail, p: ParticipantEntretien, partie: PartieEntretien, annexes: AnnexeEntretien[]): Promise<Buffer> {
   return renderToBuffer(
     React.createElement(EntretienPdf, {
       data: {
@@ -105,6 +142,7 @@ async function rendre(e: EntretienDetail, p: ParticipantEntretien, partie: Parti
         partie,
         employe: { nom: nomDe(p), poste: p.poste },
         points: partie === 'generale' ? e.points : p.points,
+        annexes: annexes.map((a) => a.libelle),
       },
     }) as unknown as React.ReactElement<import('@react-pdf/renderer').DocumentProps>,
   )
@@ -277,11 +315,12 @@ export function monterEntretiens(router: Router, { h, recevoirFichier, nomFichie
       return
     }
     const out = await PDFDocument.create()
+    const contenus = await contenusAnnexes(e.id)
     for (const p of e.participants) {
       for (const partie of PARTIES) {
         // A part without a point is not printed.
         if ((partie.cle === 'generale' ? e.points : p.points).length === 0) continue
-        const src = await PDFDocument.load(await rendre(e, p, partie.cle))
+        const src = await rendrePartie(e, p, partie.cle, contenus)
         for (const page of await out.copyPages(src, src.getPageIndices())) out.addPage(page)
       }
     }
@@ -308,7 +347,8 @@ export function monterEntretiens(router: Router, { h, recevoirFichier, nomFichie
       return
     }
     await journaliser(req.personneRh!.cle, 'impression_entretien', `${e.id}:${p.id}:${partie}`)
-    envoyerPdf(res, await rendre(e, p, partie), `${e.titre} ${e.periode} ${partie} ${nomDe(p)}`)
+    const doc = await rendrePartie(e, p, partie, await contenusAnnexes(e.id))
+    envoyerPdf(res, await doc.save(), `${e.titre} ${e.periode} ${partie} ${nomDe(p)}`)
   }))
 
   // The signed scan goes to the employee's Suivi, through the Suivi's writer.
@@ -354,6 +394,101 @@ export function monterEntretiens(router: Router, { h, recevoirFichier, nomFichie
         `${id}:${pid}:${partie}:evenement ${r.idevenement}${r.remplace === null ? '' : ` remplace ${r.remplace}`}`,
       )
       res.status(201).json({ idevenement: r.idevenement })
+    } catch (err) {
+      repondreRefus(res, err)
+    }
+  }))
+
+  // ── Annexes ──
+
+  const ajouter = (personnelle: boolean) => h(async (req, res) => {
+    const id = entier(req.params.id)
+    const pid = personnelle ? entier(req.params.pid) : null
+    if (!id || (personnelle && !pid)) {
+      res.status(404).json({ error: 'Not found' })
+      return
+    }
+    const f = req.file
+    if (!f || f.buffer.length === 0) {
+      res.status(400).json({ error: 'fichier_manquant', message: MESSAGES_REFUS_ENTRETIEN.fichier_manquant })
+      return
+    }
+    const typeMime = f.mimetype || 'application/octet-stream'
+    if (!annexeAcceptee(typeMime)) {
+      res.status(400).json({ error: 'annexe_refusee', message: MESSAGES_REFUS_ENTRETIEN.annexe_refusee })
+      return
+    }
+    if (await annexeIllisible(typeMime, f.buffer)) {
+      res.status(400).json({ error: 'annexe_illisible', message: MESSAGES_REFUS_ENTRETIEN.annexe_illisible })
+      return
+    }
+    const nom = nomFichier(f).slice(0, 200)
+    try {
+      const a = await ajouterAnnexe(id, pid, {
+        libelle: libelleAnnexe(typeof req.body?.libelle === 'string' ? req.body.libelle : '', nom),
+        nomFichier: nom,
+        typeMime,
+        contenu: f.buffer,
+      }, req.personneRh!.label)
+      await journaliser(req.personneRh!.cle, 'ajout_annexe_entretien', `${id}:${pid ?? 'generale'}:${a.id}:${a.sha256}`)
+      res.status(201).json(a)
+    } catch (err) {
+      repondreRefus(res, err)
+    }
+  })
+  router.post('/entretiens/:id/annexes', recevoirFichier, ajouter(false))
+  router.post('/entretiens/:id/participants/:pid/annexes', recevoirFichier, ajouter(true))
+
+  router.get('/entretiens/:id/annexes/:aid', h(async (req, res) => {
+    const id = entier(req.params.id)
+    const aid = entier(req.params.aid)
+    const a = id && aid ? await lireAnnexe(id, aid) : null
+    if (!a) {
+      res.status(404).json({ error: 'Not found' })
+      return
+    }
+    await journaliser(req.personneRh!.cle, 'consultation_annexe_entretien', `${id}:${aid}`)
+    const inline = afficheEnLigne(a.typeMime)
+    res.setHeader('Content-Type', inline ? a.typeMime : 'application/octet-stream')
+    res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(a.nomFichier)}`)
+    res.setHeader('Cache-Control', 'private, no-store')
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.removeHeader('X-Frame-Options')
+    res.removeHeader('Content-Security-Policy')
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin')
+    res.end(a.contenu)
+  }))
+
+  const LibelleSchema = z.object({ libelle: z.string().trim().min(1).max(MAX_LIBELLE_ANNEXE) })
+
+  router.put('/entretiens/:id/annexes/:aid', h(async (req, res) => {
+    const id = entier(req.params.id)
+    const aid = entier(req.params.aid)
+    const parsed = LibelleSchema.safeParse(req.body)
+    if (!id || !aid || !parsed.success) {
+      res.status(400).json({ error: 'Validation failed', issues: parsed.success ? undefined : parsed.error.issues })
+      return
+    }
+    try {
+      await renommerAnnexe(id, aid, parsed.data.libelle, req.personneRh!.label)
+      await journaliser(req.personneRh!.cle, 'renommage_annexe_entretien', `${id}:${aid}`)
+      res.json({ ok: true })
+    } catch (err) {
+      repondreRefus(res, err)
+    }
+  }))
+
+  router.delete('/entretiens/:id/annexes/:aid', h(async (req, res) => {
+    const id = entier(req.params.id)
+    const aid = entier(req.params.aid)
+    if (!id || !aid) {
+      res.status(404).json({ error: 'Not found' })
+      return
+    }
+    try {
+      const a = await supprimerAnnexe(id, aid, req.personneRh!.label)
+      await journaliser(req.personneRh!.cle, 'suppression_annexe_entretien', `${id}:${a.idparticipant ?? 'generale'}:${aid}`)
+      res.json({ ok: true })
     } catch (err) {
       repondreRefus(res, err)
     }

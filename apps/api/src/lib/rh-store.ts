@@ -251,6 +251,28 @@ export const MIGRATIONS: string[] = [
   `ALTER TABLE employe ADD COLUMN IF NOT EXISTS idbonnetier integer;
    CREATE UNIQUE INDEX IF NOT EXISTS employe_idbonnetier ON employe (idbonnetier)
      WHERE idbonnetier IS NOT NULL;`,
+  // Slot 12: the annexes of an interview part (2026-12-08, lib/rh-entretiens.ts
+  // `refusAnnexe`): files joined to the general part (idparticipant NULL, the
+  // same for every participant) or to one participant's personal part. They
+  // print with the part (appended to its PDF) and freeze with it like its
+  // points. Bytes in PostgreSQL, as employe_document. They go with the
+  // campaign or the participant (CASCADE). Additive and idempotent.
+  `CREATE TABLE IF NOT EXISTS entretien_annexe (
+     id             serial PRIMARY KEY,
+     identretien    integer NOT NULL REFERENCES entretien (id) ON DELETE CASCADE,
+     idparticipant  integer REFERENCES entretien_participant (id) ON DELETE CASCADE,
+     ordre          integer NOT NULL,
+     libelle        text NOT NULL,
+     nom_fichier    text NOT NULL,
+     type_mime      text NOT NULL,
+     taille         integer NOT NULL,
+     sha256         text NOT NULL,
+     contenu        bytea NOT NULL,
+     ajoute_le      timestamptz NOT NULL DEFAULT now(),
+     ajoute_par     text NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS entretien_annexe_entretien ON entretien_annexe (identretien);
+   CREATE INDEX IF NOT EXISTS entretien_annexe_participant ON entretien_annexe (idparticipant);`,
 ]
 
 function db(): Sql {

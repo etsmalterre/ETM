@@ -7,15 +7,18 @@
 // moment the part is marked signed.
 
 import type { Sql } from 'postgres'
+import { createHash } from 'node:crypto'
 import { conn, scellerEvenement, type SocieteRh } from './rh-store.js'
 import { estArchive } from './rh-depart.js'
 import {
+  annexesFigees,
   evenementDeRemplacement,
   nettoyerPoints,
   participantSigne,
+  refusAnnexe,
   refusPoints,
   statutPartie,
-  texteDesPoints,
+  texteSigne,
   titreEvenement,
   type PartieEntretien,
   type PointEntretien,
@@ -59,6 +62,19 @@ export interface PartieParticipant {
   signature: SignaturePartie | null
 }
 
+/** A file joined to a part (rh-entretiens.ts « Annexes »). Never the bytes. */
+export interface AnnexeEntretien {
+  id: number
+  libelle: string
+  nomFichier: string
+  typeMime: string
+  taille: number
+  sha256: string
+  /** ISO timestamp */
+  ajouteLe: string
+  ajoutePar: string
+}
+
 export interface ParticipantEntretien {
   id: number
   idemploye: number
@@ -70,6 +86,8 @@ export interface ParticipantEntretien {
   archive: boolean
   /** The personal part. */
   points: PointEntretien[]
+  /** The personal part's annexes, in print order. */
+  annexes: AnnexeEntretien[]
   generale: PartieParticipant
   personnelle: PartieParticipant
 }
@@ -93,7 +111,9 @@ export interface EntretienDetail extends ChampsEntretien {
   creeLe: string
   /** The general part, the same for every participant. */
   points: PointEntretien[]
-  /** A general part is signed: the general points are frozen. */
+  /** The general part's annexes, in print order. */
+  annexes: AnnexeEntretien[]
+  /** A general part is signed: the general points and annexes are frozen. */
   generaleFigee: boolean
   /** A document is signed: title, type and period are frozen, no delete. */
   signe: boolean
@@ -216,6 +236,7 @@ export async function lireEntretien(id: number, aujourdhui: string): Promise<Ent
     FROM entretien_participant pa JOIN employe em ON em.id = pa.idemploye
     WHERE pa.identretien = ${id} ORDER BY em.prenom, em.nom, pa.id`
   const signatures = await lireSignatures(s, parts.flatMap((p) => [p.general, p.personnel]))
+  const annexes = await lireAnnexes(s, id)
   const generaux = points.filter((p) => p.idparticipant === null).map((p) => ({ titre: p.titre, texte: p.texte }))
   const partie = (nb: number, idevenement: number | null): PartieParticipant => ({
     statut: statutPartie(nb, idevenement !== null),
@@ -232,6 +253,7 @@ export async function lireEntretien(id: number, aujourdhui: string): Promise<Ent
       societe: p.societe,
       archive: estArchive(p.date_depart, aujourdhui),
       points: siens,
+      annexes: annexes.filter((a) => a.idparticipant === p.id).map(sansParticipant),
       generale: partie(generaux.length, p.general),
       personnelle: partie(siens.length, p.personnel),
     }
@@ -244,10 +266,65 @@ export async function lireEntretien(id: number, aujourdhui: string): Promise<Ent
     periode: e.periode,
     creeLe: e.cree_le.toISOString(),
     points: generaux,
+    annexes: annexes.filter((a) => a.idparticipant === null).map(sansParticipant),
     generaleFigee: parts.some((p) => p.general !== null),
     signe: parts.some((p) => p.general !== null || p.personnel !== null),
     participants,
   }
+}
+
+interface AnnexeRow {
+  id: number
+  idparticipant: number | null
+  libelle: string
+  nom_fichier: string
+  type_mime: string
+  taille: number
+  sha256: string
+  ajoute_le: Date
+  ajoute_par: string
+}
+
+const versAnnexe = (r: AnnexeRow): AnnexeEntretien & { idparticipant: number | null } => ({
+  id: r.id,
+  idparticipant: r.idparticipant,
+  libelle: r.libelle,
+  nomFichier: r.nom_fichier,
+  typeMime: r.type_mime,
+  taille: r.taille,
+  sha256: r.sha256,
+  ajouteLe: r.ajoute_le.toISOString(),
+  ajoutePar: r.ajoute_par,
+})
+
+const sansParticipant = ({ idparticipant: _p, ...a }: AnnexeEntretien & { idparticipant: number | null }): AnnexeEntretien => a
+
+/** Every annex of a campaign, in print order. Never the bytes. */
+async function lireAnnexes(s: Sql, identretien: number): Promise<Array<AnnexeEntretien & { idparticipant: number | null }>> {
+  const rows = await s<AnnexeRow[]>`
+    SELECT id, idparticipant, libelle, nom_fichier, type_mime, taille, sha256, ajoute_le, ajoute_par
+    FROM entretien_annexe WHERE identretien = ${identretien} ORDER BY ordre, id`
+  return rows.map(versAnnexe)
+}
+
+/** One annex with its bytes, scoped to the campaign. */
+export async function lireAnnexe(
+  identretien: number,
+  idannexe: number,
+): Promise<{ nomFichier: string; typeMime: string; contenu: Buffer } | null> {
+  const s = await conn()
+  const [row] = await s<Array<{ nom_fichier: string; type_mime: string; contenu: Buffer }>>`
+    SELECT nom_fichier, type_mime, contenu FROM entretien_annexe
+    WHERE id = ${idannexe} AND identretien = ${identretien}`
+  return row ? { nomFichier: row.nom_fichier, typeMime: row.type_mime, contenu: row.contenu } : null
+}
+
+/** The bytes of a campaign's annexes, by id: what the printed documents append. */
+export async function contenusAnnexes(identretien: number): Promise<Map<number, { typeMime: string; contenu: Buffer }>> {
+  const s = await conn()
+  const rows = await s<Array<{ id: number; type_mime: string; contenu: Buffer }>>`
+    SELECT id, type_mime, contenu FROM entretien_annexe WHERE identretien = ${identretien}`
+  return new Map(rows.map((r) => [r.id, { typeMime: r.type_mime, contenu: r.contenu }]))
 }
 
 // ── Writes ─────────────────────────────────────────────
@@ -403,6 +480,86 @@ export async function retirerParticipant(identretien: number, idparticipant: num
   }) as Promise<number>
 }
 
+/** Is the part (`idparticipant` null = the general one) frozen? Under the
+ *  campaign's lock. Throws `introuvable` for a participant of another campaign. */
+async function partieFigee(tx: Sql, identretien: number, idparticipant: number | null): Promise<boolean> {
+  if (idparticipant === null) {
+    const [row] = await tx<{ n: string }[]>`
+      SELECT count(*) AS n FROM entretien_participant
+      WHERE identretien = ${identretien} AND idevenement_general IS NOT NULL`
+    return annexesFigees({ personnelle: false, generaleSignee: Number(row.n) > 0, personnelleSignee: false })
+  }
+  const [pa] = await tx<{ personnel: number | null }[]>`
+    SELECT idevenement_personnel AS personnel FROM entretien_participant
+    WHERE id = ${idparticipant} AND identretien = ${identretien}`
+  if (!pa) throw new EntretienRefuse('introuvable')
+  return annexesFigees({ personnelle: true, generaleSignee: false, personnelleSignee: pa.personnel !== null })
+}
+
+/** The part an annex belongs to, under the campaign's lock; throws `introuvable`
+ *  for an annex of another campaign, `partie_signee` once its part is frozen. */
+async function annexeModifiable(tx: Sql, identretien: number, idannexe: number): Promise<{ idparticipant: number | null }> {
+  const [a] = await tx<{ idparticipant: number | null }[]>`
+    SELECT idparticipant FROM entretien_annexe WHERE id = ${idannexe} AND identretien = ${identretien}`
+  if (!a) throw new EntretienRefuse('introuvable')
+  if (await partieFigee(tx, identretien, a.idparticipant)) throw new EntretienRefuse('partie_signee')
+  return a
+}
+
+/** Join a file to a part, last in its print order. The bytes were checked by
+ *  the route (a PDF it can append, an image it can embed). */
+export async function ajouterAnnexe(
+  identretien: number,
+  idparticipant: number | null,
+  f: { libelle: string; nomFichier: string; typeMime: string; contenu: Buffer },
+  par: string,
+): Promise<AnnexeEntretien> {
+  const s = await conn()
+  return s.begin(async (t) => {
+    const tx = t as unknown as Sql
+    await verrouiller(tx, identretien)
+    const figee = await partieFigee(tx, identretien, idparticipant)
+    const [{ n, ordre }] = await tx<{ n: string; ordre: number | null }[]>`
+      SELECT count(*) AS n, max(ordre) AS ordre FROM entretien_annexe
+      WHERE identretien = ${identretien} AND idparticipant IS NOT DISTINCT FROM ${idparticipant}::int`
+    const refus = refusAnnexe({ figee, dejaLa: Number(n), typeMime: f.typeMime, taille: f.contenu.length })
+    if (refus) throw new EntretienRefuse(refus)
+    const sha = createHash('sha256').update(f.contenu).digest('hex')
+    const [row] = await tx<AnnexeRow[]>`
+      INSERT INTO entretien_annexe (identretien, idparticipant, ordre, libelle, nom_fichier, type_mime, taille, sha256, contenu, ajoute_par)
+      VALUES (${identretien}, ${idparticipant}, ${(ordre ?? -1) + 1}, ${f.libelle}, ${f.nomFichier}, ${f.typeMime},
+              ${f.contenu.length}, ${sha}, ${f.contenu}, ${par})
+      RETURNING id, idparticipant, libelle, nom_fichier, type_mime, taille, sha256, ajoute_le, ajoute_par`
+    await tx`UPDATE entretien SET modifie_le = now(), modifie_par = ${par} WHERE id = ${identretien}`
+    return sansParticipant(versAnnexe(row))
+  }) as Promise<AnnexeEntretien>
+}
+
+/** Rename an annex: its label prints in the part's list, so it freezes too. */
+export async function renommerAnnexe(identretien: number, idannexe: number, libelle: string, par: string): Promise<void> {
+  const s = await conn()
+  await s.begin(async (t) => {
+    const tx = t as unknown as Sql
+    await verrouiller(tx, identretien)
+    await annexeModifiable(tx, identretien, idannexe)
+    await tx`UPDATE entretien_annexe SET libelle = ${libelle} WHERE id = ${idannexe}`
+    await tx`UPDATE entretien SET modifie_le = now(), modifie_par = ${par} WHERE id = ${identretien}`
+  })
+}
+
+/** Remove an annex from a part that is not signed. Returns its part. */
+export async function supprimerAnnexe(identretien: number, idannexe: number, par: string): Promise<{ idparticipant: number | null }> {
+  const s = await conn()
+  return s.begin(async (t) => {
+    const tx = t as unknown as Sql
+    await verrouiller(tx, identretien)
+    const a = await annexeModifiable(tx, identretien, idannexe)
+    await tx`DELETE FROM entretien_annexe WHERE id = ${idannexe}`
+    await tx`UPDATE entretien SET modifie_le = now(), modifie_par = ${par} WHERE id = ${identretien}`
+    return a
+  }) as Promise<{ idparticipant: number | null }>
+}
+
 export interface ScanSigne {
   nom: string
   typeMime: string
@@ -438,6 +595,12 @@ export async function signerPartie(
           SELECT titre, texte FROM entretien_point
           WHERE identretien = ${identretien} AND idparticipant = ${idparticipant} ORDER BY ordre, id`
     if (points.length === 0) throw new EntretienRefuse('partie_vide')
+    // The annexes joined to the paper: sealed with the text by label, name and hash.
+    const annexes = await tx<Array<{ libelle: string; nom_fichier: string; sha256: string }>>`
+      SELECT libelle, nom_fichier, sha256 FROM entretien_annexe
+      WHERE identretien = ${identretien}
+        AND idparticipant IS NOT DISTINCT FROM ${partie === 'generale' ? null : idparticipant}::int
+      ORDER BY ordre, id`
     const actuel = partie === 'generale' ? pa.general : pa.personnel
     const piece = [{ nom: scan.nom, typeMime: scan.typeMime, contenu: scan.contenu }]
     const scelle = actuel === null
@@ -446,7 +609,10 @@ export async function signerPartie(
           type: 'entretien',
           titre: titreEvenement(e.titre, e.periode, partie),
           presents: '',
-          contenu: texteDesPoints(points.map((p) => ({ titre: p.titre, texte: p.texte }))),
+          contenu: texteSigne(
+            points.map((p) => ({ titre: p.titre, texte: p.texte })),
+            annexes.map((a) => ({ libelle: a.libelle, nomFichier: a.nom_fichier, sha256: a.sha256 })),
+          ),
           rectifie: null,
         }, piece, par)
       : await scellerEvenement(tx, pa.idemploye, {

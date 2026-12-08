@@ -131,9 +131,68 @@ export function refusSignature(s: {
   return SCANS_ACCEPTES.has(s.fichier.typeMime) ? null : 'fichier_refuse'
 }
 
+// ── Annexes ───────────────────────────────────────────
+// Files joined to a part: the general one (the same for everybody, e.g. a
+// comparison of the prime under two barèmes) or one participant's personal
+// one. The paper that is signed must carry them, so they are appended to the
+// part's printed PDF: only what can be appended is taken (a PDF, a PNG or a
+// JPEG image, each made a page), and they freeze with the part's text.
+
+/** Annexes on one part. */
+export const MAX_ANNEXES = 10
+/** One file: the documents' own limit (lib/rh-documents.ts). */
+export const MAX_ANNEXE_BYTES = 15 * 1024 * 1024
+export const MAX_LIBELLE_ANNEXE = 200
+
+const ANNEXES_ACCEPTEES = new Set(['application/pdf', 'image/jpeg', 'image/png'])
+
+export function annexeAcceptee(typeMime: string): boolean {
+  return ANNEXES_ACCEPTEES.has(typeMime)
+}
+
+/** Is the part an annex belongs to frozen? The general part (`personnelle`
+ *  false) once ONE participant's general part is signed, the same rule as its
+ *  points; a personal part once that part is signed. */
+export function annexesFigees(s: { personnelle: boolean; generaleSignee: boolean; personnelleSignee: boolean }): boolean {
+  return s.personnelle ? s.personnelleSignee : s.generaleSignee
+}
+
+export type RefusAnnexe = 'partie_signee' | 'trop_d_annexes' | 'fichier_manquant' | 'annexe_refusee'
+
+/** Why a new annex is refused, or null. `dejaLa` = annexes already on that part. */
+export function refusAnnexe(s: { figee: boolean; dejaLa: number; typeMime: string; taille: number }): RefusAnnexe | null {
+  if (s.figee) return 'partie_signee'
+  if (s.taille <= 0) return 'fichier_manquant'
+  if (!annexeAcceptee(s.typeMime)) return 'annexe_refusee'
+  return s.dejaLa >= MAX_ANNEXES ? 'trop_d_annexes' : null
+}
+
+/** The label of an annex: what was typed, else the file name without its extension. */
+export function libelleAnnexe(libelle: string | null | undefined, nomFichier: string): string {
+  const saisi = (libelle ?? '').trim()
+  if (saisi) return saisi.slice(0, MAX_LIBELLE_ANNEXE)
+  const sansExtension = nomFichier.trim().replace(/\.[A-Za-z0-9]{1,8}$/, '').trim()
+  return (sansExtension || nomFichier.trim() || 'Annexe').slice(0, MAX_LIBELLE_ANNEXE)
+}
+
+/** The text sealed in the Suivi when a part is signed: its points as printed,
+ *  then its annexes by label, file name and SHA-256, so that the evidence names
+ *  exactly the files that were joined to the signed paper. */
+export function texteSigne(
+  points: PointEntretien[],
+  annexes: Array<{ libelle: string; nomFichier: string; sha256: string }>,
+): string {
+  const texte = texteDesPoints(points)
+  if (annexes.length === 0) return texte
+  const liste = annexes.map((a, i) => `${i + 1}. ${a.libelle} (${a.nomFichier}, SHA-256 ${a.sha256})`).join('\n')
+  return `${texte}\n\nAnnexes :\n${liste}`
+}
+
 export type RefusEntretien =
   | RefusPoints
   | RefusSignature
+  | RefusAnnexe
+  | 'annexe_illisible'
   | 'introuvable'
   | 'entretien_signe'
   | 'partie_signee'
@@ -155,9 +214,12 @@ export const MESSAGES_REFUS_ENTRETIEN: Record<Exclude<RefusEntretien, 'introuvab
   participant_signe: 'Ce participant a un document signé : il ne peut plus être retiré.',
   deja_participant: 'Cette personne participe déjà à cet entretien.',
   autre_societe: 'Cette personne n’appartient pas à la société de cet entretien.',
+  trop_d_annexes: `Une partie compte ${MAX_ANNEXES} annexes au maximum.`,
+  annexe_refusee: 'Une annexe doit être un PDF, ou une image PNG ou JPEG : elle est imprimée avec la partie.',
+  annexe_illisible: 'Ce PDF ne peut pas être joint à l’impression (protégé ou endommagé).',
 }
 
 /** A refusal that says the state changed under the request (409), not that the request is wrong (400). */
 export function estConflit(code: RefusEntretien): boolean {
-  return ['entretien_signe', 'partie_signee', 'participant_signe', 'deja_participant'].includes(code)
+  return ['entretien_signe', 'partie_signee', 'participant_signe', 'deja_participant', 'trop_d_annexes'].includes(code)
 }
