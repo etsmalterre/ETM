@@ -1,6 +1,6 @@
 # Worktree merge log
 ## 2026-12-08 · feat/espace-partenaire-stock-bt
-**Espace partenaire « Stock »: an écru piece names its bon de transfert (Vincent, asked by Perrine of MATEL: « les écrus sont rentrés par n° de BL dans notre ERP »).** `bonTransfert` / `bonTransfertLe` on `PieceEcrueStock`: the latest `bon_transfert` whose destination is the piece's magasin (`piece_transfert.IDpiece_ecru`). mps_dev, MATEL: 516 of 525 pieces carry one, 7 were moved there more than once, the route in 253 ms. Not for the rolls (they come back on the dyer's own BL; 13 of 1 094 ever went on a bon). Portal half: `espace-partenaire-etsmalterre` 1.3.0.
+**Espace partenaire « Stock »: an écru piece names its bon de transfert (Vincent, asked by Perrine of MATEL: « les écrus sont rentrés par n° de BL dans notre ERP »).** `bonTransfert` / `bonTransfertLe` on `PieceEcrueStock`: the latest `bon_transfert` whose destination is the piece's magasin (`piece_transfert.IDpiece_ecru`). mps_dev, MATEL: 516 of 525 pieces carry one, 7 were moved there more than once, the route in 253 ms. Not for the rolls (they come back on the dyer's own BL; 13 of 1 094 ever went on a bon). Portal half: `espace-partenaire-etsmalterre` 1.2.1.
 **Verified**: api tsc; `espace-partenaire-stock.test.ts`; `stockPartenaire(9)` on mps_dev.
 
 ## 2026-12-08 · feat/espace-partenaire-stock
