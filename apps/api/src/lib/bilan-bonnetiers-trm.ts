@@ -344,9 +344,18 @@ export function calculerBilan(
  *  needs none: the shares balance out, the team's average is 100 % by
  *  construction, so its objective is always « his part », 100 %. Punctuality
  *  needs none either: being on time is the rule, 100 %, not a target to set
- *  (same day). The pauses keep one. */
-export const AVEC_OBJECTIF = ['pauses'] as const satisfies readonly Indicateur[]
+ *  (same day). Nor the pause: 20 min is its rule in itself, and the
+ *  « Objectifs » button went with it (same day). Every result is read
+ *  against its rule; old rows stay in trm_bilan_objectif, unread. */
+export const AVEC_OBJECTIF: readonly Indicateur[] = []
 export const avecObjectif = (i: Indicateur) => (AVEC_OBJECTIF as readonly Indicateur[]).includes(i)
+
+/** The two sections of a bilan: what he did on the métiers, then what the
+ *  time clock says (the screen's switch and the PDF's table). */
+export const GROUPES_INDICATEURS: readonly { libelle: string; indicateurs: readonly Indicateur[] }[] = [
+  { libelle: 'Production', indicateurs: ['travail', ...TACHES] },
+  { libelle: 'Pointeuse', indicateurs: ['pauses', 'ponctualite'] },
+]
 
 /** What a result is read against: its objective, or 100 % (his part, every day on time). */
 export const cibleDe = (i: Indicateur, objectifs: Indicateurs): number | null =>

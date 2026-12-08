@@ -107,23 +107,10 @@ describe('pointeuse', () => {
 
 
 describe('objectifsAu', () => {
-  it('takes the latest row dated on or before the day', () => {
-    const o = objectifsAu(
-      [
-        { indicateur: 'pauses', valeur: 90, depuis: '2026-06-15' },
-        { indicateur: 'pauses', valeur: 95, depuis: '2026-12-15' },
-      ],
-      '2026-12-01',
-    )
-    expect(o.pauses).toBe(90)
-    const vide = objectifsAu(
-      [
-        { indicateur: 'pauses', valeur: 80, depuis: '2026-06-15' },
-        { indicateur: 'pauses', valeur: null, depuis: '2026-09-01' },
-      ],
-      '2026-12-01',
-    )
-    expect(vide.pauses).toBeNull()
+  it('reads no objective any more, not even an old pause row (Vincent 2026-12-08)', () => {
+    const o = objectifsAu([{ indicateur: 'pauses', valeur: 90, depuis: '2026-06-15' }], '2026-12-01')
+    expect(o.pauses).toBeNull()
+    expect(cibleDe('pauses', o)).toBe(100)
   })
 
   it('never gives a task share or punctuality an objective, even from an old row', () => {

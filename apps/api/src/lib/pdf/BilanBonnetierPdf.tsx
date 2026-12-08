@@ -1,8 +1,10 @@
 // TRM Production › Bilan bonnetiers: one bonnetier's sheet for the individual
 // interview (Vincent 2026-12-08), one page each, all of them in one document
-// when the screen prints the whole team. Each figure as a percentage against
-// its objective and beside the team's average; then month by month, then the
-// counts behind the percentages. Neutral colours only: these are measures,
+// when the screen prints the whole team. Each figure against its rule (100 %
+// of his part, 20 min of pause, every day on time), in two sections,
+// production then time clock; then month by month. No team average and no
+// set objective: a bonnetier's bilan is read against the rules, not against
+// the others (Vincent 2026-12-08). Neutral colours only: these are measures,
 // not alerts (no red, no amber: nothing here is an action due now).
 //
 // Rules of the figures: lib/bilan-bonnetiers-trm.ts.
@@ -13,10 +15,8 @@ import { MalterreDocument, CalendarIcon } from './MalterreDocument.js'
 import { colors, companyTrm, sizes } from './theme.js'
 import {
   INDICATEURS,
-  avecObjectif,
-  cibleDe,
+  GROUPES_INDICATEURS,
   LIBELLES_INDICATEUR,
-  LIBELLES_TACHE,
   TACHES,
   type BilanBonnetier,
   type Indicateur,
@@ -41,19 +41,12 @@ const ecart = (v: number | null, o: number | null) => {
   const d = Math.round(v - o)
   return d === 0 ? 'atteint' : `${d > 0 ? '+' : ''}${d} pts`
 }
+const signe = (d: number) => (d > 0 ? '+' : d < 0 ? '−' : '')
+/** A pause gap to 20 min, to the tenth: « −1,2 min ». */
+const ecartMin = (v: number | null) => (v === null ? '' : `${signe(v - 20)}${nombre(Math.abs(v - 20))} min`)
 const nombre = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',')
 const minutes = (v: number | null) => (v === null ? '—' : `${nombre(v)} min`)
 const heures = (min: number) => `${Math.floor(min / 60)} h ${String(Math.round(min % 60)).padStart(2, '0')}`
-
-/** The team's average of each indicator (the followed bonnetiers, unweighted). */
-export function moyenneEquipe(b: readonly BilanBonnetier[]): Indicateurs {
-  return Object.fromEntries(
-    INDICATEURS.map((i) => {
-      const v = b.map((x) => x.indicateurs[i]).filter((x): x is number => x !== null)
-      return [i, v.length ? v.reduce((s, x) => s + x, 0) / v.length : null]
-    }),
-  ) as Indicateurs
-}
 
 const COURT_TACHE: Record<(typeof TACHES)[number], string> = { fins: 'Fins', nettoyages: 'Nett.', defauts: 'Déf.', visitages: 'Vis.' }
 
@@ -63,7 +56,7 @@ function detail(b: BilanBonnetier, i: Indicateur): string {
     case 'travail':
       return TACHES.map((t) => `${COURT_TACHE[t]} ${b.taches[t].part === null ? '—' : Math.round(b.taches[t].part!)}`).join(' · ')
     case 'pauses':
-      return `moy. ${minutes(b.pauses.moyenneMin)} · ${b.pauses.jours - b.pauses.auDela} sur ${b.pauses.jours} j.`
+      return `${b.pauses.jours - b.pauses.auDela} jours sur ${b.pauses.jours} à 20 min ou moins`
     case 'ponctualite':
       return `${b.ponctualite.aLHeure} sur ${b.ponctualite.joursJuges} jours jugés`
     default:
@@ -71,7 +64,6 @@ function detail(b: BilanBonnetier, i: Indicateur): string {
   }
 }
 
-const BARRE_MAX = 150
 
 /** The month table's columns, in short words (the long ones wrap). */
 const COLONNES_MOIS = [
@@ -102,7 +94,7 @@ const s = StyleSheet.create({
   colLibelle: { flex: 2 },
   colPct: { flex: 0.9 },
   colBarre: { flex: 1.5 },
-  colDetail: { flex: 2.2 },
+  colDetail: { flex: 3 },
   // The bar: the result against 0-150 %, a tick at the objective, a lighter tick at 100.
   barre: { height: 6, backgroundColor: colors.bgMuted, borderRadius: 3, position: 'relative', marginHorizontal: 6 },
   barreValeur: { position: 'absolute', left: 0, top: 0, height: 6, backgroundColor: '#3B7DC9', borderRadius: 3 },
@@ -112,22 +104,24 @@ const s = StyleSheet.create({
   kvCase: { width: '23.5%', borderWidth: 0.75, borderColor: colors.border, borderStyle: 'solid', borderRadius: 4, paddingVertical: 4, paddingHorizontal: 6 },
   kvLabel: { fontSize: sizes.fontSm, color: colors.muted, marginBottom: 1, lineHeight: 1.15 },
   kvValeur: { fontSize: sizes.fontMd, fontWeight: 900, color: colors.text, lineHeight: 1.2 },
+  groupe: { paddingTop: 5, paddingBottom: 2, paddingHorizontal: 6, borderBottomWidth: 0.5, borderBottomColor: colors.border, borderBottomStyle: 'solid' },
+  groupeTexte: { fontSize: sizes.fontSm, fontWeight: 900, color: colors.muted, lineHeight: 1.15 },
   mention: { marginTop: 12, fontSize: sizes.fontSm, color: colors.muted, lineHeight: 1.3 },
 })
 
-function Barre({ valeur, objectif }: { valeur: number | null; objectif: number | null }) {
-  const x = (v: number) => `${(Math.min(v, BARRE_MAX) / BARRE_MAX) * 100}%`
+/** The result on a scale (0-150 % for a share, 0-100 % for a rate, 15-25 min
+ *  for the pause), a light tick at its rule. */
+function Barre({ valeur, lo, hi, repere }: { valeur: number | null; lo: number; hi: number; repere: number }) {
+  const x = (v: number) => `${((Math.min(Math.max(v, lo), hi) - lo) / (hi - lo)) * 100}%`
   return (
     <View style={[s.colBarre, s.barre]}>
       {valeur !== null && <View style={[s.barreValeur, { width: x(valeur) }]} />}
-      <View style={[s.repereCent, { left: x(100) }]} />
-      {objectif !== null && <View style={[s.repere, { left: x(objectif) }]} />}
+      <View style={[s.repereCent, { left: x(repere) }]} />
     </View>
   )
 }
 
-function Fiche({ b, bilan, equipe }: { b: BilanBonnetier; bilan: ReponseBilan; equipe: Indicateurs }) {
-  const o = bilan.objectifs
+function Fiche({ b, bilan }: { b: BilanBonnetier; bilan: ReponseBilan }) {
   const mois = bilan.mois.map((m) => {
     const x = m.bonnetiers.find((y) => y.id === b.id)
     return { mois: m.mois, i: x?.indicateurs ?? null, pauseMin: x?.pauseMin ?? null }
@@ -151,24 +145,34 @@ function Fiche({ b, bilan, equipe }: { b: BilanBonnetier; bilan: ReponseBilan; e
         <View style={s.headRow}>
           <Text style={[s.headCell, s.colLibelle]}>Indicateur</Text>
           <Text style={[s.headCell, s.colPct, s.right]}>Résultat</Text>
-          <Text style={[s.headCell, s.colPct, s.right]}>Objectif</Text>
+          <Text style={[s.headCell, s.colPct, s.right]}>Règle</Text>
           <Text style={[s.headCell, s.colPct, s.right]}>Écart</Text>
-          <Text style={[s.headCell, s.colPct, s.right]}>Équipe</Text>
           <Text style={[s.headCell, s.colBarre]}> </Text>
           <Text style={[s.headCell, s.colDetail]}>Détail</Text>
         </View>
-        {INDICATEURS.map((i, k) => (
-          <View key={i} style={k % 2 ? [s.row, s.rowAlt] : s.row} wrap={false}>
-            <Text style={[s.cell, s.strong, s.colLibelle]}>{LIBELLES_INDICATEUR[i]}</Text>
-            <Text style={[s.cell, s.strong, s.colPct, s.right]}>{pct(b.indicateurs[i])}</Text>
-            {/* A task share is read against his part, 100 %; a time-clock rate against its objective. */}
-            <Text style={[s.cell, s.colPct, s.right]}>{pct(cibleDe(i, o))}</Text>
-            <Text style={[s.cell, s.colPct, s.right]}>
-              {cibleDe(i, o) !== null && b.indicateurs[i] !== null ? ecart(b.indicateurs[i], cibleDe(i, o)!) : ''}
-            </Text>
-            <Text style={[s.cell, s.muted, s.colPct, s.right]}>{pct(equipe[i])}</Text>
-            <Barre valeur={b.indicateurs[i]} objectif={o[i]} />
-            <Text style={[s.cell, s.muted, s.colDetail]}>{detail(b, i)}</Text>
+        {GROUPES_INDICATEURS.map((g) => (
+          <View key={g.libelle} wrap={false}>
+            <View style={s.groupe}>
+              <Text style={s.groupeTexte}>{g.libelle.toUpperCase()}</Text>
+            </View>
+            {g.indicateurs.map((i, k) => {
+              const v = b.indicateurs[i]
+              const pause = i === 'pauses'
+              const part = i !== 'ponctualite' && !pause
+              return (
+                <View key={i} style={k % 2 ? [s.row, s.rowAlt] : s.row} wrap={false}>
+                  <Text style={[s.cell, s.strong, s.colLibelle]}>{pause ? 'Pause moyenne' : LIBELLES_INDICATEUR[i]}</Text>
+                  {/* The pause in minutes against 20; every other figure in % against 100. */}
+                  <Text style={[s.cell, s.strong, s.colPct, s.right]}>{pause ? minutes(b.pauses.moyenneMin) : pct(v)}</Text>
+                  <Text style={[s.cell, s.colPct, s.right]}>{pause ? '20 min' : '100 %'}</Text>
+                  <Text style={[s.cell, s.colPct, s.right]}>{pause ? ecartMin(b.pauses.moyenneMin) : ecart(v, 100)}</Text>
+                  {pause
+                    ? <Barre valeur={b.pauses.moyenneMin} lo={15} hi={25} repere={20} />
+                    : <Barre valeur={v} lo={0} hi={part ? 150 : 100} repere={100} />}
+                  <Text style={[s.cell, s.muted, s.colDetail]}>{detail(b, i)}</Text>
+                </View>
+              )
+            })}
           </View>
         ))}
       </View>
@@ -196,45 +200,10 @@ function Fiche({ b, bilan, equipe }: { b: BilanBonnetier; bilan: ReponseBilan; e
         </>
       )}
 
-      <Text style={[s.sectionTitle, s.sectionGap]}>EN CHIFFRES</Text>
-      <View style={s.kv}>
-        {TACHES.map((t) => (
-          <View key={t} style={s.kvCase}>
-            <Text style={s.kvLabel}>{LIBELLES_TACHE[t]}</Text>
-            <Text style={s.kvValeur}>{b.taches[t].fait}</Text>
-          </View>
-        ))}
-        <View style={s.kvCase}>
-          <Text style={s.kvLabel}>Pause moyenne</Text>
-          <Text style={s.kvValeur}>
-            {minutes(b.pauses.moyenneMin)}
-          </Text>
-        </View>
-        <View style={s.kvCase}>
-          <Text style={s.kvLabel}>Jours sans pause pointée</Text>
-          <Text style={s.kvValeur}>{b.pauses.sansPause}</Text>
-        </View>
-        <View style={s.kvCase}>
-          <Text style={s.kvLabel}>Retards</Text>
-          <Text style={s.kvValeur}>
-            {b.ponctualite.retards}
-            {b.ponctualite.retards ? `  · ${Math.round(b.ponctualite.retardMin / b.ponctualite.retards)} min en moyenne` : ''}
-          </Text>
-        </View>
-        <View style={s.kvCase}>
-          <Text style={s.kvLabel}>Départs anticipés</Text>
-          <Text style={s.kvValeur}>{b.ponctualite.departsAnticipes}</Text>
-        </View>
-        <View style={s.kvCase}>
-          <Text style={s.kvLabel}>Arrivées en avance</Text>
-          <Text style={s.kvValeur}>{b.ponctualite.avances}</Text>
-        </View>
-      </View>
-
       <Text style={s.mention}>
         Part du travail : 100 % = sa part des tâches de l’atelier, au prorata des bonnetiers pointés au moment de chaque tâche
-        (pauses déduites) ; une fin de pièce ou une visite pèse 5, un nettoyage 3, un défaut noté 1. Pauses :
-        jours à 20 min ou moins, pauses pointées au bouton seulement ; une sortie entre deux pointages ne compte pas. Jours à l’heure : arrivée au plus 5 min après le planning et départ
+        (pauses déduites) ; une fin de pièce ou une visite pèse 5, un nettoyage 3, un défaut noté 1. Pause : moyenne
+        par jour, pauses pointées au bouton seulement ; une sortie entre deux pointages ne compte pas. Jours à l’heure : arrivée au plus 5 min après le planning et départ
         au plus 5 min avant ; un jour à plus d’une heure du planning n’est pas jugé.
       </Text>
     </>
@@ -244,7 +213,6 @@ function Fiche({ b, bilan, equipe }: { b: BilanBonnetier; bilan: ReponseBilan; e
 export function BilanBonnetierPdf({ data }: { data: BilanBonnetierPdfData }) {
   const { bilan, ids } = data
   const fiches = ids.map((id) => bilan.bonnetiers.find((b) => b.id === id)).filter((b): b is BilanBonnetier => !!b)
-  const equipe = moyenneEquipe(bilan.bonnetiers)
   const [premier, ...autres] = fiches
   const reference = fiches.length === 1 ? `${premier.prenom} ${premier.nom}`.trim() : `${fiches.length} bonnetiers`
   return (
@@ -254,9 +222,9 @@ export function BilanBonnetierPdf({ data }: { data: BilanBonnetierPdfData }) {
       documentDate={data.printedDate}
       title={`Bilan bonnetier — ${reference}`}
       issuer={companyTrm}
-      extraPages={autres.map((b) => <Fiche key={b.id} b={b} bilan={bilan} equipe={equipe} />)}
+      extraPages={autres.map((b) => <Fiche key={b.id} b={b} bilan={bilan} />)}
     >
-      {premier ? <Fiche b={premier} bilan={bilan} equipe={equipe} /> : <Text>Aucun bonnetier.</Text>}
+      {premier ? <Fiche b={premier} bilan={bilan} /> : <Text>Aucun bonnetier.</Text>}
     </MalterreDocument>
   )
 }
