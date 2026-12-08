@@ -92,20 +92,30 @@ export async function chargerDonnees(du: string, au: string): Promise<Donnees> {
   const sql = mpsPg()
   const debut = `${du} 00:00:00`
   const fin = `${lendemain(au)} 00:00:00`
-  const [candidats, salaries, journees, evenements, defauts] = await Promise.all([
+  const [candidats, salaries, journees, evenements, defauts, absences] = await Promise.all([
     bonnetiersCandidats(),
     tousLesSalaries(),
     analyserJours(joursDe(du, au)),
     sql<{ evenement: string; idbonnetier: string; d: string }[]>`
       SELECT evenement::text AS evenement, idbonnetier, to_char(date, 'YYYYMMDDHH24MISS') AS d
       FROM evenement_piece
-      WHERE date >= ${debut}::timestamp AND date < ${fin}::timestamp
+      WHERE date >= ${debut}::text::timestamp AND date < ${fin}::text::timestamp
         AND evenement::text IN ('Fin du tricotage', 'Nettoyage', 'Visitage tombé métier', 'Pesage tombé métier')`,
     sql<{ idspotteur: string; d: string }[]>`
       SELECT idspotteur, to_char(date, 'YYYYMMDDHH24MISS') AS d
       FROM defaut_qualite
-      WHERE date >= ${debut}::timestamp AND date < ${fin}::timestamp AND type_spotteur = 1`,
+      WHERE date >= ${debut}::text::timestamp AND date < ${fin}::text::timestamp AND type_spotteur = 1`,
+    // The desiderata's absences (from 2026-12-08 on; older ones have no hours).
+    sql<{ idbonnetier: string; debut: string; fin: string }[]>`
+      SELECT idbonnetier, to_char(debut, 'YYYYMMDDHH24MISS') AS debut, to_char(fin, 'YYYYMMDDHH24MISS') AS fin
+      FROM desiderata
+      WHERE debut IS NOT NULL AND fin IS NOT NULL AND debut < ${fin}::text::timestamp AND fin > ${debut}::text::timestamp`,
   ])
+  const absencesDe = new Map<number, { debut: number; fin: number }[]>()
+  for (const a of absences) {
+    const k = Number(a.idbonnetier)
+    absencesDe.set(k, [...(absencesDe.get(k) ?? []), { debut: ms(a.debut)!, fin: ms(a.fin)! }])
+  }
 
   const idMps = new Map(salaries.filter((s) => s.idMps > 0).map((s) => [s.id, s.idMps]))
   const jours: JourPointe[] = journees.flatMap((j) =>
@@ -119,7 +129,8 @@ export async function chargerDonnees(du: string, au: string): Promise<Donnees> {
         const demiJournee = l.fin < heure(h.reprise) || l.debut > heure(h.midi)
         if (!demiJournee) prevu = { debut: heure(h.matin), fin: heure(h.soir) }
       }
-      return [{ idBonnetier, jour: j.jour, debut: l.debut, fin: l.fin, pauses: l.pauses, pauseMin: l.pauseBoutonMin, prevu }]
+      const absencePrevue = !!prevu && (absencesDe.get(idBonnetier) ?? []).some((a) => a.debut < prevu!.fin && a.fin > prevu!.debut)
+      return [{ idBonnetier, jour: j.jour, debut: l.debut, fin: l.fin, pauses: l.pauses, pauseMin: l.pauseBoutonMin, prevu, absencePrevue }]
     }),
   )
   const hh = (hm: string) => `${+hm.slice(0, 2)} h${hm.slice(3) === '00' ? '' : ` ${hm.slice(3)}`}`

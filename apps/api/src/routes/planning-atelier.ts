@@ -4,7 +4,8 @@ import React from 'react'
 import { renderToBuffer } from '@react-pdf/renderer'
 import { query, fixEncoding, queryB64Text } from '../lib/hfsql-auto.js'
 import { PlanningAtelierPdf, type PlanningAtelierPdfData } from '../lib/pdf/PlanningAtelierPdf.js'
-import { addDays, dtLiteral, normalizeDesiderata, selectDesiderata, selectEntries, insertEntry } from '../lib/planning-bonnetier.js'
+import { addDays, dernierJourDesiderata, dtLiteral, normalizeDesiderata, periodesDesiderata, selectDesiderata, selectEntries, insertEntry } from '../lib/planning-bonnetier.js'
+import { mpsPg } from '../lib/mps-pg.js'
 import { isEffectiveAdmin } from '../lib/auth.js'
 import { trmUserHasMenu } from '../lib/permissions-trm.js'
 import { lireEtat, type AgentRun } from '../lib/agents/store.js'
@@ -393,7 +394,8 @@ planningAtelierRouter.get('/desiderata', async (req: Request, res: Response) => 
     const statut = req.query.statut === 'termine' ? 'termine' : 'encours'
     const today = new Date().toISOString().slice(0, 10)
     const out = (await selectDesiderata())
-      .filter((d) => (statut === 'encours' ? d.date >= today : d.date < today))
+      // A desiderata is under way until its last day, not only its first.
+      .filter((d) => (statut === 'encours' ? dernierJourDesiderata(d) >= today : dernierJourDesiderata(d) < today))
       .sort((a, b) => (statut === 'encours' ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date)))
     res.json(out)
   } catch (err) {
@@ -402,11 +404,17 @@ planningAtelierRouter.get('/desiderata', async (req: Request, res: Response) => 
   }
 })
 
+/** 'YYYY-MM-DDTHH:MM', Paris time. */
+const DATE_HEURE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/
+// A desiderata states the absence from a date and hour to a date and hour
+// (Vincent 2026-12-08): both required, the end after the start. `date` is
+// written as the start's day for the readers that only know the day.
 const desiderataBody = z.object({
-  date: z.string().regex(DATE_RE),
+  debut: z.string().regex(DATE_HEURE_RE),
+  fin: z.string().regex(DATE_HEURE_RE),
   IDbonnetier: z.number().int().positive(),
   description: z.string().min(1).max(500),
-})
+}).refine((d) => d.fin > d.debut, { message: 'La fin doit venir après le début', path: ['fin'] })
 
 // POST /api/planning-atelier/desiderata — positional INSERT (self-assigned PK)
 // so the reserved-word `date` column is never named.
@@ -422,11 +430,13 @@ planningAtelierRouter.post('/desiderata', async (req: Request, res: Response) =>
     const maxRows = await query<{ m: unknown }>('SELECT MAX(IDdesiderata) AS m FROM desiderata')
     const newId = n(maxRows[0]?.m) + 1
     await query(
-      `INSERT INTO desiderata VALUES (${newId}, '${ymd(d.date)}', ${sqlText(d.description)}, ${d.IDbonnetier}, 0, 0)`,
+      `INSERT INTO desiderata VALUES (${newId}, '${ymd(d.debut.slice(0, 10))}', ${sqlText(d.description)}, ${d.IDbonnetier}, 0, 0)`,
     )
+    await mpsPg()`UPDATE desiderata SET debut = ${d.debut.replace('T', ' ')}::text::timestamp, fin = ${d.fin.replace('T', ' ')}::text::timestamp WHERE iddesiderata = ${newId}`
     const created = await query<Record<string, unknown>>(`SELECT * FROM desiderata WHERE IDdesiderata = ${newId}`)
     const fixed = await fixEncoding(created, 'desiderata', 'IDdesiderata', ['description'])
-    res.status(201).json(fixed.length > 0 ? normalizeDesiderata(fixed[0]) : null)
+    const periode = (await periodesDesiderata([newId])).get(newId)
+    res.status(201).json(fixed.length > 0 ? { ...normalizeDesiderata(fixed[0]), ...periode } : null)
   } catch (err) {
     console.error('Error creating desiderata:', err)
     res.status(500).json({ error: 'Internal server error' })
@@ -461,7 +471,7 @@ planningAtelierRouter.put('/desiderata/:id', async (req: Request, res: Response)
       return
     }
     const fixed = await fixEncoding(rows, 'desiderata', 'IDdesiderata', ['description'])
-    res.json(normalizeDesiderata(fixed[0]))
+    res.json({ ...normalizeDesiderata(fixed[0]), ...(await periodesDesiderata([id])).get(id) })
   } catch (err) {
     console.error('Error updating desiderata:', err)
     res.status(500).json({ error: 'Internal server error' })

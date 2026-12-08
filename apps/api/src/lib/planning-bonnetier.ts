@@ -6,9 +6,11 @@
 //                       — one row per bonnetier per worked day; the shift is derived
 //                       from the start hour, there is no équipe column.
 //   desiderata          IDdesiderata, DATE (reserved word — comes back uppercased; 8-char
-//                       YYYYMMDD), description, IDbonnetier, justifie, declare.
+//                       YYYYMMDD), description, IDbonnetier, justifie, declare,
+//                       debut, fin (the absence, timestamps — 0105, NULL on old rows).
 
 import { query, fixEncoding } from './hfsql-auto.js'
+import { mpsPg } from './mps-pg.js'
 
 function n(v: unknown): number {
   const x = Number(v)
@@ -105,6 +107,10 @@ export interface DesiderataRow {
   IDbonnetier: number
   justifie: number
   declare: number
+  /** The absence, 'YYYY-MM-DDTHH:MM' (Paris); null on a desiderata written
+   *  before 2026-12-08, which only has its day and its text. */
+  debut: string | null
+  fin: string | null
 }
 
 export function normalizeDesiderata(raw: Record<string, unknown>): DesiderataRow {
@@ -117,12 +123,28 @@ export function normalizeDesiderata(raw: Record<string, unknown>): DesiderataRow
     IDbonnetier: n(raw.IDbonnetier),
     justifie: n(raw.justifie),
     declare: n(raw.declare),
+    debut: null,
+    fin: null,
   }
 }
+
+/** The absences (debut / fin) by desiderata id, read natively: the HFSQL
+ *  adapter knows no shape for these two PostgreSQL-born columns. */
+export async function periodesDesiderata(ids?: number[]): Promise<Map<number, { debut: string; fin: string }>> {
+  const sql = mpsPg()
+  const rows = await sql<{ id: string; debut: string; fin: string }[]>`
+    SELECT iddesiderata AS id, to_char(debut, 'YYYY-MM-DD"T"HH24:MI') AS debut, to_char(fin, 'YYYY-MM-DD"T"HH24:MI') AS fin
+    FROM desiderata WHERE debut IS NOT NULL AND fin IS NOT NULL ${ids ? sql`AND iddesiderata = ANY(${ids})` : sql``}`
+  return new Map(rows.map((r) => [Number(r.id), { debut: r.debut, fin: r.fin }]))
+}
+
+/** The last day a desiderata covers: its end, else its day. */
+export const dernierJourDesiderata = (d: DesiderataRow): string => (d.fin ? d.fin.slice(0, 10) : d.date)
 
 /** Every desiderata (the table is small: ~100 rows since 2024). */
 export async function selectDesiderata(): Promise<DesiderataRow[]> {
   const rows = await query<Record<string, unknown>>('SELECT * FROM desiderata')
   const fixed = await fixEncoding(rows, 'desiderata', 'IDdesiderata', ['description'])
-  return fixed.map(normalizeDesiderata)
+  const periodes = await periodesDesiderata()
+  return fixed.map(normalizeDesiderata).map((d) => ({ ...d, ...(periodes.get(d.IDdesiderata) ?? {}) }))
 }

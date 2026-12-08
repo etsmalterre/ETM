@@ -119,6 +119,9 @@ export interface JourPointe {
   pauseMin: number
   /** The planning row of the day. */
   prevu: Plage | null
+  /** A desiderata's absence overlaps the planned hours: an arrangement made
+   *  ahead, the day is not judged on punctuality (Vincent 2026-12-08). */
+  absencePrevue?: boolean
 }
 
 export interface Action {
@@ -176,6 +179,8 @@ export interface BilanBonnetier extends Personne {
     departsAnticipes: number
     /** Days with a planning row whose arrival is more than an hour off. */
     horsPlanning: number
+    /** Days a desiderata's absence covers: not judged either. */
+    absencesPrevues: number
   }
   indicateurs: Indicateurs
 }
@@ -303,9 +308,13 @@ export function calculerBilan(
     const fermes = js.filter((j) => j.debut !== null && j.fin !== null)
     const pauses = bilanPauses(fermes)
 
-    const ponctualite = { joursJuges: 0, aLHeure: 0, retards: 0, retardMin: 0, avances: 0, departsAnticipes: 0, horsPlanning: 0 }
+    const ponctualite = { joursJuges: 0, aLHeure: 0, retards: 0, retardMin: 0, avances: 0, departsAnticipes: 0, horsPlanning: 0, absencesPrevues: 0 }
     for (const j of fermes) {
       if (!j.prevu) continue
+      if (j.absencePrevue) {
+        ponctualite.absencesPrevues++
+        continue
+      }
       const ecart = (j.debut! - j.prevu.debut) / MIN
       if (Math.abs(ecart) > HORS_PLANNING_MIN) {
         ponctualite.horsPlanning++

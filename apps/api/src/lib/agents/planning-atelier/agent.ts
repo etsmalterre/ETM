@@ -17,7 +17,15 @@
 // before anything is written, and a grid proposed without instruction that
 // leaves the rotation goes back to it once (`reproches`).
 
-import { addDays, insertEntry, selectDesiderata, selectEntries } from '../../planning-bonnetier.js'
+import { addDays, dernierJourDesiderata, insertEntry, selectDesiderata, selectEntries } from '../../planning-bonnetier.js'
+
+/** « absent le 17/11 de 07:30 à 10:00 », or « absent du 30/11 07:30 au 04/12 18:00 ». */
+function absenceTexte(debut: string, fin: string): string {
+  const j = (s: string) => `${s.slice(8, 10)}/${s.slice(5, 7)}`
+  return debut.slice(0, 10) === fin.slice(0, 10)
+    ? `absent le ${j(debut)} de ${debut.slice(11)} à ${fin.slice(11)}`
+    : `absent du ${j(debut)} ${debut.slice(11)} au ${j(fin)} ${fin.slice(11)}`
+}
 import { selectBonnetiers } from '../../production-trm.js'
 import { chatJson } from '../../mistral.js'
 import { enregistrerRetour } from '../retours.js'
@@ -232,10 +240,12 @@ export function preparerSemaine(p: { dimanche: string; instructions: string; par
     const debutHisto = addDays(p.dimanche, -7 * SEMAINES_HISTORIQUE)
     const [histo, tousDesiderata] = await Promise.all([selectEntries(debutHisto, addDays(p.dimanche, -1)), selectDesiderata()])
     const prenoms = new Map(bonnetiers.map((b) => [b.id, b.prenom]))
+    // A desiderata over several days touches the week if it overlaps it; its
+    // absence is given in clear (« absent du … au … ») ahead of its text.
     const desiderata = tousDesiderata
-      .filter((d) => d.date >= p.dimanche && d.date <= fin && prenoms.has(d.IDbonnetier))
+      .filter((d) => d.date <= fin && dernierJourDesiderata(d) >= p.dimanche && prenoms.has(d.IDbonnetier))
       .sort((a, b) => a.date.localeCompare(b.date))
-      .map((d) => ({ date: d.date, prenom: prenoms.get(d.IDbonnetier)!, description: d.description }))
+      .map((d) => ({ date: d.date, prenom: prenoms.get(d.IDbonnetier)!, description: d.debut && d.fin ? `${absenceTexte(d.debut, d.fin)} — ${d.description}` : d.description }))
 
     const version = versionActive(state)
     const base: Omit<AgentRun, 'statut' | 'resultat' | 'resume' | 'coutUsd' | 'dureeMs'> = {

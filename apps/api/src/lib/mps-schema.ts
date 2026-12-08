@@ -2919,6 +2919,19 @@ ${grantApi('SELECT, INSERT, UPDATE, DELETE', 'trm_bilan_objectif, trm_bilan_excl
 ${grantApi('USAGE, SELECT', 'SEQUENCE trm_bilan_objectif_id_seq')}
 `,
   },
+  {
+    // TRM Atelier › Planning: a desiderata states when the bonnetier is away,
+    // from a date and hour to a date and hour (Vincent 2026-12-08). The old
+    // rows keep their day and their free text, period NULL; a new one must
+    // carry both ends (the route requires them). `date` stays the first day,
+    // for every reader that only knew the day. Read by Tricobot's planning
+    // and by the Bilan bonnetiers, which does not judge a day the absence
+    // covers on punctuality.
+    name: '0105_desiderata_periode',
+    sql: `
+ALTER TABLE desiderata ADD COLUMN debut timestamp, ADD COLUMN fin timestamp;
+`,
+  },
 ]
 
 export interface MigrationStatus {

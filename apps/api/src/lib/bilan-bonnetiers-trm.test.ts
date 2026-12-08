@@ -100,8 +100,20 @@ describe('pointeuse', () => {
       jour(1, t(9), t(16)), // no planning row
     ]
     const p = calculerBilan([A], js, []).bonnetiers[0]
-    expect(p.ponctualite).toEqual({ joursJuges: 3, aLHeure: 1, retards: 1, retardMin: 12, avances: 1, departsAnticipes: 1, horsPlanning: 1 })
+    expect(p.ponctualite).toEqual({ joursJuges: 3, aLHeure: 1, retards: 1, retardMin: 12, avances: 1, departsAnticipes: 1, horsPlanning: 1, absencesPrevues: 0 })
     expect(p.indicateurs.ponctualite).toBe(33.3)
+  })
+
+  it('a day a desiderata covers is not judged, however late (Vincent 2026-12-08)', () => {
+    const prevu = { debut: t(5), fin: t(12) }
+    const js = [
+      jour(1, t(5), t(12), { prevu }), // on time
+      jour(1, t(5, 40), t(12), { prevu, absencePrevue: true }), // came after his rendez-vous
+    ]
+    const p = calculerBilan([A], js, []).bonnetiers[0]
+    expect(p.ponctualite.joursJuges).toBe(1)
+    expect(p.ponctualite.absencesPrevues).toBe(1)
+    expect(p.indicateurs.ponctualite).toBe(100)
   })
 })
 
