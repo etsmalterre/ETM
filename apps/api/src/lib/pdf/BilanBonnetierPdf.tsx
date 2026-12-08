@@ -52,11 +52,13 @@ export function moyenneEquipe(b: readonly BilanBonnetier[]): Indicateurs {
   ) as Indicateurs
 }
 
+const COURT_TACHE: Record<(typeof TACHES)[number], string> = { fins: 'Fins', nettoyages: 'Nett.', defauts: 'Déf.', visitages: 'Visites' }
+
 /** What each percentage counts, in words, for the detail column. */
 function detail(b: BilanBonnetier, i: Indicateur): string {
   switch (i) {
     case 'travail':
-      return `${heures(b.travail.faitMin)} pour ${heures(b.travail.duMin)} dues`
+      return TACHES.map((t) => `${COURT_TACHE[t]} ${b.taches[t].part === null ? '—' : Math.round(b.taches[t].part!)} %`).join(' · ')
     case 'pauses':
       return `${b.pauses.dansLaCible} sur ${b.pauses.jours} jours`
     case 'ponctualite':
@@ -230,7 +232,7 @@ function Fiche({ b, bilan, equipe }: { b: BilanBonnetier; bilan: ReponseBilan; e
 
       <Text style={s.mention}>
         Part du travail : 100 % = sa part des tâches de l’atelier, au prorata des bonnetiers pointés au moment de chaque tâche
-        (pauses déduites), chaque tâche comptée en minutes (fin de pièce 5, nettoyage 3, visite 5, défaut 1). Pauses :
+        (pauses déduites) ; une fin de pièce ou une visite pèse 5, un nettoyage 3, un défaut noté 1. Pauses :
         jours dont les pauses font 20 min à 5 min près. Jours à l’heure : arrivée au plus 5 min après le planning et départ
         au plus 10 min avant ; un jour à plus d’une heure du planning n’est pas jugé. Départs sans pièce laissée : quand il
         est le dernier bonnetier à partir, aucune pièce des dernières 24 h n’attend le visitage.
