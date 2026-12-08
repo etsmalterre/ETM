@@ -60,6 +60,7 @@ import { pointageRouter } from './routes/pointage.js'
 import { tirelleRouter } from './routes/tirelle.js'
 import { pointageAdminRouter } from './routes/pointage-admin.js'
 import { dashboardTrmRouter } from './routes/dashboard-trm.js'
+import { bilanBonnetiersTrmRouter } from './routes/bilan-bonnetiers-trm.js'
 import { primeTrmRouter } from './routes/prime-trm.js'
 import { maintenanceTrmRouter } from './routes/maintenance-trm.js'
 import { fournituresTrmRouter } from './routes/fournitures-trm.js'
@@ -274,6 +275,7 @@ app.use('/api/tirelle', tirelleRouter)
 app.use('/api/pointage-admin', pointageAdminRouter)
 // TRM tableau de bord widgets (Poids des pièces, …) — consumed by the TRM web app.
 app.use('/api/dashboard-trm', dashboardTrmRouter)
+app.use('/api/bilan-bonnetiers-trm', bilanBonnetiersTrmRouter)
 // TRM production prime (Production › Prime) — consumed by the TRM web app.
 app.use('/api/prime-trm', primeTrmRouter)
 // TRM machine upkeep (Atelier > Maintenance) — consumed by the TRM web app.

@@ -2888,6 +2888,37 @@ ${grantApi('USAGE, SELECT', 'SEQUENCE inventaire_arrete_id_seq')}
 ${grantApi('USAGE, SELECT', 'SEQUENCE inventaire_arrete_ligne_id_seq')}
 `,
   },
+  {
+    // TRM Production › Bilan bonnetiers (lib/bilan-bonnetiers-trm.ts, Vincent
+    // 2026-12-08).
+    //   - trm_bilan_objectif: the objective of an indicator (a percentage) from
+    //     a day on, dated like the Prime's barèmes so a past period prints with
+    //     the objective it had; valeur NULL = no objective from that day.
+    //   - trm_bilan_exclu: the non-régleur bonnetiers left out of the bilan.
+    //     Olivier Petit (19), the magasinier, from the start (Vincent); the
+    //     name check keeps a copy whose ids differ from inserting a stranger.
+    name: '0104_bilan_bonnetiers_trm',
+    sql: `
+CREATE TABLE trm_bilan_objectif (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  indicateur text NOT NULL,
+  valeur numeric,
+  depuis date NOT NULL,
+  saisi_le timestamptz NOT NULL DEFAULT now(),
+  saisi_par bigint NOT NULL DEFAULT 0,
+  UNIQUE (indicateur, depuis)
+);
+CREATE TABLE trm_bilan_exclu (
+  idbonnetier bigint PRIMARY KEY,
+  saisi_le timestamptz NOT NULL DEFAULT now(),
+  saisi_par bigint NOT NULL DEFAULT 0
+);
+INSERT INTO trm_bilan_exclu (idbonnetier)
+  SELECT idbonnetier FROM bonnetier WHERE idbonnetier = 19 AND lower(nom::text) = 'petit';
+${grantApi('SELECT, INSERT, UPDATE, DELETE', 'trm_bilan_objectif, trm_bilan_exclu')}
+${grantApi('USAGE, SELECT', 'SEQUENCE trm_bilan_objectif_id_seq')}
+`,
+  },
 ]
 
 export interface MigrationStatus {

@@ -320,6 +320,14 @@ export const TRM_PERMISSION_KEYS = [
       'Affiche l’entrée « TRS » du menu Production et autorise la lecture du tableau de bord d’équipe : timeline et TRS de chaque métier, pièces produites, visitées et déclassées, bonnetiers pointés et leurs heures. Lecture seule ; fermé par défaut.',
     category: 'Production',
   },
+  {
+    // Vincent 2026-12-08: him alone. Never seeded, granted by hand if ever.
+    key: 'view_bilan_bonnetiers',
+    label: 'Consulter le bilan des bonnetiers',
+    description:
+      'Affiche l’entrée « Bilan bonnetiers » du menu Production : la part du travail prise par chaque bonnetier, ses pauses, sa ponctualité, les pièces laissées à l’équipe suivante, les objectifs et la fiche imprimable de l’entretien individuel. Permet aussi de fixer les objectifs et de choisir les bonnetiers suivis. Fermé par défaut.',
+    category: 'Production',
+  },
   // Agents IA — TRM's agents and automates (the pointage report emails), in
   // the Console Administration. Same keys as ETM's, in TRM's store: reading
   // needs only the console (lib/console-acces.ts); every write of /api/agents-ia-trm and
