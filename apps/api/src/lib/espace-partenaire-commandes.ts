@@ -627,7 +627,7 @@ async function recuesDepuis(cmdIds: number[], depuis: string): Promise<Set<numbe
   return new Set(rows.map((r) => Number(r.cmd)))
 }
 
-interface LigneRow { id: number; cmd: number; type: number; ref: number; coloris: number; quantite: number; delai: string | null; termine: boolean }
+export interface LigneRow { id: number; cmd: number; type: number; ref: number; coloris: number; quantite: number; delai: string | null; termine: boolean }
 
 async function lignesDe(cmdIds: number[]): Promise<LigneRow[]> {
   if (cmdIds.length === 0) return []
@@ -645,7 +645,7 @@ async function lignesDe(cmdIds: number[]): Promise<LigneRow[]> {
 
 /** « REF » and coloris of each line. A dyer line (type 2) names a ref_fini; its coloris catalog depends on the
  *  reference (wash only → colori_ecru, dyed → ref_fini_colori, CLAUDE.md § polymorphism). */
-async function libelles(lignes: LigneRow[]): Promise<Map<number, { reference: string; coloris: string }>> {
+export async function libelles(lignes: LigneRow[]): Promise<Map<number, { reference: string; coloris: string }>> {
   const out = new Map<number, { reference: string; coloris: string }>()
   const refs = [...new Set(lignes.map((l) => l.ref).filter((x) => x > 0))]
   const cols = [...new Set(lignes.map((l) => l.coloris).filter((x) => x > 0))]

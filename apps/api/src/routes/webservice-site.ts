@@ -33,6 +33,7 @@ import { bonDeCommandePartenaire, commandePartenaire, documentPartenaire, listeC
 import { donnerDelaiPartenaire, enregistrerMesuresPartenaire, RefusSaisie } from '../lib/espace-partenaire-saisies.js'
 import { qualiteServicePartenaire } from '../lib/espace-partenaire-indicateurs.js'
 import { etudesPartenaire } from '../lib/espace-partenaire-etudes.js'
+import { stockPartenaire } from '../lib/espace-partenaire-stock.js'
 import { z } from 'zod'
 
 export const webserviceSiteRouter: RouterType = Router()
@@ -569,6 +570,14 @@ webserviceSiteRouter.get('/espace/partenaires/:id/etudes', handle(async (req, re
   const id = idParam(req.params.id)
   if (!id) { fault(res, 400, 'Identifiant partenaire invalide'); return }
   res.json({ etudes: await etudesPartenaire(id) })
+}))
+
+/** What the partner holds of Malterre's: écru free or affected to one of its orders, finished rolls not shipped
+ *  (lib/espace-partenaire-stock.ts). Empty lists for a sous-traitant that holds nothing. */
+webserviceSiteRouter.get('/espace/partenaires/:id/stock', handle(async (req, res) => {
+  const id = idParam(req.params.id)
+  if (!id) { fault(res, 400, 'Identifiant partenaire invalide'); return }
+  res.json(await stockPartenaire(id))
 }))
 
 webserviceSiteRouter.get('/_etat', (_req, res) => {
