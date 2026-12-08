@@ -16,10 +16,20 @@
 //   GET    /grilles/:id/localites?q= the communes of its « haute montagne » / « île » rows
 //   GET    /grilles/:id/prix?departement=&zone=&poids=
 //                                    what it says a shipment costs (lib/expe-grilles.ts)
+//   GET    /fiches/:id/factures      its invoices, checked (lib/expe-factures.ts)
+//   POST   /fiches/:id/factures      multipart `fichier`: a PDF dropped, read by Tricobot
+//   GET    /factures/:id             an invoice, line by line, with its checks
+//   GET    /factures/:id/pdf         its PDF
+//   PUT    /factures/:id             corrected (or typed) as a whole
+//   PUT    /factures/:id/verifiee    { verifiee }: the fact « a person checked it »
+//   DELETE /factures/:id             removed (kept, supprime_le)
+//   GET    /factures/lignes/:id/candidats   the transports a line may be matched to
+//   PUT    /factures/lignes/:id/transport   { idenvoi } | { sans_transport } | { aucun }
 //
 // (GET /api/expe/transporteurs itself, the choice list, is routes/expe.ts.)
 
 import { Router, type Request, type Response, type Router as RouterType } from 'express'
+import multer from 'multer'
 import { z } from 'zod'
 import { isEffectiveAdmin } from '../lib/auth.js'
 import {
@@ -30,6 +40,10 @@ import {
   RefusGrille, TRANCHES, ZONES, calculerPrix, chercherLocalites, creerGrille, lireCreationGrille, lireGrille, lireModifGrille, listerGrilles,
   modifierGrille, supprimerGrille, type Zone,
 } from '../lib/expe-grilles.js'
+import {
+  RefusFacture, actionsFactures, candidats, deposerFacture, lireFacture, lireFichierFacture, lireRapprochement, lireSaisieFacture,
+  listerFactures, marquerVerifiee, modifierFacture, rapprocherLigne, supprimerFacture,
+} from '../lib/expe-factures.js'
 import { expeUserHasPermission } from '../lib/permissions-expe.js'
 import { nomUtilisateur } from '../lib/stock-fini-mesures.js'
 
@@ -49,17 +63,26 @@ async function peutModifier(req: Request, res: Response): Promise<boolean> {
 }
 
 const STATUT_GRILLE: Record<RefusGrille['code'], number> = { introuvable: 404, chevauchement: 409, copie_introuvable: 404 }
+const STATUT_FACTURE: Record<RefusFacture['code'], number> = {
+  introuvable: 404, deja_deposee: 409, pas_un_pdf: 400, ligne_introuvable: 404, transport_introuvable: 404,
+}
 
 function repondre(res: Response, err: unknown, quoi: string): void {
   if (err instanceof RefusTransporteur) { res.status(STATUT[err.code]).json({ error: err.code, message: err.message }); return }
   if (err instanceof RefusGrille) { res.status(STATUT_GRILLE[err.code]).json({ error: err.code, message: err.message }); return }
+  if (err instanceof RefusFacture) {
+    res.status(STATUT_FACTURE[err.code]).json({ error: err.code, message: err.message, ...(err.idfacture && { idfacture: err.idfacture }) })
+    return
+  }
   console.error(`Error ${quoi}:`, err)
   res.status(500).json({ error: 'Internal server error' })
 }
 
 expeTransporteursRouter.get('/fiches', async (_req: Request, res: Response) => {
   try {
-    res.json(await listerFiches())
+    // Each carrier with what its invoices ask of Malterre (null: nothing).
+    const [fiches, actions] = await Promise.all([listerFiches(), actionsFactures()])
+    res.json(fiches.map((f) => ({ ...f, action_factures: actions.get(f.id) ?? null })))
   } catch (err) {
     repondre(res, err, 'listing Expe carriers')
   }
@@ -223,3 +246,129 @@ expeTransporteursRouter.get('/grilles/:id/prix', async (req: Request, res: Respo
 async function lireFicheExiste(id: number): Promise<boolean> {
   return (await listerFiches()).some((f) => f.id === id)
 }
+
+// ── Invoices (lib/expe-factures.ts) ───────────────────────
+
+const depot = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024, files: 1 } })
+
+expeTransporteursRouter.get('/fiches/:id/factures', async (req: Request, res: Response) => {
+  try {
+    const id = idDe(req.params.id)
+    if (!id) { res.status(404).json({ error: 'not found' }); return }
+    res.json(await listerFactures(id))
+  } catch (err) {
+    repondre(res, err, 'listing Expe carrier invoices')
+  }
+})
+
+expeTransporteursRouter.post('/fiches/:id/factures', async (req: Request, res: Response) => {
+  try {
+    if (!(await peutModifier(req, res))) return
+    const id = idDe(req.params.id)
+    if (!id || !(await lireFicheExiste(id))) { res.status(404).json({ error: 'introuvable', message: 'Ce transporteur n’existe plus.' }); return }
+    // multer runs after the guard: a caller without the right never streams a file in.
+    try {
+      await new Promise<void>((resolve, reject) => depot.single('fichier')(req, res, (err: unknown) => (err ? reject(err) : resolve())))
+    } catch (err) {
+      if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+        res.status(413).json({ error: 'fichier_trop_gros', message: 'Le fichier dépasse 25 Mo.' })
+        return
+      }
+      throw err
+    }
+    if (!req.file || req.file.buffer.length === 0) { res.status(400).json({ error: 'fichier_manquant', message: 'Le fichier est vide.' }); return }
+    // multer decodes the multipart filename as Latin-1; browsers send UTF-8.
+    const nom = Buffer.from(req.file.originalname ?? '', 'latin1').toString('utf8').trim() || 'facture.pdf'
+    res.status(201).json(await deposerFacture(id, { nom, type: req.file.mimetype, contenu: req.file.buffer }, await auteur(req)))
+  } catch (err) {
+    repondre(res, err, 'adding Expe carrier invoice')
+  }
+})
+
+expeTransporteursRouter.get('/factures/lignes/:id/candidats', async (req: Request, res: Response) => {
+  try {
+    const id = idDe(req.params.id)
+    if (!id) { res.status(404).json({ error: 'not found' }); return }
+    res.json(await candidats(id))
+  } catch (err) {
+    repondre(res, err, 'listing Expe invoice line candidates')
+  }
+})
+
+expeTransporteursRouter.put('/factures/lignes/:id/transport', async (req: Request, res: Response) => {
+  try {
+    if (!(await peutModifier(req, res))) return
+    const id = idDe(req.params.id)
+    const r = lireRapprochement(req.body)
+    if (!id || !r) { res.status(400).json({ error: 'validation', message: 'Rapprochement invalide (une raison ?).' }); return }
+    await rapprocherLigne(id, r, await auteur(req))
+    res.json({ ok: true })
+  } catch (err) {
+    repondre(res, err, 'matching Expe invoice line')
+  }
+})
+
+expeTransporteursRouter.get('/factures/:id', async (req: Request, res: Response) => {
+  try {
+    const id = idDe(req.params.id)
+    const f = id ? await lireFacture(id) : null
+    if (!f) { res.status(404).json({ error: 'introuvable', message: 'Cette facture n’existe plus.' }); return }
+    res.json(f)
+  } catch (err) {
+    repondre(res, err, 'reading Expe carrier invoice')
+  }
+})
+
+expeTransporteursRouter.get('/factures/:id/pdf', async (req: Request, res: Response) => {
+  try {
+    const id = idDe(req.params.id)
+    const f = id ? await lireFichierFacture(id) : null
+    if (!f) { res.status(404).json({ error: 'introuvable', message: 'Cette facture n’a pas de PDF.' }); return }
+    res.setHeader('Content-Type', f.type || 'application/pdf')
+    res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(f.nom)}`)
+    // Shown in the dialog's iframe, as every /pdf route.
+    res.removeHeader('X-Frame-Options')
+    res.removeHeader('Content-Security-Policy')
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin')
+    res.end(f.contenu)
+  } catch (err) {
+    repondre(res, err, 'reading Expe carrier invoice PDF')
+  }
+})
+
+expeTransporteursRouter.put('/factures/:id', async (req: Request, res: Response) => {
+  try {
+    if (!(await peutModifier(req, res))) return
+    const id = idDe(req.params.id)
+    const s = lireSaisieFacture(req.body)
+    if (!id || !s) { res.status(400).json({ error: 'validation', message: 'Facture invalide.' }); return }
+    await modifierFacture(id, s, await auteur(req))
+    res.json({ ok: true })
+  } catch (err) {
+    repondre(res, err, 'updating Expe carrier invoice')
+  }
+})
+
+expeTransporteursRouter.put('/factures/:id/verifiee', async (req: Request, res: Response) => {
+  try {
+    if (!(await peutModifier(req, res))) return
+    const id = idDe(req.params.id)
+    if (!id || typeof req.body?.verifiee !== 'boolean') { res.status(400).json({ error: 'validation' }); return }
+    await marquerVerifiee(id, req.body.verifiee, await auteur(req))
+    res.json({ ok: true })
+  } catch (err) {
+    repondre(res, err, 'checking Expe carrier invoice')
+  }
+})
+
+expeTransporteursRouter.delete('/factures/:id', async (req: Request, res: Response) => {
+  try {
+    if (!(await peutModifier(req, res))) return
+    const id = idDe(req.params.id)
+    if (!id) { res.status(400).json({ error: 'validation' }); return }
+    await supprimerFacture(id, await auteur(req))
+    res.json({ ok: true })
+  } catch (err) {
+    repondre(res, err, 'removing Expe carrier invoice')
+  }
+})

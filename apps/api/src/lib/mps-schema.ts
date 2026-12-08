@@ -3003,6 +3003,83 @@ ${grantApi('USAGE, SELECT', 'SEQUENCE transporteur_localite_id_seq')}
     name: '0107_expe_grille_mazet_2026',
     sql: SQL_GRILLE_MAZET_2026,
   },
+  {
+    // Expe › Transporteurs › Factures (Vincent 2026-12-08, lib/expe-factures.ts):
+    // a carrier's invoice, dropped as a PDF, read by Tricobot (a deterministic
+    // reader per format, Mazet only: lib/lecteur-facture-mazet.ts) or typed,
+    // then checked line by line against the transports and the grid.
+    //   - transporteur_facture: its head and foot as read (or corrected), its
+    //     PDF, `lecteur` ('mazet', '' = typed), `verifiee_le` the fact « a
+    //     person checked it ». Removed = supprime_le.
+    //   - transporteur_facture_ligne: one shipment billed. idenvoi: the
+    //     transport a person matched it to (else matched by envoi.recepisse,
+    //     computed); sans_transport: why a line has none.
+    //   - transporteur_facture_journal: what happened to it, append-only.
+    name: '0108_expe_factures_transporteur',
+    sql: `
+CREATE TABLE transporteur_facture (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idtransporteur bigint NOT NULL,
+  numero text NOT NULL DEFAULT '',
+  date_facture date,
+  echeance date,
+  total_transport numeric(12, 2),
+  gasoil_libelle text NOT NULL DEFAULT '',
+  gasoil_taux numeric(7, 3),
+  gasoil_base numeric(12, 2),
+  gasoil_montant numeric(12, 2),
+  contributions jsonb NOT NULL DEFAULT '[]',
+  total_ht numeric(12, 2),
+  tva numeric(12, 2),
+  total_ttc numeric(12, 2),
+  lecteur text NOT NULL DEFAULT '',
+  fichier_nom text NOT NULL DEFAULT '',
+  fichier_type text NOT NULL DEFAULT 'application/pdf',
+  fichier bytea,
+  verifiee_le timestamptz,
+  verifiee_par text,
+  cree_le timestamptz NOT NULL DEFAULT now(),
+  cree_par_id bigint NOT NULL DEFAULT 0,
+  cree_par text,
+  supprime_le timestamptz,
+  supprime_par text
+);
+CREATE INDEX transporteur_facture_transporteur ON transporteur_facture (idtransporteur, date_facture) WHERE supprime_le IS NULL;
+CREATE TABLE transporteur_facture_ligne (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idfacture bigint NOT NULL REFERENCES transporteur_facture (id) ON DELETE CASCADE,
+  ordre integer NOT NULL DEFAULT 0,
+  recepisse text NOT NULL DEFAULT '',
+  jour date,
+  destinataire text NOT NULL DEFAULT '',
+  departement text NOT NULL DEFAULT '',
+  localite text NOT NULL DEFAULT '',
+  poids_reel numeric(10, 1),
+  poids_taxe numeric(10, 1),
+  montant_ht numeric(12, 2),
+  idenvoi bigint REFERENCES envoi (id) ON DELETE SET NULL,
+  sans_transport text NOT NULL DEFAULT ''
+);
+CREATE INDEX transporteur_facture_ligne_facture ON transporteur_facture_ligne (idfacture, ordre);
+CREATE TABLE transporteur_facture_journal (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idfacture bigint NOT NULL REFERENCES transporteur_facture (id) ON DELETE CASCADE,
+  titre text NOT NULL,
+  details jsonb NOT NULL DEFAULT '[]',
+  cree_le timestamptz NOT NULL DEFAULT now(),
+  cree_par_id bigint NOT NULL DEFAULT 0,
+  cree_par text
+);
+CREATE INDEX transporteur_facture_journal_facture ON transporteur_facture_journal (idfacture, cree_le);
+CREATE INDEX envoi_recepisse ON envoi (recepisse) WHERE recepisse <> '';
+${grantApi('SELECT, INSERT, UPDATE', 'transporteur_facture')}
+${grantApi('USAGE, SELECT', 'SEQUENCE transporteur_facture_id_seq')}
+${grantApi('SELECT, INSERT, UPDATE, DELETE', 'transporteur_facture_ligne')}
+${grantApi('USAGE, SELECT', 'SEQUENCE transporteur_facture_ligne_id_seq')}
+${grantApi('SELECT, INSERT', 'transporteur_facture_journal')}
+${grantApi('USAGE, SELECT', 'SEQUENCE transporteur_facture_journal_id_seq')}
+`,
+  },
 ]
 
 export interface MigrationStatus {

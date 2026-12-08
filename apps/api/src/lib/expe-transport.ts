@@ -879,6 +879,14 @@ export async function listerTransports(jours: number, sql: Sql = mpsPg()): Promi
   return lireTransports(sql, envois, maintenantParis())
 }
 
+/** The transports of these envois (those carrying something), whatever their
+ *  age: an invoice names old ones (lib/expe-factures.ts). */
+export async function lireTransportsDe(ids: readonly number[], sql: Sql = mpsPg()): Promise<Transport[]> {
+  if (ids.length === 0) return []
+  const envois = await sql<EnvoiBrut[]>`SELECT ${ENVOI_COLONNES(sql)} FROM envoi e WHERE e.id IN ${sql([...new Set(ids)])}`
+  return lireTransports(sql, envois, maintenantParis())
+}
+
 /** One transport, or null when the envoi carries nothing. */
 export async function lireTransport(idenvoi: number, sql: Sql = mpsPg()): Promise<Transport | null> {
   const envois = await sql<EnvoiBrut[]>`SELECT ${ENVOI_COLONNES(sql)} FROM envoi e WHERE e.id = ${idenvoi}`
