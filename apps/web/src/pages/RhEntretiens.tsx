@@ -36,7 +36,6 @@ import {
   ChevronRight,
   ClipboardList,
   Copy,
-  FileSignature,
   IdCard,
   Info,
   Loader2,
@@ -69,11 +68,10 @@ import { StatutPill } from '@/components/rh/EntretiensCard'
 import { MasterTabBody, MasterTabs, useMasterTab, type MasterTab } from '@/components/shared/MasterTabs'
 import { apiFetch } from '@/lib/api'
 import { cn } from '@/lib/utils'
-import { SOCIETES_RH, etatOngletFiche, formatDateFr, nomComplet, nomSociete, type SocieteRh } from '@/lib/rh'
+import { SOCIETES_RH, etatOngletFiche, nomComplet, nomSociete, type SocieteRh } from '@/lib/rh'
 import {
   MAX_PERIODE,
   MAX_TITRE_ENTRETIEN,
-  PARTIES,
   TYPES_ENTRETIEN,
   documentPartieUrl,
   documentsEntretienUrl,
@@ -81,7 +79,6 @@ import {
   type EntretienDetail,
   type EntretienResume,
   type ParticipantEntretien,
-  type PartieEntretien,
   type PointEntretien,
   type TypeEntretien,
 } from '@/lib/rh-entretiens'
@@ -714,9 +711,23 @@ function ParticipantVue({ entretien, participant: p, editable, isDirty, points, 
 
       <Card className="card-premium">
         <CardHeader className="pb-2 space-y-1">
-          <CardTitle className="text-sm font-semibold flex items-center gap-2">
-            <User className="h-4 w-4 text-accent" />Partie personnelle
-          </CardTitle>
+          <div className="flex flex-row items-center gap-2">
+            <User className="h-4 w-4 text-accent flex-shrink-0" />
+            <CardTitle className="text-sm font-semibold">Partie personnelle</CardTitle>
+            {p.personnelle.statut !== 'a_preparer' && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-6 w-6 ml-auto"
+                // What prints is what is SAVED: not while a text waits.
+                title={isDirty ? 'Enregistrez d’abord les modifications' : 'Imprimer la partie personnelle'}
+                disabled={isDirty}
+                onClick={() => window.open(documentPartieUrl(entretien.id, p.id, 'personnelle'), '_blank', 'noopener')}
+              >
+                <Printer className="h-3.5 w-3.5" />
+              </Button>
+            )}
+          </div>
           {personnelleFigee && <Fige>Signée : le texte est figé.</Fige>}
         </CardHeader>
         <CardContent>
@@ -735,66 +746,7 @@ function ParticipantVue({ entretien, participant: p, editable, isDirty, points, 
         isEditing={editable}
         figee={personnelleFigee}
       />
-
-      <Card className="card-premium">
-        <CardHeader className="flex flex-row items-center gap-2 pb-2 space-y-0">
-          <FileSignature className="h-4 w-4 text-accent flex-shrink-0" />
-          <CardTitle className="text-sm font-semibold">Documents</CardTitle>
-          {/* The signed paper is filed on the person's fiche, not here. */}
-          {(p.generale.statut === 'a_signer' || p.personnelle.statut === 'a_signer') && (
-            <Button variant="ghost" size="sm" className="h-7 ml-auto text-accent hover:text-accent hover:bg-accent/10" onClick={() => onOuvrirFiche(p)}>
-              <IdCard className="h-3.5 w-3.5 mr-1" />Déposer sur la fiche
-            </Button>
-          )}
-        </CardHeader>
-        <CardContent className="space-y-2">
-          {PARTIES.map((partie) => (
-            <DocumentPartie
-              key={partie.cle}
-              entretienId={entretien.id}
-              participant={p}
-              partie={partie.cle}
-              label={partie.label}
-              // What prints is what is SAVED: not while a text waits.
-              enAttente={isDirty}
-            />
-          ))}
-        </CardContent>
-      </Card>
     </>
-  )
-}
-
-/** One part of a participant: where it stands (read-only) and its print. */
-function DocumentPartie({ entretienId, participant: p, partie, label, enAttente }: {
-  entretienId: number
-  participant: ParticipantEntretien
-  partie: PartieEntretien
-  label: string
-  enAttente: boolean
-}) {
-  const { statut, signature } = p[partie]
-  return (
-    // § 7: through cn(), which resolves the thin left edge; a static string draws a 4 px bar.
-    <div className={cn('rounded-lg border-l-4 border border-border/60 bg-zinc-100/80 p-3 flex items-center gap-2 flex-wrap', 'border-l-border')}>
-      <div className="min-w-0 flex-1 flex items-center gap-2 flex-wrap">
-        <p className="text-sm font-medium">{label}</p>
-        <StatutPill statut={statut} />
-        {signature && <span className="text-[11px] text-muted-foreground">le {formatDateFr(signature.dateEntretien)}</span>}
-      </div>
-      {statut !== 'a_preparer' && (
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-7 px-2 text-xs bg-white"
-          title={enAttente ? 'Enregistrez d’abord les modifications' : 'Ouvrir le document à imprimer'}
-          disabled={enAttente}
-          onClick={() => window.open(documentPartieUrl(entretienId, p.id, partie), '_blank', 'noopener')}
-        >
-          <Printer className="h-3.5 w-3.5 mr-1" />Imprimer
-        </Button>
-      )}
-    </div>
   )
 }
 
