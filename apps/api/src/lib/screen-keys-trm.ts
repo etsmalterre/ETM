@@ -108,6 +108,7 @@ export const TRM_SCREEN_MENUS: readonly TrmMenuDef[] = [
       { href: '/production/prime', label: 'Prime' },
       { href: '/production/trs', label: 'TRS' },
       { href: '/production/planning', label: 'Planning' },
+      { href: '/production/bilan-bonnetiers', label: 'Bilan bonnetiers' },
     ],
   },
   {
