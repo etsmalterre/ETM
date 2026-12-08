@@ -107,27 +107,26 @@ describe('pointeuse', () => {
 })
 
 describe('pièces laissées', () => {
-  it('the last to leave carries the unvisited pieces of the last 24 h', () => {
+  it('each poste leaves its pieces still unvisited at the departure, not the last 30 min', () => {
     const pieces = [
-      { finMs: t(11), visiteMs: t(11, 30) }, // visited before
-      { finMs: t(15), visiteMs: null }, // left
-      { finMs: t(15, 30), visiteMs: Date.UTC(2026, 10, 3, 6) }, // visited next morning: left
-      { finMs: t(15) - 48 * H, visiteMs: null }, // too old
+      { finMs: t(6), visiteMs: t(7) }, // visited during the poste
+      { finMs: t(8), visiteMs: null }, // left
+      { finMs: t(10), visiteMs: t(13) }, // visited after he left: left
+      { finMs: t(11, 40), visiteMs: null }, // last 30 min: not his
+      { finMs: t(4), visiteMs: null }, // before his poste
     ]
-    const r = calculerBilan([A, B], [jour(1, t(5), t(12)), jour(2, t(9), t(16))], [], pieces)
-    expect(r.bonnetiers[0].piecesLaissees).toEqual({ departs: 0, sansPiece: 0, pieces: 0 })
-    expect(r.bonnetiers[1].piecesLaissees).toEqual({ departs: 1, sansPiece: 0, pieces: 2 })
-    expect(r.bonnetiers[1].indicateurs.sans_piece_laissee).toBe(0)
+    const r = calculerBilan([A], [jour(1, t(5), t(12))], [], pieces)
+    expect(r.bonnetiers[0].piecesLaissees).toEqual({ postes: 1, pieces: 2, parPoste: 2 })
+    expect(r.bonnetiers[0].indicateurs.pieces_laissees).toBe(2)
   })
 
-  it('two leaving together share them', () => {
-    const r = calculerBilan([A, B], [jour(1, t(5), t(16, 5)), jour(2, t(9), t(16))], [], [{ finMs: t(15), visiteMs: null }])
-    expect(r.bonnetiers.map((b) => b.piecesLaissees.pieces)).toEqual([0.5, 0.5])
-  })
-
-  it('a day with nothing waiting is a clean departure', () => {
-    const r = calculerBilan([A], [jour(1, t(5), t(12))], [], [{ finMs: t(10), visiteMs: t(11) }])
-    expect(r.bonnetiers[0].piecesLaissees).toEqual({ departs: 1, sansPiece: 1, pieces: 0 })
+  it('two leaving together share them; a poste with nothing left counts', () => {
+    const jours = [jour(1, t(5), t(13, 5)), jour(2, t(5), t(13)), jour(1, t(5) + 24 * H, t(13) + 24 * H)]
+    const r = calculerBilan([A, B], jours, [], [{ finMs: t(9), visiteMs: null }])
+    expect(r.bonnetiers.map((b) => b.piecesLaissees)).toEqual([
+      { postes: 2, pieces: 0.5, parPoste: 0.3 },
+      { postes: 1, pieces: 0.5, parPoste: 0.5 },
+    ])
   })
 })
 
@@ -135,25 +134,36 @@ describe('objectifsAu', () => {
   it('takes the latest row dated on or before the day', () => {
     const o = objectifsAu(
       [
-        { indicateur: 'sans_piece_laissee', valeur: 90, depuis: '2026-06-15' },
-        { indicateur: 'sans_piece_laissee', valeur: 95, depuis: '2026-12-15' },
+        { indicateur: 'pauses', valeur: 90, depuis: '2026-06-15' },
+        { indicateur: 'pauses', valeur: 95, depuis: '2026-12-15' },
+      ],
+      '2026-12-01',
+    )
+    expect(o.pauses).toBe(90)
+    const vide = objectifsAu(
+      [
         { indicateur: 'pauses', valeur: 80, depuis: '2026-06-15' },
         { indicateur: 'pauses', valeur: null, depuis: '2026-09-01' },
       ],
       '2026-12-01',
     )
-    expect(o.sans_piece_laissee).toBe(90)
-    expect(o.pauses).toBeNull()
+    expect(vide.pauses).toBeNull()
   })
 
-  it('never gives a task share or punctuality an objective, even from an old row', () => {
+  it('never gives a task share, punctuality or the pieces left an objective, even from an old row', () => {
     const o = objectifsAu(
-      [{ indicateur: 'travail', valeur: 90, depuis: '2026-06-15' }, { indicateur: 'ponctualite', valeur: 90, depuis: '2026-06-15' }],
+      [
+        { indicateur: 'travail', valeur: 90, depuis: '2026-06-15' },
+        { indicateur: 'ponctualite', valeur: 90, depuis: '2026-06-15' },
+        { indicateur: 'pieces_laissees', valeur: 2, depuis: '2026-06-15' },
+      ],
       '2026-12-01',
     )
     expect(o.travail).toBeNull()
     expect(o.ponctualite).toBeNull()
+    expect(o.pieces_laissees).toBeNull()
     expect(cibleDe('ponctualite', o)).toBe(100)
+    expect(cibleDe('pieces_laissees', o)).toBeNull()
   })
 })
 

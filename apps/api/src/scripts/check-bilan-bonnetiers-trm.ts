@@ -52,7 +52,7 @@ try {
           visit: `${x.taches.visitages.fait}/${x.taches.visitages.du}`,
           pauses: x.indicateurs.pauses,
           heure: x.indicateurs.ponctualite,
-          sansPiece: x.indicateurs.sans_piece_laissee,
+          parPoste: x.indicateurs.pieces_laissees,
           laissees: x.piecesLaissees.pieces,
         },
       ]),

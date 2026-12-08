@@ -47,13 +47,14 @@
 //     arrival is more than 60 min off the planning is not judged: on prod those were swapped shifts the planning
 //     never got (70-111 min « late » on average), not lateness.
 //
-// ── Pieces left to the next team ──
-// When the last followed bonnetier clocks out (nobody of them stays), the
-// pieces finished in the last 24 h and not yet visited are left to the next
-// team. They are shared between the bonnetiers who clocked out in the last
-// 15 min before that moment (usually one; two leaving together share). The
-// 24 h window is the « Pièces à visiter » widget's: an old forgotten piece is
-// not everyone's every evening.
+// ── Pieces left to the next team (Vincent 2026-12-08) ──
+// Every poste counts, not only the atelier's last departure: when he clocks
+// out, the pieces finished during his poste and still not visited are left
+// to the next team. The last 30 min are not his to visit (a piece that just
+// came off is visited by whoever is there next), so they do not count.
+// Bonnetiers who clock out within 15 min of each other share theirs. An
+// estimate built from the clock and the pieces, read as pieces per poste:
+// lower is better, no objective.
 
 import { DEBORD_MAX_MIN, DEPART_AVANCE_MAX_MIN, TOLERANCE_MIN } from './rapport-pointage.js'
 
@@ -79,9 +80,9 @@ export const DEPART_TOLERANCE_MIN = DEPART_AVANCE_MAX_MIN
 export const AVANCE_MIN = DEBORD_MAX_MIN
 /** An arrival this far from the planning row is a planning that was not updated. */
 export const HORS_PLANNING_MIN = 60
-/** A piece finished longer ago than this is not left by the evening's team. */
-export const FENETRE_PIECES_MS = 24 * 3_600_000
-/** Bonnetiers who clocked out this long before the atelier emptied share its pieces. */
+/** A piece finished this close to his departure is not his to have visited. */
+export const MARGE_FIN_POSTE_MS = 30 * 60_000
+/** Bonnetiers who clock out this close to each other share their pieces left. */
 export const FIN_COMMUNE_MS = 15 * 60_000
 
 /** The figures an objective is set on, all percentages. */
@@ -93,7 +94,7 @@ export const INDICATEURS = [
   'visitages',
   'pauses',
   'ponctualite',
-  'sans_piece_laissee',
+  'pieces_laissees',
 ] as const
 export type Indicateur = (typeof INDICATEURS)[number]
 
@@ -105,7 +106,7 @@ export const LIBELLES_INDICATEUR: Record<Indicateur, string> = {
   visitages: 'Pièces visitées',
   pauses: 'Pauses de 20 min',
   ponctualite: 'Jours à l’heure',
-  sans_piece_laissee: 'Départs sans pièce laissée',
+  pieces_laissees: 'Pièces laissées par poste',
 }
 
 export type Indicateurs = Record<Indicateur, number | null>
@@ -197,11 +198,12 @@ export interface BilanBonnetier extends Personne {
     horsPlanning: number
   }
   piecesLaissees: {
-    /** Times he was among the last to leave the atelier. */
-    departs: number
-    sansPiece: number
-    /** His share of the pieces left, to one decimal. */
+    /** His postes judged (closed). */
+    postes: number
+    /** His share of the pieces left over them, to one decimal. */
     pieces: number
+    /** pieces / postes, to one decimal. */
+    parPoste: number | null
   }
   indicateurs: Indicateurs
 }
@@ -246,7 +248,8 @@ export function indicateursDe(b: Omit<BilanBonnetier, 'indicateurs'>): Indicateu
     visitages: b.taches.visitages.part,
     pauses: pct(b.pauses.jours - b.pauses.auDela, b.pauses.jours),
     ponctualite: pct(b.ponctualite.aLHeure, b.ponctualite.joursJuges),
-    sans_piece_laissee: pct(b.piecesLaissees.sansPiece, b.piecesLaissees.departs),
+    // Not a percentage: pieces per poste, to one decimal.
+    pieces_laissees: b.piecesLaissees.parPoste,
   }
 }
 
@@ -316,28 +319,22 @@ export function calculerBilan(
     }
   }
 
-  // Pieces left: every moment the last followed bonnetier clocks out.
+  // Pieces left: every poste, his pieces still unvisited when he clocks out.
   const spans = [...sesJours].flatMap(([id, js]) =>
     js.filter((j) => j.debut !== null && j.fin !== null && j.fin > j.debut).map((j) => ({ id, debut: j.debut!, fin: j.fin! })),
   )
-  const laissees = new Map<number, { departs: number; sansPiece: number; pieces: number }>()
+  const laissees = new Map<number, { postes: number; pieces: number }>()
   for (const s of spans) {
-    // Someone else still there (or already back) right after: not the atelier's end.
-    if (spans.some((o) => o !== s && o.debut <= s.fin && o.fin > s.fin)) continue
-    // Only the last span ending at that moment counts it once.
-    if (spans.some((o) => o !== s && o.fin === s.fin && o.id < s.id)) continue
-    const partants = [...new Set(spans.filter((o) => o.fin <= s.fin && o.fin >= s.fin - FIN_COMMUNE_MS).map((o) => o.id))]
+    const ensemble = new Set(spans.filter((o) => Math.abs(o.fin - s.fin) <= FIN_COMMUNE_MS).map((o) => o.id)).size
     const enAttente = pieces.filter(
-      (p) => p.finMs <= s.fin && p.finMs > s.fin - FENETRE_PIECES_MS && (p.visiteMs === null || p.visiteMs > s.fin),
+      (p) => p.finMs >= s.debut && p.finMs <= s.fin - MARGE_FIN_POSTE_MS && (p.visiteMs === null || p.visiteMs > s.fin),
     ).length
-    for (const id of partants) {
-      const l = laissees.get(id) ?? { departs: 0, sansPiece: 0, pieces: 0 }
-      l.departs++
-      if (!enAttente) l.sansPiece++
-      l.pieces += enAttente / partants.length
-      laissees.set(id, l)
-    }
+    const l = laissees.get(s.id) ?? { postes: 0, pieces: 0 }
+    l.postes++
+    l.pieces += enAttente / ensemble
+    laissees.set(s.id, l)
   }
+
 
   const bonnetiers = personnes.map((p): BilanBonnetier => {
     const js = sesJours.get(p.id) ?? []
@@ -372,7 +369,7 @@ export function calculerBilan(
       if (!retard && !anticipe) ponctualite.aLHeure++
     }
 
-    const l = laissees.get(p.id) ?? { departs: 0, sansPiece: 0, pieces: 0 }
+    const l = laissees.get(p.id) ?? { postes: 0, pieces: 0 }
     const sans: Omit<BilanBonnetier, 'indicateurs'> = {
       ...p,
       jours: js.length,
@@ -381,7 +378,7 @@ export function calculerBilan(
       travail: { faitMin, duMin: Math.round(duMin), part: pct(faitMin, duMin) },
       pauses,
       ponctualite,
-      piecesLaissees: { ...l, pieces: un(l.pieces) },
+      piecesLaissees: { postes: l.postes, pieces: un(l.pieces), parPoste: l.postes ? un(l.pieces / l.postes) : null },
     }
     return { ...sans, indicateurs: indicateursDe(sans) }
   })
@@ -396,11 +393,15 @@ export function calculerBilan(
  *  construction, so its objective is always « his part », 100 %. Punctuality
  *  needs none either: being on time is the rule, 100 %, not a target to set
  *  (same day). The pauses and the pieces left keep one. */
-export const AVEC_OBJECTIF = ['pauses', 'sans_piece_laissee'] as const satisfies readonly Indicateur[]
+export const AVEC_OBJECTIF = ['pauses'] as const satisfies readonly Indicateur[]
 export const avecObjectif = (i: Indicateur) => (AVEC_OBJECTIF as readonly Indicateur[]).includes(i)
 
 /** What a result is read against: its objective, or 100 % (his part, every day on time). */
-export const cibleDe = (i: Indicateur, objectifs: Indicateurs): number | null => (avecObjectif(i) ? objectifs[i] : 100)
+export const cibleDe = (i: Indicateur, objectifs: Indicateurs): number | null =>
+  avecObjectif(i) ? objectifs[i] : i === 'pieces_laissees' ? null : 100
+
+/** The indicator that is a count (pieces per poste), not a percentage: lower is better. */
+export const estCompte = (i: Indicateur) => i === 'pieces_laissees'
 
 export interface LigneObjectif {
   indicateur: Indicateur
