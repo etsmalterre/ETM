@@ -17,6 +17,7 @@
 // copy, which has no such role, runs the same text).
 
 import type { Sql } from 'postgres'
+import { SQL_GRILLE_MAZET_2026 } from './grille-mazet-2026-data.js'
 
 export interface Migration {
   /** Stable, unique, never renamed — it is the bookkeeping key. */
@@ -2931,6 +2932,76 @@ ${grantApi('USAGE, SELECT', 'SEQUENCE trm_bilan_objectif_id_seq')}
     sql: `
 ALTER TABLE desiderata ADD COLUMN debut timestamp, ADD COLUMN fin timestamp;
 `,
+  },
+  {
+    // Expe › Transporteurs › Tarif (Vincent 2026-12-08, lib/expe-grilles.ts):
+    // a carrier's price grid, to check its invoices line by line. Mazet's
+    // model only, not generalised: by département of delivery, 19 weight
+    // tranches (10 flat prices up to 99 kg, then 9 prices a 100 kg up to
+    // 1000 kg), and Mazet's own rows for « haute montagne » and « île »
+    // (+70 %, +20 % in Corsica, but its figures differ by a cent here and
+    // there: they are kept as given, never recomputed).
+    //   - transporteur_grille: one grid of one carrier, valid from a day to a
+    //     day (NULL = open). An invoice line is checked against the grid of its
+    //     pickup day. Periods of one carrier never overlap (the API refuses).
+    //   - transporteur_grille_ligne: one département (and zone) of a grid,
+    //     its 19 prices in the order of TRANCHES.
+    //   - transporteur_localite: the communes of a grid's « haute montagne »
+    //     and « île » rows (Mazet's list, by code postal and INSEE).
+    //   - envoi.recepisse: the carrier's own number of a shipment (Mazet's
+    //     « Récépissé »), distinct from the tracking number: the key that
+    //     matches an invoice line to its transport.
+    name: '0106_expe_grilles_recepisse',
+    sql: `
+CREATE TABLE transporteur_grille (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idtransporteur bigint NOT NULL,
+  valable_du date NOT NULL,
+  valable_au date,
+  libelle text NOT NULL DEFAULT '',
+  conditions text NOT NULL DEFAULT '',
+  cree_le timestamptz NOT NULL DEFAULT now(),
+  cree_par_id bigint NOT NULL DEFAULT 0,
+  cree_par text,
+  modifie_le timestamptz NOT NULL DEFAULT now(),
+  modifie_par text,
+  CHECK (valable_au IS NULL OR valable_au >= valable_du)
+);
+CREATE INDEX transporteur_grille_transporteur ON transporteur_grille (idtransporteur, valable_du);
+CREATE TABLE transporteur_grille_ligne (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idgrille bigint NOT NULL REFERENCES transporteur_grille (id) ON DELETE CASCADE,
+  departement text NOT NULL,
+  zone text NOT NULL DEFAULT 'normale' CHECK (zone IN ('normale', 'haute_montagne', 'ile')),
+  libelle text NOT NULL DEFAULT '',
+  prix numeric(10, 2)[] NOT NULL CHECK (cardinality(prix) = 19),
+  UNIQUE (idgrille, departement, zone)
+);
+CREATE TABLE transporteur_localite (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idgrille bigint NOT NULL REFERENCES transporteur_grille (id) ON DELETE CASCADE,
+  departement text NOT NULL,
+  code_postal text NOT NULL,
+  code_insee text NOT NULL DEFAULT '',
+  libelle text NOT NULL DEFAULT '',
+  zone text NOT NULL CHECK (zone IN ('haute_montagne', 'ile'))
+);
+CREATE INDEX transporteur_localite_cp ON transporteur_localite (idgrille, code_postal);
+ALTER TABLE envoi ADD COLUMN recepisse text NOT NULL DEFAULT '';
+${grantApi('SELECT, INSERT, UPDATE, DELETE', 'transporteur_grille')}
+${grantApi('USAGE, SELECT', 'SEQUENCE transporteur_grille_id_seq')}
+${grantApi('SELECT, INSERT, UPDATE, DELETE', 'transporteur_grille_ligne')}
+${grantApi('USAGE, SELECT', 'SEQUENCE transporteur_grille_ligne_id_seq')}
+${grantApi('SELECT, INSERT, DELETE', 'transporteur_localite')}
+${grantApi('USAGE, SELECT', 'SEQUENCE transporteur_localite_id_seq')}
+`,
+  },
+  {
+    // Mazet's 2026 grid for Tricotage Malterre (2026-01-01 to 2026-11-30),
+    // imported once (Vincent 2026-12-08: no « Importer » button). Generated
+    // from Mazet's files: lib/grille-mazet-2026-data.ts.
+    name: '0107_expe_grille_mazet_2026',
+    sql: SQL_GRILLE_MAZET_2026,
   },
 ]
 

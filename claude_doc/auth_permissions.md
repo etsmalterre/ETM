@@ -108,8 +108,9 @@ Console Administration › Utilisateurs › EXPE. Seeded for the admins and Laet
   `/api/tickets-expe` and on the whole `/api/expe` mount (`routes/expe.ts`, `index.ts`): a
   route added to that router is gated without anything more.
 - **Rights**: catalog `lib/permission-keys-expe.ts` (today the two Agents IA keys), screens
-  `lib/screen-keys-expe.ts` (a menu per task, with tabs when it has some; « Paramètres »
-  holds the référentiels as tabs, « Transporteurs » the first, since 2026-11-30; the home
+  `lib/screen-keys-expe.ts` (a menu per task, with tabs when it has some; « Transporteurs »
+  is a menu of its own since 2026-12-08, `screen_transporteurs`, after « Transports »: the
+  « Paramètres » menu of 2026-11-30 and its keys are gone, nobody held them; the home
   is not listed, every member opens it: add a row per screen, mirrored by hand from
   `expe/apps/web/src/ecrans.ts`, the console reads the manifest),
   store `lib/permissions-expe.ts`, routes `/api/permissions-expe` (mirror of `-trm`). Expe's

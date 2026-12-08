@@ -246,11 +246,14 @@ describe('the weighed load', () => {
     expect(lireModifTransport({ poids_pese: null })).toEqual({ poids_pese: null })
     expect(lireModifTransport({ poids_pese: 0 })).toBeNull()
   })
+  it('a récépissé, spaces folded', () => {
+    expect(lireModifTransport({ recepisse: ' 6547  8637 ' })).toEqual({ recepisse: '6547 8637' })
+  })
 })
 
 describe('changementsTransport', () => {
   const avant: EtatModifiable = {
-    transporteur: 'LACHAL 59', nb_racks: 3, numero_suivi: '', enlevement_prevu: null, livraison_prevue: null, poids_pese: null,
+    transporteur: 'LACHAL 59', nb_racks: 3, numero_suivi: '', recepisse: '', enlevement_prevu: null, livraison_prevue: null, poids_pese: null,
     prix_convenu: null, offre_retenue: '',
   }
   it('names each field that changed, before and after', () => {
@@ -258,6 +261,12 @@ describe('changementsTransport', () => {
       { champ: 'Enlèvement prévu', avant: '', apres: '02/12/2026' },
       { champ: 'Racks', avant: '3', apres: '4' },
       { champ: 'Poids pesé', avant: '', apres: '932 kg' },
+    ])
+  })
+  it('names the récépissé, after the tracking number', () => {
+    expect(changementsTransport(avant, { ...avant, numero_suivi: 'X1', recepisse: '65478637' })).toEqual([
+      { champ: 'N° de suivi', avant: '', apres: 'X1' },
+      { champ: 'Récépissé', avant: '', apres: '65478637' },
     ])
   })
   it('is empty when nothing changed', () => {

@@ -48,12 +48,9 @@ export const EXPE_SCREEN_MENUS: readonly ExpeMenuDef[] = [
     ],
   },
   { id: 'transports', href: '/transports', label: 'Transports', screens: [] },
-  // The référentiels, at the bottom of Expe's sidebar (Vincent 2026-11-30):
-  // one tab per référentiel, the carriers' sheet and contacts first.
-  {
-    id: 'parametres', href: '/parametres', label: 'Paramètres',
-    screens: [{ href: '/parametres/transporteurs', label: 'Transporteurs' }],
-  },
+  // The carriers: their coordinates and contacts, their price grids, their
+  // invoices (Vincent 2026-12-08: a menu of its own, « Paramètres » is gone).
+  { id: 'transporteurs', href: '/transporteurs', label: 'Transporteurs', screens: [] },
 ]
 
 /** '/a-faire-partir' → 'a_faire_partir' */

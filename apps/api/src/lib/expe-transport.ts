@@ -161,6 +161,9 @@ export interface Transport {
   /** Where the carrier is written to ('' when it has no address). */
   transporteur_mail: string
   numero_suivi: string
+  /** The carrier's own number of the shipment (Mazet's « Récépissé »): the
+   *  key its invoice lines are matched by. '' when not known. */
+  recepisse: string
   nb_racks: number | null
   /** Floor places of the racks, stacked two high. */
   places_sol: number | null
@@ -219,6 +222,7 @@ export interface EtatModifiable {
   transporteur: string
   nb_racks: number | null
   numero_suivi: string
+  recepisse: string
   enlevement_prevu: string | null
   livraison_prevue: string | null
   poids_pese: number | null
@@ -568,6 +572,7 @@ export async function listerAFairePartir(sql: Sql = mpsPg()): Promise<DocumentAF
 interface EnvoiBrut {
   id: number
   numero_suivi: string | null
+  recepisse?: string | null
   nb_racks: number | null
   enlevement_prevu: string | null
   livraison_prevue: string | null
@@ -716,6 +721,7 @@ export function changementsTransport(avant: EtatModifiable, apres: EtatModifiabl
   const champs: [string, (s: EtatModifiable) => string][] = [
     ['Transporteur', (s) => s.transporteur],
     ['N° de suivi', (s) => s.numero_suivi],
+    ['Récépissé', (s) => s.recepisse],
     ['Enlèvement prévu', (s) => dateFr(s.enlevement_prevu)],
     ['Livraison au plus tard', (s) => dateFr(s.livraison_prevue)],
     ['Racks', (s) => (s.nb_racks == null ? '' : String(s.nb_racks))],
@@ -767,6 +773,7 @@ export function transportDe(
     transporteur: unSeul ? premier.transporteur : '',
     transporteur_mail: unSeul ? premier.transporteur_mail : '',
     numero_suivi: txt(e.numero_suivi),
+    recepisse: txt(e.recepisse),
     nb_racks: nbRacks,
     places_sol: nbRacks ? placesAuSol(nbRacks) : null,
     poids_brut: nbRacks ? poidsBrut(poids, nbRacks) : null,
@@ -856,7 +863,7 @@ async function consignesLivraison(sql: Sql, idsAdresse: number[]): Promise<Map<n
 }
 
 const ENVOI_COLONNES = (sql: Sql) => sql`
-  e.id, e.numero_suivi, e.nb_racks, e.enlevement_prevu::text AS enlevement_prevu, e.livraison_prevue::text AS livraison_prevue,
+  e.id, e.numero_suivi, e.recepisse, e.nb_racks, e.enlevement_prevu::text AS enlevement_prevu, e.livraison_prevue::text AS livraison_prevue,
   e.poids_pese::float8 AS poids_pese, e.cree_par, e.idoffre_retenue, e.prix_convenu::float8 AS prix_convenu,
   to_char(e.cree_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD HH24:MI:SS') AS cree_le`
 
@@ -1026,6 +1033,7 @@ export interface ModifTransport {
   /** 0 = no carrier. Written on the documents. */
   idtransporteur?: number
   numero_suivi?: string
+  recepisse?: string
   enlevement_prevu?: string | null
   livraison_prevue?: string | null
   /** kg, the loaded racks weighed; null = not weighed (yet). */
@@ -1041,6 +1049,7 @@ const corpsModif = z.object({
   nb_racks: z.number().int().positive().max(200).nullable().optional(),
   idtransporteur: z.number().int().nonnegative().optional(),
   numero_suivi: z.string().max(400).optional(),
+  recepisse: z.string().max(200).optional(),
   enlevement_prevu: jour.nullable().optional(),
   livraison_prevue: jour.nullable().optional(),
   poids_pese: z.number().positive().max(100_000).nullable().optional(),
@@ -1060,6 +1069,10 @@ export function lireModifTransport(body: unknown): ModifTransport | null {
     out.numero_suivi = d.numero_suivi.replace(/\s+/g, ' ').trim()
     if (out.numero_suivi.length > 200) return null
   }
+  if (d.recepisse !== undefined) {
+    out.recepisse = d.recepisse.replace(/\s+/g, ' ').trim()
+    if (out.recepisse.length > 60) return null
+  }
   return out
 }
 
@@ -1075,6 +1088,7 @@ export async function modifierTransport(idenvoi: number, m: ModifTransport, par:
       ...avant,
       ...(m.nb_racks !== undefined && { nb_racks: m.nb_racks }),
       ...(m.numero_suivi !== undefined && { numero_suivi: m.numero_suivi }),
+      ...(m.recepisse !== undefined && { recepisse: m.recepisse }),
       ...(m.enlevement_prevu !== undefined && { enlevement_prevu: m.enlevement_prevu }),
       ...(m.livraison_prevue !== undefined && { livraison_prevue: m.livraison_prevue }),
       ...(m.poids_pese !== undefined && { poids_pese: m.poids_pese == null ? null : Math.round(m.poids_pese * 10) / 10 }),
@@ -1098,6 +1112,7 @@ export async function modifierTransport(idenvoi: number, m: ModifTransport, par:
     }
     if (m.nb_racks !== undefined) await tx`UPDATE envoi SET nb_racks = ${m.nb_racks} WHERE id = ${idenvoi}`
     if (m.numero_suivi !== undefined) await tx`UPDATE envoi SET numero_suivi = ${m.numero_suivi} WHERE id = ${idenvoi}`
+    if (m.recepisse !== undefined) await tx`UPDATE envoi SET recepisse = ${m.recepisse} WHERE id = ${idenvoi}`
     if (m.enlevement_prevu !== undefined) await tx`UPDATE envoi SET enlevement_prevu = ${m.enlevement_prevu}::date WHERE id = ${idenvoi}`
     if (m.livraison_prevue !== undefined) await tx`UPDATE envoi SET livraison_prevue = ${m.livraison_prevue}::date WHERE id = ${idenvoi}`
     if (m.poids_pese !== undefined) await tx`UPDATE envoi SET poids_pese = ${apres.poids_pese} WHERE id = ${idenvoi}`
@@ -1113,8 +1128,8 @@ export async function modifierTransport(idenvoi: number, m: ModifTransport, par:
 /** What the journal compares a modification against: the envoi's own fields
  *  and the carrier its documents name (« plusieurs » when they differ). */
 async function etatModifiable(tx: Sql, idenvoi: number, docs: readonly RefDocument[]): Promise<EtatModifiable> {
-  const [e] = await tx<{ nb_racks: number | null; numero_suivi: string | null; enlevement_prevu: string | null; livraison_prevue: string | null; poids_pese: number | null; prix_convenu: number | null; idoffre_retenue: number | null }[]>`
-    SELECT nb_racks, numero_suivi, enlevement_prevu::text AS enlevement_prevu, livraison_prevue::text AS livraison_prevue,
+  const [e] = await tx<{ nb_racks: number | null; numero_suivi: string | null; recepisse: string | null; enlevement_prevu: string | null; livraison_prevue: string | null; poids_pese: number | null; prix_convenu: number | null; idoffre_retenue: number | null }[]>`
+    SELECT nb_racks, numero_suivi, recepisse, enlevement_prevu::text AS enlevement_prevu, livraison_prevue::text AS livraison_prevue,
            poids_pese::float8 AS poids_pese, prix_convenu::float8 AS prix_convenu, idoffre_retenue
       FROM envoi WHERE id = ${idenvoi}`
   const avis = idsDe(docs, 'avis')
@@ -1135,6 +1150,7 @@ async function etatModifiable(tx: Sql, idenvoi: number, docs: readonly RefDocume
     transporteur,
     nb_racks: e?.nb_racks != null && num(e.nb_racks) > 0 ? num(e.nb_racks) : null,
     numero_suivi: txt(e?.numero_suivi),
+    recepisse: txt(e?.recepisse),
     enlevement_prevu: e?.enlevement_prevu ?? null,
     livraison_prevue: e?.livraison_prevue ?? null,
     poids_pese: e?.poids_pese != null ? num(e.poids_pese) : null,
