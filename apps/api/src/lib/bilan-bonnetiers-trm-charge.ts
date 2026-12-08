@@ -175,7 +175,16 @@ export interface MoisBilan {
   bonnetiers: { id: number; indicateurs: Indicateurs; pauseMin: number | null }[]
   /** The day-hours staff's punctuality that month, %. */
   journee: { id: number; ponctualite: number | null }[]
+  /** Days the workshop ran that month (a followed bonnetier clocked in). */
+  joursAtelier: number
+  /** Under JOURS_MOIS_COURT: too few days to judge (August's holidays, the
+   *  month in progress); the charts grey it, its figures stay (Vincent 2026-12-08). */
+  court: boolean
 }
+
+/** A month with fewer worked days than this is greyed on the charts: a normal
+ *  month has 17-22, August 6. Half a month, rounded down. */
+export const JOURS_MOIS_COURT = 10
 
 /** A day-hours salarié in the « À l'heure » tab. */
 export interface JourneeBilan extends Personne {
@@ -213,8 +222,12 @@ export async function construireBilan(du: string, au: string): Promise<ReponseBi
       d.jours.filter((j) => j.jour >= jdu && j.jour <= jau),
       d.actions.filter((x) => x.ms >= a && x.ms < b),
     )
+    const suivis = new Set(d.personnes.map((p) => p.id))
+    const joursAtelier = new Set(d.jours.filter((j) => j.jour >= jdu && j.jour <= jau && suivis.has(j.idBonnetier) && j.debut).map((j) => j.jour)).size
     return {
       ...m,
+      joursAtelier,
+      court: joursAtelier < JOURS_MOIS_COURT,
       bonnetiers: r.bonnetiers.map((x) => ({ id: x.id, indicateurs: x.indicateurs, pauseMin: x.pauses.moyenneMin })),
       journee: ponctualiteJournee(d.jours.filter((j) => j.jour >= jdu && j.jour <= jau)).map((x) => ({ id: x.id, ponctualite: x.indicateurs.ponctualite })),
     }
