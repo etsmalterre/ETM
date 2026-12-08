@@ -17,7 +17,7 @@
 
 import React from 'react'
 import { View, Text, StyleSheet, Svg, Polyline, Line, Rect, Circle } from '@react-pdf/renderer'
-import { MalterreDocument, CalendarIcon } from './MalterreDocument.js'
+import { MalterreDocument } from './MalterreDocument.js'
 import { colors, companyTrm, sizes } from './theme.js'
 import {
   LIBELLES_INDICATEUR,
@@ -51,12 +51,14 @@ const couleurDe = (i: Indicateur) =>
 const libelle = (i: Indicateur) => (i === 'pauses' ? 'Pause moyenne' : LIBELLES_INDICATEUR[i])
 
 const s = StyleSheet.create({
-  periodeRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 },
-  periodeIconBox: { width: 12, height: 12, alignItems: 'center', justifyContent: 'center' },
-  periodeLabel: { fontSize: sizes.fontMd, fontWeight: 900, color: colors.text },
-  sectionTitle: { fontSize: sizes.fontSm, fontWeight: 900, color: colors.primary, letterSpacing: 0.6, marginBottom: 6 },
-  sectionGap: { marginTop: 16 },
-  groupe: { fontSize: sizes.fontXs, fontWeight: 900, color: colors.muted, letterSpacing: 0.6, marginBottom: 4, marginTop: 8 },
+  // A part's title: one line, big, a gold rule under it; the period on its
+  // right. Every title sets its own lineHeight: the frame's body one is
+  // tall and opened gaps between a title and what it heads (Vincent 2026-12-08).
+  partie: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', borderBottomWidth: 1.2, borderBottomColor: colors.gold, borderBottomStyle: 'solid', paddingBottom: 4, marginBottom: 8 },
+  partieGap: { marginTop: 18 },
+  partieTitre: { fontSize: 15, fontWeight: 900, color: colors.text, lineHeight: 1.15 },
+  partieSuite: { fontSize: sizes.fontBase, color: colors.muted, lineHeight: 1.15, paddingBottom: 1 },
+  groupe: { fontSize: sizes.fontSm, fontWeight: 900, color: colors.primary, letterSpacing: 0.8, lineHeight: 1.15, marginTop: 6, marginBottom: 4 },
   carte: { borderWidth: 0.75, borderColor: colors.border, borderStyle: 'solid', borderRadius: 5, padding: 8, backgroundColor: colors.white },
   carteTravail: { borderColor: colors.gold, backgroundColor: colors.bgCream, padding: 10 },
   ligne: { flexDirection: 'row', gap: 6, marginTop: 6 },
@@ -117,7 +119,6 @@ function Tuile({ b, i, large }: { b: BilanBonnetier; i: Indicateur; large?: bool
   )
 }
 
-const HAUTEUR_GRAPHE = 78
 const GAUCHE = 24
 const BAS = 12
 
@@ -125,6 +126,7 @@ const BAS = 12
  *  a short month (fewer than 10 worked days: August) shaded grey. */
 function Graphe({ b, i, bilan, large }: { b: BilanBonnetier; i: Indicateur; bilan: ReponseBilan; large?: boolean }) {
   const LARGEUR_GRAPHE = large ? 495 : 236
+  const HAUTEUR_GRAPHE = large ? 130 : 78
   const pause = i === 'pauses'
   const regle = pause ? 20 : 100
   const vals = bilan.mois.map((m) => {
@@ -182,15 +184,10 @@ function Fiche({ b, bilan }: { b: BilanBonnetier; bilan: ReponseBilan }) {
   const courts = bilan.mois.filter((m) => m.court)
   return (
     <>
-      <View style={s.periodeRow}>
-        <View style={s.periodeIconBox}>
-          <CalendarIcon size={11} />
-        </View>
-        <Text style={s.periodeLabel}>
-          Le bilan de {b.prenom} {b.nom} · du {dateCourte(bilan.du)} au {dateCourte(bilan.au)}
-        </Text>
+      <View style={s.partie}>
+        <Text style={s.partieTitre}>Le bilan de {b.prenom} {b.nom}</Text>
+        <Text style={s.partieSuite}>du {dateCourte(bilan.du)} au {dateCourte(bilan.au)}</Text>
       </View>
-
       <Text style={s.groupe}>PRODUCTION</Text>
       <Tuile b={b} i="travail" large />
       <View style={s.ligne} wrap={false}>
@@ -207,14 +204,19 @@ function Fiche({ b, bilan }: { b: BilanBonnetier; bilan: ReponseBilan }) {
         <>
           {/* The card's hierarchy again: the overall part across the page, its
               four tasks two by two under it, then the time clock apart. */}
-          <Text style={[s.sectionTitle, s.sectionGap]} minPresenceAhead={160}>ÉVOLUTION MOIS PAR MOIS</Text>
+          <View style={[s.partie, s.partieGap]} minPresenceAhead={200}>
+            <Text style={s.partieTitre}>Évolution mois par mois</Text>
+          </View>
           <Text style={s.groupe}>PRODUCTION</Text>
           <Graphe b={b} i="travail" bilan={bilan} large />
-          <View style={s.grille}>
-            {TACHES.map((t) => <Graphe key={t} b={b} i={t} bilan={bilan} />)}
-          </View>
+          {/* Two by two, each pair kept together: a page break never leaves one alone. */}
+          {[TACHES.slice(0, 2), TACHES.slice(2)].map((paire) => (
+            <View key={paire[0]} style={s.grille} wrap={false}>
+              {paire.map((t) => <Graphe key={t} b={b} i={t} bilan={bilan} />)}
+            </View>
+          ))}
           <Text style={s.groupe} minPresenceAhead={120}>POINTEUSE</Text>
-          <View style={s.grille}>
+          <View style={s.grille} wrap={false}>
             <Graphe b={b} i="pauses" bilan={bilan} />
             <Graphe b={b} i="ponctualite" bilan={bilan} />
           </View>
