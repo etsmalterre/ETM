@@ -47,18 +47,6 @@
 //     arrival is more than 60 min off the planning is not judged: on prod those were swapped shifts the planning
 //     never got (70-111 min « late » on average), not lateness.
 //
-// ── Pieces left to the next team (Vincent 2026-12-08) ──
-// Every poste counts, not only the atelier's last departure: when he clocks
-// out, the pieces finished during his poste and still not visited are left
-// to the next team. The last 30 min are not his to visit (a piece that just
-// came off is visited by whoever is there next), so they do not count.
-// A poste leaves ~3 pieces as a matter of course (median, S2 2026, of ~14
-// finished): what annoys the next team is the loaded poste, so the indicator
-// is the share of his postes that left 5 pieces or more (SEUIL_POSTE_CHARGE),
-// lower is better, no objective. Two who leave together have the same poste:
-// it counts for both, so it is a team view, kept out of the individual bilan
-// and its PDF (Vincent 2026-12-08).
-
 import { DEBORD_MAX_MIN, DEPART_AVANCE_MAX_MIN, TOLERANCE_MIN } from './rapport-pointage.js'
 
 export const TACHES = ['fins', 'nettoyages', 'defauts', 'visitages'] as const
@@ -83,10 +71,6 @@ export const DEPART_TOLERANCE_MIN = DEPART_AVANCE_MAX_MIN
 export const AVANCE_MIN = DEBORD_MAX_MIN
 /** An arrival this far from the planning row is a planning that was not updated. */
 export const HORS_PLANNING_MIN = 60
-/** A piece finished this close to his departure is not his to have visited. */
-export const MARGE_FIN_POSTE_MS = 30 * 60_000
-/** A poste that leaves this many pieces or more is a loaded one. */
-export const SEUIL_POSTE_CHARGE = 5
 
 /** The figures an objective is set on, all percentages. */
 export const INDICATEURS = [
@@ -97,7 +81,6 @@ export const INDICATEURS = [
   'visitages',
   'pauses',
   'ponctualite',
-  'pieces_laissees',
 ] as const
 export type Indicateur = (typeof INDICATEURS)[number]
 
@@ -109,7 +92,6 @@ export const LIBELLES_INDICATEUR: Record<Indicateur, string> = {
   visitages: 'Pièces visitées',
   pauses: 'Pauses de 20 min',
   ponctualite: 'Jours à l’heure',
-  pieces_laissees: 'Postes à 5 pièces laissées ou plus',
 }
 
 export type Indicateurs = Record<Indicateur, number | null>
@@ -145,11 +127,6 @@ export interface Action {
   ms: number
 }
 
-export interface Piece {
-  finMs: number
-  /** First roll weighed or visited from it; null = not yet. */
-  visiteMs: number | null
-}
 
 export interface Personne {
   id: number
@@ -200,14 +177,6 @@ export interface BilanBonnetier extends Personne {
     /** Days with a planning row whose arrival is more than an hour off. */
     horsPlanning: number
   }
-  piecesLaissees: {
-    /** His postes judged (closed). */
-    postes: number
-    /** Postes that left SEUIL_POSTE_CHARGE pieces or more. */
-    charges: number
-    /** The pieces his postes left, in all. */
-    pieces: number
-  }
   indicateurs: Indicateurs
 }
 
@@ -251,7 +220,6 @@ export function indicateursDe(b: Omit<BilanBonnetier, 'indicateurs'>): Indicateu
     visitages: b.taches.visitages.part,
     pauses: pct(b.pauses.jours - b.pauses.auDela, b.pauses.jours),
     ponctualite: pct(b.ponctualite.aLHeure, b.ponctualite.joursJuges),
-    pieces_laissees: pct(b.piecesLaissees.charges, b.piecesLaissees.postes),
   }
 }
 
@@ -280,7 +248,7 @@ export function bilanPauses(fermes: readonly JourPointe[]): BilanBonnetier['paus
 const vide = (): Record<Tache, number> => ({ fins: 0, nettoyages: 0, defauts: 0, visitages: 0 })
 
 /**
- * The bilan of `personnes` over the days, actions and pieces given (already
+ * The bilan of `personnes` over the days and actions given (already
  * cut to the period by the caller). `jours` may hold other salariés' days: only
  * the followed bonnetiers' count.
  */
@@ -288,7 +256,6 @@ export function calculerBilan(
   personnes: readonly Personne[],
   jours: readonly JourPointe[],
   actions: readonly Action[],
-  pieces: readonly Piece[],
 ): Bilan {
   const suivis = new Set(personnes.map((p) => p.id))
   const sesJours = new Map<number, JourPointe[]>()
@@ -321,21 +288,6 @@ export function calculerBilan(
     }
   }
 
-  // Pieces left: every poste, his pieces still unvisited when he clocks out.
-  const spans = [...sesJours].flatMap(([id, js]) =>
-    js.filter((j) => j.debut !== null && j.fin !== null && j.fin > j.debut).map((j) => ({ id, debut: j.debut!, fin: j.fin! })),
-  )
-  const laissees = new Map<number, { postes: number; charges: number; pieces: number }>()
-  for (const s of spans) {
-    const enAttente = pieces.filter(
-      (p) => p.finMs >= s.debut && p.finMs <= s.fin - MARGE_FIN_POSTE_MS && (p.visiteMs === null || p.visiteMs > s.fin),
-    ).length
-    const l = laissees.get(s.id) ?? { postes: 0, charges: 0, pieces: 0 }
-    l.postes++
-    if (enAttente >= SEUIL_POSTE_CHARGE) l.charges++
-    l.pieces += enAttente
-    laissees.set(s.id, l)
-  }
 
 
   const bonnetiers = personnes.map((p): BilanBonnetier => {
@@ -371,7 +323,6 @@ export function calculerBilan(
       if (!retard && !anticipe) ponctualite.aLHeure++
     }
 
-    const l = laissees.get(p.id) ?? { postes: 0, charges: 0, pieces: 0 }
     const sans: Omit<BilanBonnetier, 'indicateurs'> = {
       ...p,
       jours: js.length,
@@ -380,7 +331,6 @@ export function calculerBilan(
       travail: { faitMin, duMin: Math.round(duMin), part: pct(faitMin, duMin) },
       pauses,
       ponctualite,
-      piecesLaissees: l,
     }
     return { ...sans, indicateurs: indicateursDe(sans) }
   })
@@ -394,19 +344,13 @@ export function calculerBilan(
  *  needs none: the shares balance out, the team's average is 100 % by
  *  construction, so its objective is always « his part », 100 %. Punctuality
  *  needs none either: being on time is the rule, 100 %, not a target to set
- *  (same day). The pauses and the pieces left keep one. */
+ *  (same day). The pauses keep one. */
 export const AVEC_OBJECTIF = ['pauses'] as const satisfies readonly Indicateur[]
 export const avecObjectif = (i: Indicateur) => (AVEC_OBJECTIF as readonly Indicateur[]).includes(i)
 
 /** What a result is read against: its objective, or 100 % (his part, every day on time). */
 export const cibleDe = (i: Indicateur, objectifs: Indicateurs): number | null =>
-  avecObjectif(i) ? objectifs[i] : i === 'pieces_laissees' ? null : 100
-
-/** The indicators read the other way: lower is better. */
-export const plusBasMieux = (i: Indicateur) => i === 'pieces_laissees'
-/** A team view, not his alone (two who leave together share a poste): out of
- *  the individual bilan and its PDF. */
-export const horsBilanIndividuel = (i: Indicateur) => i === 'pieces_laissees'
+  avecObjectif(i) ? objectifs[i] : 100
 
 export interface LigneObjectif {
   indicateur: Indicateur

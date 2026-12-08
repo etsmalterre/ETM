@@ -24,7 +24,6 @@ import {
   type JourPointe,
   type LigneObjectif,
   type Personne,
-  type Piece,
   type BilanBonnetier,
 } from './bilan-bonnetiers-trm.js'
 
@@ -60,7 +59,6 @@ export interface Donnees {
   journee: (Personne & { horaire: string })[]
   jours: JourPointe[]
   actions: Action[]
-  pieces: Piece[]
 }
 
 /** The bonnetiers that can be followed: not régleurs, not archived, plus the
@@ -94,7 +92,7 @@ export async function chargerDonnees(du: string, au: string): Promise<Donnees> {
   const sql = mpsPg()
   const debut = `${du} 00:00:00`
   const fin = `${lendemain(au)} 00:00:00`
-  const [candidats, salaries, journees, evenements, defauts, pieces] = await Promise.all([
+  const [candidats, salaries, journees, evenements, defauts] = await Promise.all([
     bonnetiersCandidats(),
     tousLesSalaries(),
     analyserJours(joursDe(du, au)),
@@ -107,13 +105,6 @@ export async function chargerDonnees(du: string, au: string): Promise<Donnees> {
       SELECT idspotteur, to_char(date, 'YYYYMMDDHH24MISS') AS d
       FROM defaut_qualite
       WHERE date >= ${debut}::timestamp AND date < ${fin}::timestamp AND type_spotteur = 1`,
-    // From the day before: a piece finished the evening before the period can be left on its first morning.
-    sql<{ f: string; v: string | null }[]>`
-      SELECT to_char(p.date_fin, 'YYYYMMDDHH24MISS') AS f,
-             to_char(min(s.date_saisie), 'YYYYMMDDHH24MISS') AS v
-      FROM piece_production p LEFT JOIN stock_ecru s ON s.idpiece_production = p.idpiece_production
-      WHERE p.date_fin >= ${debut}::timestamp - interval '1 day' AND p.date_fin < ${fin}::timestamp
-      GROUP BY p.idpiece_production, p.date_fin`,
   ])
 
   const idMps = new Map(salaries.filter((s) => s.idMps > 0).map((s) => [s.id, s.idMps]))
@@ -164,10 +155,6 @@ export async function chargerDonnees(du: string, au: string): Promise<Donnees> {
     journee: journee.filter((p) => !suivis.has(p.id) && jours.some((j) => j.idBonnetier === p.id)),
     jours,
     actions,
-    pieces: pieces.flatMap((p) => {
-      const f = ms(p.f)
-      return f === null ? [] : [{ finMs: f, visiteMs: ms(p.v) }]
-    }),
   }
 }
 
@@ -210,9 +197,9 @@ export interface ReponseBilan extends Bilan {
 
 export async function construireBilan(du: string, au: string): Promise<ReponseBilan> {
   const [d, objectifs] = await Promise.all([chargerDonnees(du, au), lignesObjectifs()])
-  const bilan = calculerBilan(d.personnes, d.jours, d.actions, d.pieces)
-  // Punctuality only: no actions, no pieces, so nothing else of theirs is read.
-  const ponctualiteJournee = (jours: JourPointe[]) => calculerBilan(d.journee, jours, [], []).bonnetiers
+  const bilan = calculerBilan(d.personnes, d.jours, d.actions)
+  // Punctuality only: no actions, so nothing else of theirs is read.
+  const ponctualiteJournee = (jours: JourPointe[]) => calculerBilan(d.journee, jours, []).bonnetiers
   const journee = ponctualiteJournee(d.jours).map((b): JourneeBilan => ({
     id: b.id, prenom: b.prenom, nom: b.nom, horaire: d.journee.find((p) => p.id === b.id)!.horaire,
     ponctualite: b.ponctualite, aLHeure: b.indicateurs.ponctualite,
@@ -225,7 +212,6 @@ export async function construireBilan(du: string, au: string): Promise<ReponseBi
       d.personnes,
       d.jours.filter((j) => j.jour >= jdu && j.jour <= jau),
       d.actions.filter((x) => x.ms >= a && x.ms < b),
-      d.pieces,
     )
     return {
       ...m,

@@ -15,7 +15,6 @@ import {
   INDICATEURS,
   avecObjectif,
   cibleDe,
-  horsBilanIndividuel,
   LIBELLES_INDICATEUR,
   LIBELLES_TACHE,
   TACHES,
@@ -67,8 +66,6 @@ function detail(b: BilanBonnetier, i: Indicateur): string {
       return `moy. ${minutes(b.pauses.moyenneMin)} · ${b.pauses.jours - b.pauses.auDela} sur ${b.pauses.jours} j.`
     case 'ponctualite':
       return `${b.ponctualite.aLHeure} sur ${b.ponctualite.joursJuges} jours jugés`
-    case 'pieces_laissees':
-      return '' // not in the PDF (horsBilanIndividuel)
     default:
       return `${b.taches[i].fait} pour ${nombre(b.taches[i].du)} dues`
   }
@@ -160,7 +157,7 @@ function Fiche({ b, bilan, equipe }: { b: BilanBonnetier; bilan: ReponseBilan; e
           <Text style={[s.headCell, s.colBarre]}> </Text>
           <Text style={[s.headCell, s.colDetail]}>Détail</Text>
         </View>
-        {INDICATEURS.filter((i) => !horsBilanIndividuel(i)).map((i, k) => (
+        {INDICATEURS.map((i, k) => (
           <View key={i} style={k % 2 ? [s.row, s.rowAlt] : s.row} wrap={false}>
             <Text style={[s.cell, s.strong, s.colLibelle]}>{LIBELLES_INDICATEUR[i]}</Text>
             <Text style={[s.cell, s.strong, s.colPct, s.right]}>{pct(b.indicateurs[i])}</Text>
