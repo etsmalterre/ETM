@@ -39,34 +39,8 @@ const MOIS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août'
 const dateCourte = (j: string) => `${j.slice(8, 10)}/${j.slice(5, 7)}/${j.slice(0, 4)}`
 const moisCourt = (m: string) => `${MOIS[+m.slice(5, 7) - 1]} ${m.slice(0, 4)}`
 const pct = (v: number | null) => (v === null ? '—' : `${Math.round(v)} %`)
-const ecart = (v: number | null, o: number | null) => {
-  if (v === null || o === null) return ''
-  const d = Math.round(v - o)
-  return d === 0 ? 'atteint' : `${d > 0 ? '+' : ''}${d} pts`
-}
-const signe = (d: number) => (d > 0 ? '+' : d < 0 ? '−' : '')
-/** A pause gap to 20 min, to the tenth: « −1,2 min ». */
-const ecartMin = (v: number | null) => (v === null ? '' : `${signe(v - 20)}${nombre(Math.abs(v - 20))} min`)
 const nombre = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',')
 const minutes = (v: number | null) => (v === null ? '—' : `${nombre(v)} min`)
-const heures = (min: number) => `${Math.floor(min / 60)} h ${String(Math.round(min % 60)).padStart(2, '0')}`
-
-const COURT_TACHE: Record<(typeof TACHES)[number], string> = { fins: 'Fins', nettoyages: 'Nett.', defauts: 'Déf.', visitages: 'Vis.' }
-
-/** What each percentage counts, in words, for the detail column. */
-function detail(b: BilanBonnetier, i: Indicateur): string {
-  switch (i) {
-    case 'travail':
-      return TACHES.map((t) => `${COURT_TACHE[t]} ${b.taches[t].part === null ? '—' : Math.round(b.taches[t].part!)}`).join(' · ')
-    case 'pauses':
-      return `${b.pauses.jours - b.pauses.auDela} jours sur ${b.pauses.jours} à 20 min ou moins`
-    case 'ponctualite':
-      return `${b.ponctualite.aLHeure} sur ${b.ponctualite.joursJuges} jours jugés`
-    default:
-      return `${b.taches[i].fait} pour ${nombre(b.taches[i].du)} dues`
-  }
-}
-
 
 type Tache = (typeof TACHES)[number]
 const COULEUR_POINTEUSE = '#3B7DC9'
@@ -76,14 +50,10 @@ const couleurDe = (i: Indicateur) =>
   i === 'pauses' || i === 'ponctualite' ? COULEUR_POINTEUSE : i === 'travail' ? COULEUR_TRAVAIL : COULEUR_TACHE[i as Tache]
 const libelle = (i: Indicateur) => (i === 'pauses' ? 'Pause moyenne' : LIBELLES_INDICATEUR[i])
 
-/** The curves, in the card's order. */
-const COURBES: readonly Indicateur[] = ['travail', ...TACHES, 'pauses', 'ponctualite']
-
 const s = StyleSheet.create({
-  periodeRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 },
+  periodeRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 },
   periodeIconBox: { width: 12, height: 12, alignItems: 'center', justifyContent: 'center' },
   periodeLabel: { fontSize: sizes.fontMd, fontWeight: 900, color: colors.text },
-  sousTitre: { fontSize: sizes.fontSm, color: colors.muted, marginBottom: 10 },
   sectionTitle: { fontSize: sizes.fontSm, fontWeight: 900, color: colors.primary, letterSpacing: 0.6, marginBottom: 6 },
   sectionGap: { marginTop: 16 },
   groupe: { fontSize: sizes.fontXs, fontWeight: 900, color: colors.muted, letterSpacing: 0.6, marginBottom: 4, marginTop: 8 },
@@ -95,8 +65,6 @@ const s = StyleSheet.create({
   petitNom: { fontSize: sizes.fontSm, color: colors.muted },
   grand: { fontSize: 22, fontWeight: 900, color: colors.text, lineHeight: 1 },
   moyen: { fontSize: 13, fontWeight: 900, color: colors.text, lineHeight: 1.1, marginTop: 2 },
-  ecart: { fontSize: sizes.fontSm, fontWeight: 400, color: colors.muted },
-  detail: { fontSize: sizes.fontXs, color: colors.muted, marginTop: 3, lineHeight: 1.2 },
   // A bar: the result on its scale, a dark tick at its rule that overhangs it.
   barre: { backgroundColor: colors.bgMuted, borderRadius: 3, position: 'relative', marginTop: 5 },
   repere: { position: 'absolute', width: 1.2, backgroundColor: colors.text },
@@ -126,7 +94,6 @@ function Tuile({ b, i, large }: { b: BilanBonnetier; i: Indicateur; large?: bool
   const pause = i === 'pauses'
   const v = b.indicateurs[i]
   const valeur = pause ? minutes(b.pauses.moyenneMin) : pct(v)
-  const e = pause ? ecartMin(b.pauses.moyenneMin) : ecart(v, 100)
   const barre = pause
     ? <Barre valeur={b.pauses.moyenneMin} lo={15} hi={25} repere={20} couleur={couleurDe(i)} />
     : <Barre valeur={v} lo={0} hi={i === 'ponctualite' ? 100 : 150} repere={100} couleur={couleurDe(i)} h={large ? 9 : 5} />
@@ -135,31 +102,29 @@ function Tuile({ b, i, large }: { b: BilanBonnetier; i: Indicateur; large?: bool
       <View style={[s.carte, s.carteTravail]} wrap={false}>
         <View style={s.enTete}>
           <Text style={s.nom}>{libelle(i)}</Text>
-          <Text style={s.grand}><Text style={s.ecart}>{e}   </Text>{valeur}</Text>
+          <Text style={s.grand}>{valeur}</Text>
         </View>
         {barre}
-        <Text style={s.detail}>{detail(b, i)}</Text>
       </View>
     )
   }
   return (
     <View style={[s.carte, { flex: 1 }]} wrap={false}>
       <Text style={s.petitNom}><Text style={{ color: couleurDe(i) }}>●  </Text>{libelle(i)}</Text>
-      <Text style={s.moyen}>{valeur}<Text style={s.ecart}>   {e}</Text></Text>
+      <Text style={s.moyen}>{valeur}</Text>
       {barre}
-      <Text style={s.detail}>{detail(b, i)}</Text>
     </View>
   )
 }
 
-const LARGEUR_GRAPHE = 236
 const HAUTEUR_GRAPHE = 78
 const GAUCHE = 24
 const BAS = 12
 
 /** One measure month by month: his line in its colour, the rule dashed,
  *  a short month (fewer than 10 worked days: August) shaded grey. */
-function Graphe({ b, i, bilan }: { b: BilanBonnetier; i: Indicateur; bilan: ReponseBilan }) {
+function Graphe({ b, i, bilan, large }: { b: BilanBonnetier; i: Indicateur; bilan: ReponseBilan; large?: boolean }) {
+  const LARGEUR_GRAPHE = large ? 495 : 236
   const pause = i === 'pauses'
   const regle = pause ? 20 : 100
   const vals = bilan.mois.map((m) => {
@@ -186,7 +151,7 @@ function Graphe({ b, i, bilan }: { b: BilanBonnetier; i: Indicateur; bilan: Repo
   const ticks = [lo, regle, hi].filter((t, k, a) => a.indexOf(t) === k)
   const valeur = pause ? minutes(b.pauses.moyenneMin) : pct(b.indicateurs[i])
   return (
-    <View style={s.graphe} wrap={false}>
+    <View style={[s.graphe, large ? { width: '100%' } : {}]} wrap={false}>
       <View style={[s.grapheTitre, { justifyContent: 'space-between' }]}>
         <Text style={s.grapheNom}><Text style={{ color: couleurDe(i) }}>●  </Text>{libelle(i)}</Text>
         <Text style={s.grapheNom}>{valeur}</Text>
@@ -225,9 +190,6 @@ function Fiche({ b, bilan }: { b: BilanBonnetier; bilan: ReponseBilan }) {
           Le bilan de {b.prenom} {b.nom} · du {dateCourte(bilan.du)} au {dateCourte(bilan.au)}
         </Text>
       </View>
-      <Text style={s.sousTitre}>
-        {b.jours} jours pointés · {heures(b.presenceMin)} de présence, pauses déduites · chaque mesure face à sa règle : 100 % = sa part, une pause de 20 min, tous les jours à l’heure
-      </Text>
 
       <Text style={s.groupe}>PRODUCTION</Text>
       <Tuile b={b} i="travail" large />
@@ -243,9 +205,18 @@ function Fiche({ b, bilan }: { b: BilanBonnetier; bilan: ReponseBilan }) {
 
       {bilan.mois.length > 1 && (
         <>
-          <Text style={[s.sectionTitle, s.sectionGap]} minPresenceAhead={120}>ÉVOLUTION MOIS PAR MOIS</Text>
+          {/* The card's hierarchy again: the overall part across the page, its
+              four tasks two by two under it, then the time clock apart. */}
+          <Text style={[s.sectionTitle, s.sectionGap]} minPresenceAhead={160}>ÉVOLUTION MOIS PAR MOIS</Text>
+          <Text style={s.groupe}>PRODUCTION</Text>
+          <Graphe b={b} i="travail" bilan={bilan} large />
           <View style={s.grille}>
-            {COURBES.map((i) => <Graphe key={i} b={b} i={i} bilan={bilan} />)}
+            {TACHES.map((t) => <Graphe key={t} b={b} i={t} bilan={bilan} />)}
+          </View>
+          <Text style={s.groupe} minPresenceAhead={120}>POINTEUSE</Text>
+          <View style={s.grille}>
+            <Graphe b={b} i="pauses" bilan={bilan} />
+            <Graphe b={b} i="ponctualite" bilan={bilan} />
           </View>
           {courts.length > 0 && (
             <Text style={s.mention}>
