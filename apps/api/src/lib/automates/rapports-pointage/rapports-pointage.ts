@@ -33,7 +33,7 @@ export const versions = (quoi: string) =>
   ] as const
 
 /** The daily report moved on its own on 2026-10-02 (the balance did not). */
-export const VERSION_RAPPORT = 3
+export const VERSION_RAPPORT = 4
 export const VERSIONS_RAPPORT = [
   ...versions('Le rapport de pointage'),
   {
@@ -45,6 +45,11 @@ export const VERSIONS_RAPPORT = [
     version: 3,
     date: '2026-10-05',
     note: 'Un départ jusqu’à 10 min avant l’heure prévue n’est plus signalé (5 min avant). Une pause de midi plus courte ou plus longue de plus de 10 min que l’horaire est signalée ; elle est jugée à part du départ, jamais compensée. Retard à l’arrivée et au retour de midi : toujours 5 min.',
+  },
+  {
+    version: 4,
+    date: '2026-12-08',
+    note: 'Une seule règle, « plus de 5 minutes » : un départ plus de 5 min avant l’heure prévue est signalé, comme un retard de plus de 5 min (10 min au départ avant). Le bilan des bonnetiers juge les jours à l’heure avec la même règle.',
   },
 ] as const
 

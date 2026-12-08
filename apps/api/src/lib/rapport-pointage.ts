@@ -33,10 +33,12 @@ export const TOLERANCE_MIN = 5
  *  that, the overlap is time the company pays for and does not need
  *  (Vincent, 2026-09-24) — flagged red like a lateness. */
 export const DEBORD_MAX_MIN = 10
-/** Minutes a salarié may leave before the expected end (Vincent, 2026-10-05:
- *  Mickael left 8 min early after a lunch 10 min short, both in order; 11
- *  would have been flagged). Judged on its own, never offset by the lunch. */
-export const DEPART_AVANCE_MAX_MIN = 10
+/** Minutes a salarié may leave before the expected end: the same 5 as a late
+ *  arrival (Vincent, 2026-12-08: one simple rule, « plus de 5 minutes », for
+ *  everyone; 10 from 2026-10-05, after Mickael left 8 min early following a
+ *  short lunch). 5 still clears the 1-4 min queue at the tablet (68 of 651
+ *  bonnetier days in a year). Judged on its own, never offset by the lunch. */
+export const DEPART_AVANCE_MAX_MIN = 5
 /** Minutes a day-hours lunch may run shorter or longer than its schedule
  *  (`reprise − midi`), 2026-10-05: a short lunch is overlap like an early
  *  arrival, a long one is time off work. */

@@ -38,11 +38,11 @@ describe('shift worker (in the planning)', () => {
     expect(r.alertes[0]).toBe('arrivée 05:06 au lieu de 05:00 (6 min de retard)')
   })
 
-  it('tolerates leaving 10 min early, flags 11 (2026-10-05)', () => {
-    expect(analyserJournee(sal('A'), [ligne(sec(5, 0), sec(11, 50))], prevu, heure).alertes).toEqual([])
-    const r = analyserJournee(sal('A'), [ligne(sec(5, 0), sec(11, 49))], prevu, heure)
+  it('tolerates leaving 5 min early, flags 6 (2026-12-08, like a late arrival)', () => {
+    expect(analyserJournee(sal('A'), [ligne(sec(5, 0), sec(11, 55))], prevu, heure).alertes).toEqual([])
+    const r = analyserJournee(sal('A'), [ligne(sec(5, 0), sec(11, 54))], prevu, heure)
     expect(r.rouge.fin).toBe(true)
-    expect(r.alertes).toEqual(['départ 11:49 au lieu de 12:00 (11 min plus tôt)'])
+    expect(r.alertes).toEqual(['départ 11:54 au lieu de 12:00 (6 min plus tôt)'])
   })
 
   it('flags arriving more than 10 min early and leaving more than 10 min late (2026-09-24)', () => {
@@ -134,10 +134,9 @@ describe('day worker (not in the planning), expected 09:00-12:00 / 14:00-18:00',
     expect(r.rouge.repas).toBe(false)
   })
 
-  it('a lunch 10 min short and a departure 8 min early are in order (Mickael, 02/10)', () => {
+  it('a lunch 10 min short is in order, a departure 8 min early is not since 2026-12-08 (Mickael, 02/10)', () => {
     const r = analyserJournee(sal('Mickael'), [ligne(sec(8, 58), sec(12, 0)), ligne(sec(13, 50), sec(17, 52))], null, heure, horaireDe(20))
-    expect(r.alertes).toEqual([])
-    expect(r.rouge).toEqual({ debut: false, fin: false, pause: false, repas: false })
+    expect(r.rouge).toEqual({ debut: false, fin: true, pause: false, repas: false })
   })
 
   it('flags a lunch more than 10 min short, and a departure 11 min early, each on its own', () => {

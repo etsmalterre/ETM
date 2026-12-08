@@ -242,7 +242,7 @@ function Fiche({ b, bilan, equipe }: { b: BilanBonnetier; bilan: ReponseBilan; e
         Part du travail : 100 % = sa part des tâches de l’atelier, au prorata des bonnetiers pointés au moment de chaque tâche
         (pauses déduites) ; une fin de pièce ou une visite pèse 5, un nettoyage 3, un défaut noté 1. Pauses :
         jours à 20 min ou moins, pauses pointées au bouton seulement ; une sortie entre deux pointages ne compte pas. Jours à l’heure : arrivée au plus 5 min après le planning et départ
-        au plus 10 min avant ; un jour à plus d’une heure du planning n’est pas jugé. Départs sans pièce laissée : quand il
+        au plus 5 min avant ; un jour à plus d’une heure du planning n’est pas jugé. Départs sans pièce laissée : quand il
         est le dernier bonnetier à partir, aucune pièce des dernières 24 h n’attend le visitage.
       </Text>
     </>

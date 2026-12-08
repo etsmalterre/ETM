@@ -42,9 +42,9 @@
 //     window: a 28 min pause is the drift to see, an 8 min one a real pause;
 //     45 min is only a guard against a forgotten end of pause (never seen).
 //   - Punctuality, on days with a planning row only: late = arrival more than
-//     5 min after it, early departure = more than 10 min before its end (the
-//     email's thresholds). A day whose arrival is more than 60 min off the
-//     planning is not judged: on prod those were swapped shifts the planning
+//     5 min after it, early departure = more than 5 min before its end (the
+//     email's thresholds, imported: one rule, Vincent 2026-12-08). A day whose
+//     arrival is more than 60 min off the planning is not judged: on prod those were swapped shifts the planning
 //     never got (70-111 min « late » on average), not lateness.
 //
 // ── Pieces left to the next team ──
@@ -54,6 +54,8 @@
 // 15 min before that moment (usually one; two leaving together share). The
 // 24 h window is the « Pièces à visiter » widget's: an old forgotten piece is
 // not everyone's every evening.
+
+import { DEBORD_MAX_MIN, DEPART_AVANCE_MAX_MIN, TOLERANCE_MIN } from './rapport-pointage.js'
 
 export const TACHES = ['fins', 'nettoyages', 'defauts', 'visitages'] as const
 export type Tache = (typeof TACHES)[number]
@@ -71,8 +73,10 @@ export const POIDS_MIN: Record<Tache, number> = { fins: 5, nettoyages: 3, defaut
 export const PAUSE_CIBLE_MIN = 20
 /** A Pause-button pause beyond this is a forgotten end of pause (guard; none on prod). */
 export const PAUSE_ABERRANTE_MIN = 45
-export const RETARD_TOLERANCE_MIN = 5
-export const DEPART_TOLERANCE_MIN = 10
+// The daily email's own constants: the two never judge a day differently.
+export const RETARD_TOLERANCE_MIN = TOLERANCE_MIN
+export const DEPART_TOLERANCE_MIN = DEPART_AVANCE_MAX_MIN
+export const AVANCE_MIN = DEBORD_MAX_MIN
 /** An arrival this far from the planning row is a planning that was not updated. */
 export const HORS_PLANNING_MIN = 60
 /** A piece finished longer ago than this is not left by the evening's team. */
@@ -363,7 +367,7 @@ export function calculerBilan(
         ponctualite.retards++
         ponctualite.retardMin += Math.round(ecart)
       }
-      if (ecart < -DEPART_TOLERANCE_MIN) ponctualite.avances++
+      if (ecart < -AVANCE_MIN) ponctualite.avances++
       if (anticipe) ponctualite.departsAnticipes++
       if (!retard && !anticipe) ponctualite.aLHeure++
     }
