@@ -11,6 +11,7 @@ import { mpsPg } from './mps-pg.js'
 import { msHeureParis } from './pointage-etat.js'
 import { tousLesSalaries } from './pointage.js'
 import { analyserJours } from './rapports-pointage-envoi.js'
+import { HORAIRES_FIXES } from './rapport-pointage.js'
 import {
   INDICATEURS,
   calculerBilan,
@@ -24,7 +25,16 @@ import {
   type LigneObjectif,
   type Personne,
   type Piece,
+  type BilanBonnetier,
 } from './bilan-bonnetiers-trm.js'
+
+// ── Day-hours staff, on punctuality only (Vincent 2026-12-08) ──
+// Nicolas, Mickaël (régleurs) and Olivier work fixed day hours, not shifts:
+// no pause of 20 min, no share of the bonnetiers' tasks. Only the « À
+// l'heure » tab takes them, with the one rule of the morning report (more
+// than 5 min late or early), judged against their schedule (HORAIRES_FIXES,
+// the report's). A half day (gone before the lunch ends, or come after it
+// starts) is an arrangement: not judged.
 
 /** « YYYYMMDDHH24MISS » (Paris) → epoch ms. */
 const ms = (s: string | null): number | null =>
@@ -46,6 +56,8 @@ function joursDe(du: string, au: string): string[] {
 
 export interface Donnees {
   personnes: Personne[]
+  /** Day-hours staff with a fixed schedule, followed on punctuality only. */
+  journee: (Personne & { horaire: string })[]
   jours: JourPointe[]
   actions: Action[]
   pieces: Piece[]
@@ -53,6 +65,14 @@ export interface Donnees {
 
 /** The bonnetiers that can be followed: not régleurs, not archived, plus the
  *  archived ones who worked in the period. `exclus` = out of the bilan. */
+/** Names from the bonnetier table (photos and names match the rest of the bilan). */
+async function personnesMps(ids: number[]): Promise<Personne[]> {
+  if (!ids.length) return []
+  const rows = await mpsPg()<{ idbonnetier: string; prenom: string | null; nom: string | null }[]>`
+    SELECT idbonnetier, prenom::text AS prenom, nom::text AS nom FROM bonnetier WHERE idbonnetier = ANY(${ids}::bigint[]) ORDER BY prenom`
+  return rows.map((r) => ({ id: Number(r.idbonnetier), prenom: (r.prenom ?? '').trim(), nom: (r.nom ?? '').trim() }))
+}
+
 export async function bonnetiersCandidats(): Promise<(Personne & { archive: boolean; exclu: boolean })[]> {
   const sql = mpsPg()
   const rows = await sql<{ idbonnetier: string; prenom: string | null; nom: string | null; archive: string; exclu: boolean }[]>`
@@ -100,9 +120,25 @@ export async function chargerDonnees(du: string, au: string): Promise<Donnees> {
   const jours: JourPointe[] = journees.flatMap((j) =>
     j.lignes.flatMap((l) => {
       const idBonnetier = idMps.get(l.salarie.id)
-      return idBonnetier ? [{ idBonnetier, jour: j.jour, debut: l.debut, fin: l.fin, pauses: l.pauses, pauseMin: l.pauseBoutonMin, prevu: l.prevu }] : []
+      if (!idBonnetier) return []
+      let prevu = l.prevu
+      const h = HORAIRES_FIXES[l.salarie.id]
+      if (!prevu && h && l.debut !== null && l.fin !== null) {
+        const heure = (hm: string) => msHeureParis(+j.jour.slice(0, 4), +j.jour.slice(4, 6), +j.jour.slice(6, 8), +hm.slice(0, 2), +hm.slice(3, 5))
+        const demiJournee = l.fin < heure(h.reprise) || l.debut > heure(h.midi)
+        if (!demiJournee) prevu = { debut: heure(h.matin), fin: heure(h.soir) }
+      }
+      return [{ idBonnetier, jour: j.jour, debut: l.debut, fin: l.fin, pauses: l.pauses, pauseMin: l.pauseBoutonMin, prevu }]
     }),
   )
+  const hh = (hm: string) => `${+hm.slice(0, 2)} h${hm.slice(3) === '00' ? '' : ` ${hm.slice(3)}`}`
+  const journee = await personnesMps(
+    salaries.filter((s) => !s.supprime && s.idMps > 0 && HORAIRES_FIXES[s.id]).map((s) => s.idMps),
+  ).then((ps) => ps.map((p) => {
+    const s = salaries.find((x) => x.idMps === p.id)!
+    const h = HORAIRES_FIXES[s.id]
+    return { ...p, horaire: `${hh(h.matin)} – ${hh(h.soir)}` }
+  }))
   const tache = (e: string): Action['tache'] => (e === 'Fin du tricotage' ? 'fins' : e === 'Nettoyage' ? 'nettoyages' : 'visitages')
   const actions: Action[] = [
     ...evenements.flatMap((e) => {
@@ -121,8 +157,11 @@ export async function chargerDonnees(du: string, au: string): Promise<Donnees> {
   // A bonnetier with nothing at all in the period says nothing: left out.
   const avecDonnees = personnes.filter((p) => actifs.has(p.id))
 
+  const suivis = new Set(avecDonnees.map((p) => p.id))
   return {
     personnes: avecDonnees,
+    // One who is also a followed bonnetier is judged there, not twice.
+    journee: journee.filter((p) => !suivis.has(p.id) && jours.some((j) => j.idBonnetier === p.id)),
     jours,
     actions,
     pieces: pieces.flatMap((p) => {
@@ -147,12 +186,24 @@ export interface MoisBilan {
   au: string
   /** `pauseMin`: his average pause that month (Pause button only), for the minutes curve. */
   bonnetiers: { id: number; indicateurs: Indicateurs; pauseMin: number | null }[]
+  /** The day-hours staff's punctuality that month, %. */
+  journee: { id: number; ponctualite: number | null }[]
+}
+
+/** A day-hours salarié in the « À l'heure » tab. */
+export interface JourneeBilan extends Personne {
+  /** « 9 h – 18 h ». */
+  horaire: string
+  ponctualite: BilanBonnetier['ponctualite']
+  /** Days on time / days judged, %. */
+  aLHeure: number | null
 }
 
 export interface ReponseBilan extends Bilan {
   du: string
   au: string
   mois: MoisBilan[]
+  journee: JourneeBilan[]
   /** In force on the period's last day. */
   objectifs: Indicateurs
 }
@@ -160,6 +211,12 @@ export interface ReponseBilan extends Bilan {
 export async function construireBilan(du: string, au: string): Promise<ReponseBilan> {
   const [d, objectifs] = await Promise.all([chargerDonnees(du, au), lignesObjectifs()])
   const bilan = calculerBilan(d.personnes, d.jours, d.actions, d.pieces)
+  // Punctuality only: no actions, no pieces, so nothing else of theirs is read.
+  const ponctualiteJournee = (jours: JourPointe[]) => calculerBilan(d.journee, jours, [], []).bonnetiers
+  const journee = ponctualiteJournee(d.jours).map((b): JourneeBilan => ({
+    id: b.id, prenom: b.prenom, nom: b.nom, horaire: d.journee.find((p) => p.id === b.id)!.horaire,
+    ponctualite: b.ponctualite, aLHeure: b.indicateurs.ponctualite,
+  }))
   const mois = moisDe(du, au).map((m): MoisBilan => {
     const a = debutJour(m.du)
     const b = debutJour(lendemain(m.au))
@@ -170,9 +227,13 @@ export async function construireBilan(du: string, au: string): Promise<ReponseBi
       d.actions.filter((x) => x.ms >= a && x.ms < b),
       d.pieces,
     )
-    return { ...m, bonnetiers: r.bonnetiers.map((x) => ({ id: x.id, indicateurs: x.indicateurs, pauseMin: x.pauses.moyenneMin })) }
+    return {
+      ...m,
+      bonnetiers: r.bonnetiers.map((x) => ({ id: x.id, indicateurs: x.indicateurs, pauseMin: x.pauses.moyenneMin })),
+      journee: ponctualiteJournee(d.jours.filter((j) => j.jour >= jdu && j.jour <= jau)).map((x) => ({ id: x.id, ponctualite: x.indicateurs.ponctualite })),
+    }
   })
-  return { du, au, ...bilan, mois, objectifs: objectifsAu(objectifs, au) }
+  return { du, au, ...bilan, mois, journee, objectifs: objectifsAu(objectifs, au) }
 }
 
 /** Saves the objectives from `jour` (YYYY-MM-DD, today) on: one row per
