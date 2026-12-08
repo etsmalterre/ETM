@@ -42,6 +42,7 @@ const ecart = (v: number | null, o: number | null) => {
   return d === 0 ? 'atteint' : `${d > 0 ? '+' : ''}${d} pts`
 }
 const nombre = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',')
+const minutes = (v: number | null) => (v === null ? '—' : `${nombre(v)} min`)
 const heures = (min: number) => `${Math.floor(min / 60)} h ${String(Math.round(min % 60)).padStart(2, '0')}`
 
 /** The team's average of each indicator (the followed bonnetiers, unweighted). */
@@ -62,7 +63,7 @@ function detail(b: BilanBonnetier, i: Indicateur): string {
     case 'travail':
       return TACHES.map((t) => `${COURT_TACHE[t]} ${b.taches[t].part === null ? '—' : Math.round(b.taches[t].part!)}`).join(' · ')
     case 'pauses':
-      return `${b.pauses.dansLaCible} sur ${b.pauses.jours} jours`
+      return `moy. ${minutes(b.pauses.moyenneMin)} · ${b.pauses.jours - b.pauses.auDela} sur ${b.pauses.jours} j.`
     case 'ponctualite':
       return `${b.ponctualite.aLHeure} sur ${b.ponctualite.joursJuges} jours jugés`
     case 'sans_piece_laissee':
@@ -80,7 +81,7 @@ const COLONNES_MOIS = [
   ['fins', 'Fins'],
   ['nettoyages', 'Nettoyages'],
   ['defauts', 'Défauts'],
-  ['pauses', 'Pauses'],
+  ['pauses', 'Pause moy.'],
   ['ponctualite', 'À l’heure'],
   ['sans_piece_laissee', 'Sans pièce'],
 ] as const
@@ -130,7 +131,10 @@ function Barre({ valeur, objectif }: { valeur: number | null; objectif: number |
 
 function Fiche({ b, bilan, equipe }: { b: BilanBonnetier; bilan: ReponseBilan; equipe: Indicateurs }) {
   const o = bilan.objectifs
-  const mois = bilan.mois.map((m) => ({ mois: m.mois, i: m.bonnetiers.find((x) => x.id === b.id)?.indicateurs ?? null }))
+  const mois = bilan.mois.map((m) => {
+    const x = m.bonnetiers.find((y) => y.id === b.id)
+    return { mois: m.mois, i: x?.indicateurs ?? null, pauseMin: x?.pauseMin ?? null }
+  })
   return (
     <>
       <View style={s.periodeRow}>
@@ -186,7 +190,8 @@ function Fiche({ b, bilan, equipe }: { b: BilanBonnetier; bilan: ReponseBilan; e
               <View key={m.mois} style={k % 2 ? [s.row, s.rowAlt] : s.row} wrap={false}>
                 <Text style={[s.cell, s.strong, { flex: 1.2 }]}>{moisCourt(m.mois)}</Text>
                 {COLONNES_MOIS.map(([i]) => (
-                  <Text key={i} style={[s.cell, { flex: 1 }, s.right]}>{pct(m.i?.[i] ?? null)}</Text>
+                  // Pauses in minutes, like the screen's curve: they all sit around 20.
+                  <Text key={i} style={[s.cell, { flex: 1 }, s.right]}>{i === 'pauses' ? minutes(m.pauseMin) : pct(m.i?.[i] ?? null)}</Text>
                 ))}
               </View>
             ))}
@@ -203,15 +208,14 @@ function Fiche({ b, bilan, equipe }: { b: BilanBonnetier; bilan: ReponseBilan; e
           </View>
         ))}
         <View style={s.kvCase}>
-          <Text style={s.kvLabel}>Temps de pause</Text>
+          <Text style={s.kvLabel}>Pause moyenne</Text>
           <Text style={s.kvValeur}>
-            {heures(b.pauses.totalMin)}
-            {b.pauses.jours ? `  · ${Math.round(b.pauses.totalMin / b.pauses.jours)} min / jour` : ''}
+            {minutes(b.pauses.moyenneMin)}
           </Text>
         </View>
         <View style={s.kvCase}>
-          <Text style={s.kvLabel}>Pause au-delà de 20 min</Text>
-          <Text style={s.kvValeur}>{heures(b.pauses.depassementMin)}</Text>
+          <Text style={s.kvLabel}>Pauses à vérifier</Text>
+          <Text style={s.kvValeur}>{b.pauses.aVerifier.length}</Text>
         </View>
         <View style={s.kvCase}>
           <Text style={s.kvLabel}>Retards</Text>
@@ -237,7 +241,7 @@ function Fiche({ b, bilan, equipe }: { b: BilanBonnetier; bilan: ReponseBilan; e
       <Text style={s.mention}>
         Part du travail : 100 % = sa part des tâches de l’atelier, au prorata des bonnetiers pointés au moment de chaque tâche
         (pauses déduites) ; une fin de pièce ou une visite pèse 5, un nettoyage 3, un défaut noté 1. Pauses :
-        jours dont les pauses font 20 min à 5 min près. Jours à l’heure : arrivée au plus 5 min après le planning et départ
+        jours à 20 min ou moins ; une pause non pointée ou de plus de 45 min est à vérifier, hors moyenne. Jours à l’heure : arrivée au plus 5 min après le planning et départ
         au plus 10 min avant ; un jour à plus d’une heure du planning n’est pas jugé. Départs sans pièce laissée : quand il
         est le dernier bonnetier à partir, aucune pièce des dernières 24 h n’attend le visitage.
       </Text>

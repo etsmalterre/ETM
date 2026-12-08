@@ -73,10 +73,17 @@ describe('part prise', () => {
 })
 
 describe('pointeuse', () => {
-  it('pauses: 20 ± 5 is in the target, the overrun adds up day by day', () => {
-    const js = [15, 26, 0, 20].map((p, k) => ({ ...jour(1, t(5) + k * 24 * H, t(12) + k * 24 * H), pauseMin: p }))
+  it('pauses: the minute counts, a missed clock-in is set apart, never averaged', () => {
+    const js = [19, 21, 0, 20, 129, 23].map((p, k) => ({ ...jour(1, t(5) + k * 24 * H, t(12) + k * 24 * H), jour: `2026110${k + 1}`, pauseMin: p }))
     const p = calculerBilan([A], js, [], []).bonnetiers[0]
-    expect(p.pauses).toEqual({ jours: 4, dansLaCible: 2, sansPause: 1, totalMin: 61, depassementMin: 6 })
+    expect(p.pauses).toEqual({
+      jours: 4,
+      auDela: 2,
+      moyenneMin: 20.8,
+      depassementMin: 4,
+      aVerifier: [{ jour: '20261103', pauseMin: 0 }, { jour: '20261105', pauseMin: 129 }],
+    })
+    // 20 min or less on 2 real days of 4.
     expect(p.indicateurs.pauses).toBe(50)
   })
 

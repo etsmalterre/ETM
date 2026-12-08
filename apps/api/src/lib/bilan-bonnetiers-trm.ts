@@ -32,7 +32,11 @@
 // Days come from analyserJours() (lib/rapports-pointage-envoi.ts), the rules of
 // the daily pointage email: the same arrival, departure and pause minutes, so
 // this screen and the email never judge a day differently.
-//   - Pause: a day is in the target when its pauses total 20 min ± 5.
+//   - Pause (Vincent 2026-12-08): they all sit around 19-21 min, so the measure
+//     is the minute, not a ± 5 window that every day passes. A day counts when
+//     its pause is 20 min or less. Days with no pause clocked (0) or a pause
+//     over 45 min (a return from pause never clocked: 95-135 min on prod) are
+//     clocking slips, not pauses: listed apart « à vérifier », never averaged.
 //   - Punctuality, on days with a planning row only: late = arrival more than
 //     5 min after it, early departure = more than 10 min before its end (the
 //     email's thresholds). A day whose arrival is more than 60 min off the
@@ -61,7 +65,8 @@ export const LIBELLES_TACHE: Record<Tache, string> = {
 export const POIDS_MIN: Record<Tache, number> = { fins: 5, nettoyages: 3, defauts: 1, visitages: 5 }
 
 export const PAUSE_CIBLE_MIN = 20
-export const PAUSE_TOLERANCE_MIN = 5
+/** A pause beyond this is a missed clock-in, not a pause. */
+export const PAUSE_ABERRANTE_MIN = 45
 export const RETARD_TOLERANCE_MIN = 5
 export const DEPART_TOLERANCE_MIN = 10
 /** An arrival this far from the planning row is a planning that was not updated. */
@@ -157,13 +162,16 @@ export interface BilanBonnetier extends Personne {
   /** All tasks weighed by POIDS_MIN, in minutes. */
   travail: { faitMin: number; duMin: number; part: number | null }
   pauses: {
-    /** Closed days. */
+    /** Closed days with a real pause (more than 0, at most PAUSE_ABERRANTE_MIN). */
     jours: number
-    dansLaCible: number
-    sansPause: number
-    totalMin: number
-    /** Σ of the minutes beyond 20, day by day. */
+    /** Of those, the days over 20 min. */
+    auDela: number
+    /** Their average, to one decimal; null without one. */
+    moyenneMin: number | null
+    /** Σ of the minutes beyond 20 on those days. */
     depassementMin: number
+    /** Closed days with no pause clocked or an aberrant one, oldest first. */
+    aVerifier: { jour: string; pauseMin: number }[]
   }
   ponctualite: {
     /** Days with a planning row, closed, arrival within HORS_PLANNING_MIN. */
@@ -224,9 +232,27 @@ export function indicateursDe(b: Omit<BilanBonnetier, 'indicateurs'>): Indicateu
     nettoyages: b.taches.nettoyages.part,
     defauts: b.taches.defauts.part,
     visitages: b.taches.visitages.part,
-    pauses: pct(b.pauses.dansLaCible, b.pauses.jours),
+    pauses: pct(b.pauses.jours - b.pauses.auDela, b.pauses.jours),
     ponctualite: pct(b.ponctualite.aLHeure, b.ponctualite.joursJuges),
     sans_piece_laissee: pct(b.piecesLaissees.sansPiece, b.piecesLaissees.departs),
+  }
+}
+
+const estPauseReelle = (min: number) => min > 0 && min <= PAUSE_ABERRANTE_MIN
+
+/** The pause figures of closed days. */
+export function bilanPauses(fermes: readonly JourPointe[]): BilanBonnetier['pauses'] {
+  const reels = fermes.filter((j) => estPauseReelle(j.pauseMin))
+  const total = reels.reduce((s, j) => s + j.pauseMin, 0)
+  return {
+    jours: reels.length,
+    auDela: reels.filter((j) => j.pauseMin > PAUSE_CIBLE_MIN).length,
+    moyenneMin: reels.length ? un(total / reels.length) : null,
+    depassementMin: reels.reduce((s, j) => s + Math.max(0, j.pauseMin - PAUSE_CIBLE_MIN), 0),
+    aVerifier: fermes
+      .filter((j) => !estPauseReelle(j.pauseMin))
+      .map((j) => ({ jour: j.jour, pauseMin: Math.round(j.pauseMin) }))
+      .sort((a, b) => a.jour.localeCompare(b.jour)),
   }
 }
 
@@ -308,13 +334,7 @@ export function calculerBilan(
     const duMin = TACHES.reduce((s, t) => s + d[t] * POIDS_MIN[t], 0)
 
     const fermes = js.filter((j) => j.debut !== null && j.fin !== null)
-    const pauses = {
-      jours: fermes.length,
-      dansLaCible: fermes.filter((j) => Math.abs(j.pauseMin - PAUSE_CIBLE_MIN) <= PAUSE_TOLERANCE_MIN).length,
-      sansPause: fermes.filter((j) => j.pauseMin === 0).length,
-      totalMin: fermes.reduce((s, j) => s + j.pauseMin, 0),
-      depassementMin: fermes.reduce((s, j) => s + Math.max(0, j.pauseMin - PAUSE_CIBLE_MIN), 0),
-    }
+    const pauses = bilanPauses(fermes)
 
     const ponctualite = { joursJuges: 0, aLHeure: 0, retards: 0, retardMin: 0, avances: 0, departsAnticipes: 0, horsPlanning: 0 }
     for (const j of fermes) {

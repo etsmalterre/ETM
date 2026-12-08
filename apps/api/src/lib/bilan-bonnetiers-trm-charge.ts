@@ -145,7 +145,8 @@ export interface MoisBilan {
   mois: string
   du: string
   au: string
-  bonnetiers: { id: number; indicateurs: Indicateurs }[]
+  /** `pauseMin`: his average pause that month (real pauses only), for the minutes curve. */
+  bonnetiers: { id: number; indicateurs: Indicateurs; pauseMin: number | null }[]
 }
 
 export interface ReponseBilan extends Bilan {
@@ -169,7 +170,7 @@ export async function construireBilan(du: string, au: string): Promise<ReponseBi
       d.actions.filter((x) => x.ms >= a && x.ms < b),
       d.pieces,
     )
-    return { ...m, bonnetiers: r.bonnetiers.map((x) => ({ id: x.id, indicateurs: x.indicateurs })) }
+    return { ...m, bonnetiers: r.bonnetiers.map((x) => ({ id: x.id, indicateurs: x.indicateurs, pauseMin: x.pauses.moyenneMin })) }
   })
   return { du, au, ...bilan, mois, objectifs: objectifsAu(objectifs, au) }
 }
