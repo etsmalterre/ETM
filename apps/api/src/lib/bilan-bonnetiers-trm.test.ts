@@ -116,17 +116,19 @@ describe('pièces laissées', () => {
       { finMs: t(4), visiteMs: null }, // before his poste
     ]
     const r = calculerBilan([A], [jour(1, t(5), t(12))], [], pieces)
-    expect(r.bonnetiers[0].piecesLaissees).toEqual({ postes: 1, pieces: 2, parPoste: 2 })
-    expect(r.bonnetiers[0].indicateurs.pieces_laissees).toBe(2)
+    expect(r.bonnetiers[0].piecesLaissees).toEqual({ postes: 1, charges: 0, pieces: 2 })
+    expect(r.bonnetiers[0].indicateurs.pieces_laissees).toBe(0)
   })
 
-  it('two leaving together share them; a poste with nothing left counts', () => {
+  it('a poste leaving 5 pieces or more is loaded, for each one who leaves', () => {
+    const cinq = [6, 7, 8, 9, 10].map((h) => ({ finMs: t(h), visiteMs: null }))
     const jours = [jour(1, t(5), t(13, 5)), jour(2, t(5), t(13)), jour(1, t(5) + 24 * H, t(13) + 24 * H)]
-    const r = calculerBilan([A, B], jours, [], [{ finMs: t(9), visiteMs: null }])
+    const r = calculerBilan([A, B], jours, [], cinq)
     expect(r.bonnetiers.map((b) => b.piecesLaissees)).toEqual([
-      { postes: 2, pieces: 0.5, parPoste: 0.3 },
-      { postes: 1, pieces: 0.5, parPoste: 0.5 },
+      { postes: 2, charges: 1, pieces: 5 },
+      { postes: 1, charges: 1, pieces: 5 },
     ])
+    expect(r.bonnetiers.map((b) => b.indicateurs.pieces_laissees)).toEqual([50, 100])
   })
 })
 

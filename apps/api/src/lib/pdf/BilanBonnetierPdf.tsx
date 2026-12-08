@@ -15,7 +15,7 @@ import {
   INDICATEURS,
   avecObjectif,
   cibleDe,
-  estCompte,
+  horsBilanIndividuel,
   LIBELLES_INDICATEUR,
   LIBELLES_TACHE,
   TACHES,
@@ -42,8 +42,6 @@ const ecart = (v: number | null, o: number | null) => {
   const d = Math.round(v - o)
   return d === 0 ? 'atteint' : `${d > 0 ? '+' : ''}${d} pts`
 }
-/** A percentage, or for the pieces left a count per poste (« 2,5 »). */
-const val = (i: Indicateur, v: number | null) => (estCompte(i) ? (v === null ? '—' : nombre(v)) : pct(v))
 const nombre = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',')
 const minutes = (v: number | null) => (v === null ? '—' : `${nombre(v)} min`)
 const heures = (min: number) => `${Math.floor(min / 60)} h ${String(Math.round(min % 60)).padStart(2, '0')}`
@@ -70,7 +68,7 @@ function detail(b: BilanBonnetier, i: Indicateur): string {
     case 'ponctualite':
       return `${b.ponctualite.aLHeure} sur ${b.ponctualite.joursJuges} jours jugés`
     case 'pieces_laissees':
-      return `${nombre(b.piecesLaissees.pieces)} pièces sur ${b.piecesLaissees.postes} postes`
+      return '' // not in the PDF (horsBilanIndividuel)
     default:
       return `${b.taches[i].fait} pour ${nombre(b.taches[i].du)} dues`
   }
@@ -86,7 +84,6 @@ const COLONNES_MOIS = [
   ['defauts', 'Défauts'],
   ['pauses', 'Pause moy.'],
   ['ponctualite', 'À l’heure'],
-  ['pieces_laissees', 'Pièces laissées'],
 ] as const
 
 const s = StyleSheet.create({
@@ -163,17 +160,17 @@ function Fiche({ b, bilan, equipe }: { b: BilanBonnetier; bilan: ReponseBilan; e
           <Text style={[s.headCell, s.colBarre]}> </Text>
           <Text style={[s.headCell, s.colDetail]}>Détail</Text>
         </View>
-        {INDICATEURS.map((i, k) => (
+        {INDICATEURS.filter((i) => !horsBilanIndividuel(i)).map((i, k) => (
           <View key={i} style={k % 2 ? [s.row, s.rowAlt] : s.row} wrap={false}>
             <Text style={[s.cell, s.strong, s.colLibelle]}>{LIBELLES_INDICATEUR[i]}</Text>
-            <Text style={[s.cell, s.strong, s.colPct, s.right]}>{val(i, b.indicateurs[i])}</Text>
+            <Text style={[s.cell, s.strong, s.colPct, s.right]}>{pct(b.indicateurs[i])}</Text>
             {/* A task share is read against his part, 100 %; a time-clock rate against its objective. */}
             <Text style={[s.cell, s.colPct, s.right]}>{pct(cibleDe(i, o))}</Text>
             <Text style={[s.cell, s.colPct, s.right]}>
               {cibleDe(i, o) !== null && b.indicateurs[i] !== null ? ecart(b.indicateurs[i], cibleDe(i, o)!) : ''}
             </Text>
-            <Text style={[s.cell, s.muted, s.colPct, s.right]}>{val(i, equipe[i])}</Text>
-            {estCompte(i) ? <View style={s.colBarre} /> : <Barre valeur={b.indicateurs[i]} objectif={o[i]} />}
+            <Text style={[s.cell, s.muted, s.colPct, s.right]}>{pct(equipe[i])}</Text>
+            <Barre valeur={b.indicateurs[i]} objectif={o[i]} />
             <Text style={[s.cell, s.muted, s.colDetail]}>{detail(b, i)}</Text>
           </View>
         ))}
@@ -194,7 +191,7 @@ function Fiche({ b, bilan, equipe }: { b: BilanBonnetier; bilan: ReponseBilan; e
                 <Text style={[s.cell, s.strong, { flex: 1.2 }]}>{moisCourt(m.mois)}</Text>
                 {COLONNES_MOIS.map(([i]) => (
                   // Pauses in minutes, like the screen's curve: they all sit around 20.
-                  <Text key={i} style={[s.cell, { flex: 1 }, s.right]}>{i === 'pauses' ? minutes(m.pauseMin) : val(i, m.i?.[i] ?? null)}</Text>
+                  <Text key={i} style={[s.cell, { flex: 1 }, s.right]}>{i === 'pauses' ? minutes(m.pauseMin) : pct(m.i?.[i] ?? null)}</Text>
                 ))}
               </View>
             ))}
@@ -235,18 +232,13 @@ function Fiche({ b, bilan, equipe }: { b: BilanBonnetier; bilan: ReponseBilan; e
           <Text style={s.kvLabel}>Arrivées en avance</Text>
           <Text style={s.kvValeur}>{b.ponctualite.avances}</Text>
         </View>
-        <View style={s.kvCase}>
-          <Text style={s.kvLabel}>Pièces laissées (total)</Text>
-          <Text style={s.kvValeur}>{nombre(b.piecesLaissees.pieces)}</Text>
-        </View>
       </View>
 
       <Text style={s.mention}>
         Part du travail : 100 % = sa part des tâches de l’atelier, au prorata des bonnetiers pointés au moment de chaque tâche
         (pauses déduites) ; une fin de pièce ou une visite pèse 5, un nettoyage 3, un défaut noté 1. Pauses :
         jours à 20 min ou moins, pauses pointées au bouton seulement ; une sortie entre deux pointages ne compte pas. Jours à l’heure : arrivée au plus 5 min après le planning et départ
-        au plus 5 min avant ; un jour à plus d’une heure du planning n’est pas jugé. Pièces laissées : à chaque départ, les pièces 
-        finies pendant son poste (hors 30 dernières min) qui attendent encore le visitage ; partagées à deux.
+        au plus 5 min avant ; un jour à plus d’une heure du planning n’est pas jugé.
       </Text>
     </>
   )
