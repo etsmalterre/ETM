@@ -258,7 +258,7 @@ Full text and incident history: `claude_doc/frontend_rules.md`.
 
 ## Conventions
 
-- ⚠️ **Landing a worktree is the user's call**: never run `/feature-complete` (or its steps by hand — push to master, `down.mjs --remove`) unless Vincent typed it; « fix it on prod » is not it. Finish, say it's ready, stop.
+- ⚠️ **Landing a worktree**: `/feature-complete` runs when Vincent types it, or when he asks for a deploy that needs a worktree a Claude session created for that work: the deploying session lands it first (skill § « When it runs », 2026-12-08). Never otherwise: « fix it on prod » with no deploy asked is not it, nor a worktree carrying other work.
 - **Code**: English. **UI**: French. **Comments**: English.
 - **An article reads « REF - coloris »** (hyphen with spaces) on every screen, never « REF / coloris » nor « REF · coloris » (Vincent, 2026-10-30); « · » is for secondary info.
 - **"check last screenshot"** → read the latest file in `%USERPROFILE%\Pictures\Screenshots` (i.e. `C:\Users\<current-user>\Pictures\Screenshots` — `vince` on the factory PC, `malte` on the laptop)

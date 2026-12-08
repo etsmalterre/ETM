@@ -4,6 +4,11 @@
 
 Invoke with `/etm_deploy` to deploy the MPS API and/or webapp to production.
 
+**Unlanded work ships first.** If what Vincent asks to ship sits in a worktree a Claude session created
+(`git worktree list`: a `feat/*` with commits not on `origin/master`, for this work), land it with
+`/feature-complete` from that worktree first (that skill's § « When it runs »), then deploy. Never leave
+it for Vincent to land by hand, and never land a worktree carrying other work.
+
 **Optional version argument — `/etm_deploy v0.2.1`.** A version means "release this
 version", so **before** building: set `version` in the **root** `package.json` (the single
 source of truth — see CLAUDE.md §Versioning), commit it as `chore(release): X.Y.Z`, and

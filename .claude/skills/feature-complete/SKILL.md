@@ -1,18 +1,27 @@
 ---
 name: feature-complete
-description: Land the current feature worktree on master (commit, rebase, push, tear down). USER-ONLY — run only when Vincent types /feature-complete.
-disable-model-invocation: true
+description: Land the current feature worktree on master (commit, rebase, push, tear down). Run when Vincent types /feature-complete, or as the first step of a deploy he asked for, on a worktree a Claude session created for the work being deployed; never otherwise.
 ---
 
 # Feature Complete Skill
 
-## Only when the user types it
+## When it runs
 
-⚠️ **A session never runs `/feature-complete` on its own** — not after a fix, not because the
-user said « also on prod », « ship it » or « deploy », not to free a slot. Only Vincent typing
-`/feature-complete` starts it (the frontmatter sets `disable-model-invocation`, so the Skill tool
-refuses it anyway). When the work is done, say it is ready and stop. If a prod fix is asked for
-before the branch lands, say that it needs `/feature-complete` first and wait.
+Two triggers, and no other (Vincent, 2026-12-08):
+
+1. **Vincent types `/feature-complete`.**
+2. **Vincent asks for a deploy** (`/etm_deploy`, `/trm_deploy`, a portal's `/deploy_espace_*`, « déploie »,
+   « mets en prod ») **and what ships needs a worktree that a Claude session created for that same work**:
+   this repo's half of a feature built across repos, or the very feature being deployed. The deploying
+   session lands it with this skill (`cd` into the worktree first), then deploys, and names it in its
+   report. Vincent: « quand je te fais un deploy et que toi tu as créé des worktrees, que tu les feature
+   complete toi-même ». (2026-12-08: the espace partenaire 1.2.1 shipped its « Bon de transfert » column
+   empty, its ETM half `feat/espace-partenaire-stock-bt` left for Vincent to reopen in Herdr and land.)
+
+Never otherwise: not after a fix with no deploy asked, not on « fix it on prod » alone, not to free a
+slot, and **never a worktree carrying other work**: `git log origin/master..HEAD` and `git status` must
+show only the commits and files of the work being deployed; anything else (another feature, another
+session's uncommitted edits) → stop and ask. Work done and no deploy asked: say it is ready and stop.
 (2026-09-30: the #1242 session landed and removed its worktree unasked.)
 
 ## When to use
