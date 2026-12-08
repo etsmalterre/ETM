@@ -58,7 +58,11 @@ const s = StyleSheet.create({
   partieGap: { marginTop: 18 },
   partieTitre: { fontSize: 15, fontWeight: 900, color: colors.text, lineHeight: 1.15 },
   partieSuite: { fontSize: sizes.fontBase, color: colors.muted, lineHeight: 1.15, paddingBottom: 1 },
-  intro: { fontSize: sizes.fontSm, color: colors.muted, lineHeight: 1.4, marginBottom: 6 },
+  // The reading note: the frame's callout, cream with a gold left edge.
+  intro: { backgroundColor: colors.bgCream, borderLeftWidth: 3, borderLeftColor: colors.gold, borderLeftStyle: 'solid', borderRadius: 3, paddingVertical: 8, paddingHorizontal: 10, marginBottom: 6 },
+  introTitre: { fontSize: sizes.fontBase, fontWeight: 900, color: colors.primary, lineHeight: 1.2, marginBottom: 3 },
+  introTexte: { fontSize: sizes.fontSm, color: colors.text, lineHeight: 1.45 },
+  introFort: { fontWeight: 700 },
   groupe: { fontSize: sizes.fontSm, fontWeight: 900, color: colors.primary, letterSpacing: 0.8, lineHeight: 1.15, marginTop: 6, marginBottom: 4 },
   carte: { borderWidth: 0.75, borderColor: colors.border, borderStyle: 'solid', borderRadius: 5, padding: 8, backgroundColor: colors.white },
   carteTravail: { borderColor: colors.gold, backgroundColor: colors.bgCream, padding: 10 },
@@ -190,14 +194,17 @@ function Fiche({ b, bilan }: { b: BilanBonnetier; bilan: ReponseBilan }) {
         <Text style={s.partieSuite}>du {dateCourte(bilan.du)} au {dateCourte(bilan.au)}</Text>
       </View>
       {/* How to read it, before any figure (Vincent 2026-12-08): a trend, not a verdict. */}
-      <Text style={s.intro}>
-        Ces mesures donnent une tendance générale, pas une mesure exacte. La part du travail ne compte que quatre
-        tâches enregistrées : fins de pièce, nettoyages, défauts notés et pièces visitées. Le reste du travail d’un
-        bonnetier, comme garnir les métiers ou nettoyer l’atelier, n’y figure pas : on suppose que chacun en prend
-        sa part, ce qui n’est pas toujours le cas. Un écart de quelques points ne dit rien ; c’est la tendance sur
-        plusieurs mois qui compte. Côté pointeuse, un jour hors planning ou couvert par une absence déclarée n’est
-        pas jugé.
-      </Text>
+      <View style={s.intro} wrap={false}>
+        <Text style={s.introTitre}>Comment lire ce bilan</Text>
+        <Text style={s.introTexte}>
+          <Text style={s.introFort}>Ces mesures donnent une tendance générale, pas une mesure exacte.</Text> La part
+          du travail ne compte que quatre tâches enregistrées : fins de pièce, nettoyages, défauts notés et pièces
+          visitées. Le reste du travail d’un bonnetier, comme garnir les métiers ou nettoyer l’atelier, n’y figure pas :
+          on suppose que chacun en prend sa part, ce qui n’est pas toujours le cas.{' '}
+          <Text style={s.introFort}>Un écart de quelques points ne dit rien ; c’est la tendance sur plusieurs mois qui compte.</Text>{' '}
+          Côté pointeuse, un jour hors planning ou couvert par une absence déclarée n’est pas jugé.
+        </Text>
+      </View>
       <Text style={s.groupe}>PRODUCTION</Text>
       <Tuile b={b} i="travail" large />
       <View style={s.ligne} wrap={false}>
