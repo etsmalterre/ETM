@@ -1,4 +1,8 @@
 # Worktree merge log
+## 2026-12-08 · feat/espace-partenaire-stock-bt
+**Espace partenaire « Stock »: an écru piece names its bon de transfert (Vincent, asked by Perrine of MATEL: « les écrus sont rentrés par n° de BL dans notre ERP »).** `bonTransfert` / `bonTransfertLe` on `PieceEcrueStock`: the latest `bon_transfert` whose destination is the piece's magasin (`piece_transfert.IDpiece_ecru`). mps_dev, MATEL: 516 of 525 pieces carry one, 7 were moved there more than once, the route in 253 ms. Not for the rolls (they come back on the dyer's own BL; 13 of 1 094 ever went on a bon). Portal half: `espace-partenaire-etsmalterre` 1.3.0.
+**Verified**: api tsc; `espace-partenaire-stock.test.ts`; `stockPartenaire(9)` on mps_dev.
+
 ## 2026-12-08 · feat/espace-partenaire-stock
 **Espace partenaire « Stock »: what a sous-traitant holds of Malterre's (Vincent; ETM half of a pair, the portal half is `espace-partenaire-etsmalterre` 1.1.0–1.2.0, pushed to its master the same day).** `GET /api/site/espace/partenaires/:id/stock` (`lib/espace-partenaire-stock.ts`): écru at the partner's magasin under Tombé Métier › Stock's in-stock rule, « affectée » when on an open line of an order placed with THIS partner (`etatEcruChezSst`), else free; finished rolls not shipped at its magasin, every état (attente de décision / none read « en contrôle »). An order is named only once its bon was e-mailed, and opens only while it is in the partner's « Commandes ». Never the client line a piece is reserved to (not even that there is one), observations, storage, knitting lot/OF, prices. `LigneRow` / `libelles` exported from `espace-partenaire-commandes.ts`.
 **Verified**: api tsc; `espace-partenaire-stock.test.ts`.

@@ -23,7 +23,12 @@
 // sliding months take a finished order out — a roll validated in 2022 still names the order it came from).
 //
 // Shown: the piece's number, its article (« REF - coloris », écru or fini), weight, métrage, the day it entered
-// stock, and for a roll its dyeing lot and état. Never add (Vincent the same day: « Non » to a « réservée » mark):
+// stock, and for a roll its dyeing lot and état. An écru piece also names the bon de transfert that brought it
+// to this partner, number and date (Vincent 2026-12-08, asked by MATEL: the dyer enters écru in its own ERP by
+// that number): the LATEST bon whose destination is this magasin (`piece_transfert` → `bon_transfert`; a piece
+// can go back and forth — 7 of MATEL's 531, mps_dev that day). None for 9 of them, which reached it otherwise
+// (moved before the Transferts screen). Not for a roll: the finished rolls come back on the partner's own BL,
+// 13 of MATEL's 1 094 ever went on a bon de transfert. Never add (Vincent the same day: « Non » to a « réservée » mark):
 // the client line a piece is reserved to — not even that there is one (`IDligne_commande_client`: 813 of MATEL's
 // 1 094 rolls and 145 of its écru pieces, 2026-12-08) —, the pieces' `observations` and `observation_sst` (free
 // fields: lots, companies, customer orders), `visiteur`, `second_choix`, the knitting lot and OF of an écru piece,
@@ -54,6 +59,11 @@ export interface PieceEcrueStock {
   commande: number | null
   /** The order is in the partner's « Commandes » and its page opens. */
   commandeOuverte: boolean
+  /** The bon de transfert that brought it to this partner (its Numéro, = IDbon_transfert); null when none did.
+   *  Optional for the portal: an older API does not send it. */
+  bonTransfert: number | null
+  /** YYYY-MM-DD: that bon's date. */
+  bonTransfertLe: string | null
 }
 
 export interface RouleauFiniStock {
@@ -96,7 +106,10 @@ const metrage = (v: unknown) => (Number(v) > 0 ? round1(Number(v)) : null)
 const parEntree = <T extends { entreeLe: string | null; numero: string }>(a: T, b: T) =>
   (b.entreeLe ?? '').localeCompare(a.entreeLe ?? '') || a.numero.localeCompare(b.numero, 'fr', { numeric: true })
 
-interface EcruRow { id: number; numero: string | null; ref: number; coloris: number; poids: number; metrage: number | null; entree: string | null; ligne: number }
+interface EcruRow {
+  id: number; numero: string | null; ref: number; coloris: number; poids: number; metrage: number | null; entree: string | null; ligne: number
+  bt: number | null; bt_le: string | null
+}
 interface FiniRow { id: number; numero: string | null; lot: string | null; ref: number; coloris: number; poids: number; metrage: number | null; entree: string | null; etat: number | null; ligne: number }
 
 export async function stockPartenaire(idSousTraitant: number): Promise<StockPartenaire> {
@@ -105,8 +118,14 @@ export async function stockPartenaire(idSousTraitant: number): Promise<StockPart
     sql<EcruRow[]>`
       SELECT se.idstock_ecru AS id, trim(se.numero::text) AS numero, COALESCE(se.idref_ecru, 0) AS ref,
              COALESCE(se.idcolori_ecru, 0) AS coloris, COALESCE(se.poids, 0)::float8 AS poids, se.metrage::float8 AS metrage,
-             to_char(se.date_saisie, 'YYYY-MM-DD') AS entree, COALESCE(se.idref_commande_affectation, 0) AS ligne
+             to_char(se.date_saisie, 'YYYY-MM-DD') AS entree, COALESCE(se.idref_commande_affectation, 0) AS ligne,
+             bt.id AS bt, to_char(bt.date, 'YYYY-MM-DD') AS bt_le
       FROM stock_ecru se
+      LEFT JOIN LATERAL (
+        SELECT b.idbon_transfert AS id, b.date FROM piece_transfert pt
+        JOIN bon_transfert b ON b.idbon_transfert = pt.idbon_transfert
+        WHERE pt.idpiece_ecru = se.idstock_ecru AND b.idmagasin_destination = se.idmagasin
+        ORDER BY b.idbon_transfert DESC LIMIT 1) bt ON true
       WHERE se.idmagasin = ${idSousTraitant} AND se.idsociete = 1
         AND COALESCE(se.idligne_expedition_etm, 0) = 0
         AND NOT EXISTS (SELECT 1 FROM stock_fini sf WHERE sf.idstock_ecru = se.idstock_ecru)
@@ -160,6 +179,7 @@ export async function stockPartenaire(idSousTraitant: number): Promise<StockPart
     const piece: PieceEcrueStock = {
       id, numero: str(r.numero), article: nom(nomsEcru, id), poidsKg: round1(Number(r.poids) || 0),
       metrage: metrage(r.metrage), entreeLe: r.entree, commande: null, commandeOuverte: false,
+      bonTransfert: Number(r.bt) > 0 ? Number(r.bt) : null, bonTransfertLe: Number(r.bt) > 0 ? r.bt_le : null,
     }
     if (etat.etat_libelle === ECRU_EN_TRAITEMENT) {
       const commande = commandeVue(Number(r.ligne))
