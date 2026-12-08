@@ -13,6 +13,8 @@ import { MalterreDocument, CalendarIcon } from './MalterreDocument.js'
 import { colors, companyTrm, sizes } from './theme.js'
 import {
   INDICATEURS,
+  avecObjectif,
+  cibleDe,
   LIBELLES_INDICATEUR,
   LIBELLES_TACHE,
   TACHES,
@@ -52,13 +54,13 @@ export function moyenneEquipe(b: readonly BilanBonnetier[]): Indicateurs {
   ) as Indicateurs
 }
 
-const COURT_TACHE: Record<(typeof TACHES)[number], string> = { fins: 'Fins', nettoyages: 'Nett.', defauts: 'Déf.', visitages: 'Visites' }
+const COURT_TACHE: Record<(typeof TACHES)[number], string> = { fins: 'Fins', nettoyages: 'Nett.', defauts: 'Déf.', visitages: 'Vis.' }
 
 /** What each percentage counts, in words, for the detail column. */
 function detail(b: BilanBonnetier, i: Indicateur): string {
   switch (i) {
     case 'travail':
-      return TACHES.map((t) => `${COURT_TACHE[t]} ${b.taches[t].part === null ? '—' : Math.round(b.taches[t].part!)} %`).join(' · ')
+      return TACHES.map((t) => `${COURT_TACHE[t]} ${b.taches[t].part === null ? '—' : Math.round(b.taches[t].part!)}`).join(' · ')
     case 'pauses':
       return `${b.pauses.dansLaCible} sur ${b.pauses.jours} jours`
     case 'ponctualite':
@@ -101,8 +103,8 @@ const s = StyleSheet.create({
   right: { textAlign: 'right' },
   colLibelle: { flex: 2 },
   colPct: { flex: 0.9 },
-  colBarre: { flex: 2 },
-  colDetail: { flex: 2.4 },
+  colBarre: { flex: 1.5 },
+  colDetail: { flex: 2.2 },
   // The bar: the result against 0-150 %, a tick at the objective, a lighter tick at 100.
   barre: { height: 6, backgroundColor: colors.bgMuted, borderRadius: 3, position: 'relative', marginHorizontal: 6 },
   barreValeur: { position: 'absolute', left: 0, top: 0, height: 6, backgroundColor: '#3B7DC9', borderRadius: 3 },
@@ -149,6 +151,7 @@ function Fiche({ b, bilan, equipe }: { b: BilanBonnetier; bilan: ReponseBilan; e
           <Text style={[s.headCell, s.colLibelle]}>Indicateur</Text>
           <Text style={[s.headCell, s.colPct, s.right]}>Résultat</Text>
           <Text style={[s.headCell, s.colPct, s.right]}>Objectif</Text>
+          <Text style={[s.headCell, s.colPct, s.right]}>Écart</Text>
           <Text style={[s.headCell, s.colPct, s.right]}>Équipe</Text>
           <Text style={[s.headCell, s.colBarre]}> </Text>
           <Text style={[s.headCell, s.colDetail]}>Détail</Text>
@@ -157,9 +160,10 @@ function Fiche({ b, bilan, equipe }: { b: BilanBonnetier; bilan: ReponseBilan; e
           <View key={i} style={k % 2 ? [s.row, s.rowAlt] : s.row} wrap={false}>
             <Text style={[s.cell, s.strong, s.colLibelle]}>{LIBELLES_INDICATEUR[i]}</Text>
             <Text style={[s.cell, s.strong, s.colPct, s.right]}>{pct(b.indicateurs[i])}</Text>
+            {/* A task share is read against his part, 100 %; a time-clock rate against its objective. */}
+            <Text style={[s.cell, s.colPct, s.right]}>{pct(cibleDe(i, o))}</Text>
             <Text style={[s.cell, s.colPct, s.right]}>
-              {o[i] === null ? '—' : pct(o[i])}
-              {o[i] !== null && b.indicateurs[i] !== null ? `\n${ecart(b.indicateurs[i], o[i])}` : ''}
+              {cibleDe(i, o) !== null && b.indicateurs[i] !== null ? ecart(b.indicateurs[i], cibleDe(i, o)!) : ''}
             </Text>
             <Text style={[s.cell, s.muted, s.colPct, s.right]}>{pct(equipe[i])}</Text>
             <Barre valeur={b.indicateurs[i]} objectif={o[i]} />

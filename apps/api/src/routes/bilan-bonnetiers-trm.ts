@@ -16,7 +16,7 @@ import { renderToBuffer } from '@react-pdf/renderer'
 import { z } from 'zod'
 import { trmUserHasPermission } from '../lib/permissions-trm.js'
 import { isEffectiveAdmin } from '../lib/auth.js'
-import { INDICATEURS, objectifsAu } from '../lib/bilan-bonnetiers-trm.js'
+import { AVEC_OBJECTIF, objectifsAu } from '../lib/bilan-bonnetiers-trm.js'
 import {
   bonnetiersCandidats,
   construireBilan,
@@ -132,7 +132,7 @@ bilanBonnetiersTrmRouter.get('/reglages', async (req: Request, res: Response) =>
 const valeur = z.number().min(0).max(300).nullable()
 const corpsReglages = z
   .object({
-    objectifs: z.object(Object.fromEntries(INDICATEURS.map((i) => [i, valeur.optional()]))).strict().optional(),
+    objectifs: z.object(Object.fromEntries(AVEC_OBJECTIF.map((i) => [i, valeur.optional()]))).strict().optional(),
     exclus: z.array(z.number().int().positive()).max(200).optional(),
   })
   .strict()

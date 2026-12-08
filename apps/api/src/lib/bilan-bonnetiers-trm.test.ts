@@ -124,16 +124,21 @@ describe('objectifsAu', () => {
   it('takes the latest row dated on or before the day', () => {
     const o = objectifsAu(
       [
-        { indicateur: 'travail', valeur: 90, depuis: '2026-06-15' },
-        { indicateur: 'travail', valeur: 95, depuis: '2026-12-15' },
+        { indicateur: 'ponctualite', valeur: 90, depuis: '2026-06-15' },
+        { indicateur: 'ponctualite', valeur: 95, depuis: '2026-12-15' },
         { indicateur: 'pauses', valeur: 80, depuis: '2026-06-15' },
         { indicateur: 'pauses', valeur: null, depuis: '2026-09-01' },
       ],
       '2026-12-01',
     )
-    expect(o.travail).toBe(90)
+    expect(o.ponctualite).toBe(90)
     expect(o.pauses).toBeNull()
-    expect(o.fins).toBeNull()
+    expect(o.sans_piece_laissee).toBeNull()
+  })
+
+  it('never gives a task share an objective, even from an old row', () => {
+    const o = objectifsAu([{ indicateur: 'travail', valeur: 90, depuis: '2026-06-15' }], '2026-12-01')
+    expect(o.travail).toBeNull()
   })
 })
 

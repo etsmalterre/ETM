@@ -355,6 +355,16 @@ export function calculerBilan(
 
 // ── Objectives ───────────────────────────────────────────
 
+/** The indicators that take an objective (Vincent 2026-12-08). A task share
+ *  needs none: the shares balance out, the team's average is 100 % by
+ *  construction, so its objective is always « his part », 100 %. The time
+ *  clock's rates do not balance (everyone can be on time), so they get one. */
+export const AVEC_OBJECTIF = ['pauses', 'ponctualite', 'sans_piece_laissee'] as const satisfies readonly Indicateur[]
+export const avecObjectif = (i: Indicateur) => (AVEC_OBJECTIF as readonly Indicateur[]).includes(i)
+
+/** What a result is read against: its objective, or 100 % for a task share. */
+export const cibleDe = (i: Indicateur, objectifs: Indicateurs): number | null => (avecObjectif(i) ? objectifs[i] : 100)
+
 export interface LigneObjectif {
   indicateur: Indicateur
   /** null = no objective from that day on. */
@@ -370,6 +380,8 @@ export function objectifsAu(lignes: readonly LigneObjectif[], jour: string): Ind
   const out = Object.fromEntries(INDICATEURS.map((i) => [i, null])) as Indicateurs
   const depuis = Object.fromEntries(INDICATEURS.map((i) => [i, ''])) as Record<Indicateur, string>
   for (const l of lignes) {
+    // Rows saved before task shares lost their objective stay in the table, unread.
+    if (!avecObjectif(l.indicateur)) continue
     if (l.depuis > jour || l.depuis < depuis[l.indicateur]) continue
     out[l.indicateur] = l.valeur
     depuis[l.indicateur] = l.depuis
