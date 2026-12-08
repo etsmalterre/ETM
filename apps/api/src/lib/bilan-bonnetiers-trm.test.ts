@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { calculerBilan, moisDe, objectifsAu, presence, type Action, type JourPointe } from './bilan-bonnetiers-trm.js'
+import { calculerBilan, cibleDe, moisDe, objectifsAu, presence, type Action, type JourPointe } from './bilan-bonnetiers-trm.js'
 
 const H = 3_600_000
 const t = (h: number, m = 0) => Date.UTC(2026, 10, 2, h, m)
@@ -135,21 +135,25 @@ describe('objectifsAu', () => {
   it('takes the latest row dated on or before the day', () => {
     const o = objectifsAu(
       [
-        { indicateur: 'ponctualite', valeur: 90, depuis: '2026-06-15' },
-        { indicateur: 'ponctualite', valeur: 95, depuis: '2026-12-15' },
+        { indicateur: 'sans_piece_laissee', valeur: 90, depuis: '2026-06-15' },
+        { indicateur: 'sans_piece_laissee', valeur: 95, depuis: '2026-12-15' },
         { indicateur: 'pauses', valeur: 80, depuis: '2026-06-15' },
         { indicateur: 'pauses', valeur: null, depuis: '2026-09-01' },
       ],
       '2026-12-01',
     )
-    expect(o.ponctualite).toBe(90)
+    expect(o.sans_piece_laissee).toBe(90)
     expect(o.pauses).toBeNull()
-    expect(o.sans_piece_laissee).toBeNull()
   })
 
-  it('never gives a task share an objective, even from an old row', () => {
-    const o = objectifsAu([{ indicateur: 'travail', valeur: 90, depuis: '2026-06-15' }], '2026-12-01')
+  it('never gives a task share or punctuality an objective, even from an old row', () => {
+    const o = objectifsAu(
+      [{ indicateur: 'travail', valeur: 90, depuis: '2026-06-15' }, { indicateur: 'ponctualite', valeur: 90, depuis: '2026-06-15' }],
+      '2026-12-01',
+    )
     expect(o.travail).toBeNull()
+    expect(o.ponctualite).toBeNull()
+    expect(cibleDe('ponctualite', o)).toBe(100)
   })
 })
 

@@ -393,12 +393,13 @@ export function calculerBilan(
 
 /** The indicators that take an objective (Vincent 2026-12-08). A task share
  *  needs none: the shares balance out, the team's average is 100 % by
- *  construction, so its objective is always « his part », 100 %. The time
- *  clock's rates do not balance (everyone can be on time), so they get one. */
-export const AVEC_OBJECTIF = ['pauses', 'ponctualite', 'sans_piece_laissee'] as const satisfies readonly Indicateur[]
+ *  construction, so its objective is always « his part », 100 %. Punctuality
+ *  needs none either: being on time is the rule, 100 %, not a target to set
+ *  (same day). The pauses and the pieces left keep one. */
+export const AVEC_OBJECTIF = ['pauses', 'sans_piece_laissee'] as const satisfies readonly Indicateur[]
 export const avecObjectif = (i: Indicateur) => (AVEC_OBJECTIF as readonly Indicateur[]).includes(i)
 
-/** What a result is read against: its objective, or 100 % for a task share. */
+/** What a result is read against: its objective, or 100 % (his part, every day on time). */
 export const cibleDe = (i: Indicateur, objectifs: Indicateurs): number | null => (avecObjectif(i) ? objectifs[i] : 100)
 
 export interface LigneObjectif {
