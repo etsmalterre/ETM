@@ -20,7 +20,7 @@
 // - This screen PREPARES and PRINTS; nothing is signed here (Vincent,
 //   2026-12-04). The signed paper is filed on the person's fiche, RH ›
 //   Employés, card « Entretiens » (components/rh/EntretiensCard.tsx), reached
-//   by a participant's « Fiche »: it becomes an « Entretien » event of their
+//   from the RH › Employés menu: it becomes an « Entretien » event of their
 //   Suivi and the text of that part is then frozen. The states and « N / M
 //   signés » are read here, so that one sees who is left. The API decides
 //   every status and what is frozen.
@@ -28,7 +28,6 @@
 //   deadline here, so nothing is due (the red / amber rule of every Malterre app).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertCircle,
@@ -36,7 +35,6 @@ import {
   ChevronRight,
   ClipboardList,
   Copy,
-  IdCard,
   Info,
   Loader2,
   Lock,
@@ -61,14 +59,14 @@ import { UnsavedChangesDialog } from '@/components/shared/UnsavedChangesDialog'
 import { useUnsavedGuard } from '@/hooks/useUnsavedGuard'
 import { useAutoSelectFirst } from '@/hooks/useAutoSelectFirst'
 import { RhGate } from '@/components/rh/RhGate'
-import { memoriserEmploye, useEmployes } from '@/components/rh/EmployeList'
+import { useEmployes } from '@/components/rh/EmployeList'
 import { PointsEdition, PointsLecture } from '@/components/rh/EntretienPoints'
 import { AnnexesPartie } from '@/components/rh/EntretienAnnexes'
 import { StatutPill } from '@/components/rh/EntretiensCard'
 import { MasterTabBody, MasterTabs, useMasterTab, type MasterTab } from '@/components/shared/MasterTabs'
 import { apiFetch } from '@/lib/api'
 import { cn } from '@/lib/utils'
-import { SOCIETES_RH, etatOngletFiche, nomComplet, nomSociete, type SocieteRh } from '@/lib/rh'
+import { SOCIETES_RH, nomComplet, nomSociete, type SocieteRh } from '@/lib/rh'
 import {
   MAX_PERIODE,
   MAX_TITRE_ENTRETIEN,
@@ -125,7 +123,6 @@ type SidebarTab = 'participants' | 'informations'
 
 function RhEntretiensScreen({ societe }: { societe: SocieteRh }) {
   const queryClient = useQueryClient()
-  const navigate = useNavigate()
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [isEditing, setIsEditing] = useState(false)
@@ -285,18 +282,6 @@ function RhEntretiensScreen({ societe }: { societe: SocieteRh }) {
     onSuccess: invalidate,
   })
 
-  const ouvrirFiche = (p: ParticipantEntretien) => {
-    // The console routes this screen at /rh/:societe/entretiens and the
-    // fiches at /rh/:societe/employes, which opens on the employee remembered
-    // for that company, and on its « Entretiens » tab: that is where the
-    // signed paper is filed. The company of the address is the PERSON's: the
-    // campaign's own in every case the screens allow (a participant is added
-    // from the campaign's company), and still the right list for a fiche the
-    // API moved to the other company since.
-    memoriserEmploye(p.societe, p.idemploye)
-    navigate(`../../${p.societe}/employes`, { relative: 'path', state: etatOngletFiche('entretiens') })
-  }
-
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => (d ? { ...d, [k]: v } : d))
 
   return (
@@ -343,7 +328,6 @@ function RhEntretiensScreen({ societe }: { societe: SocieteRh }) {
             onTab={setCentreTab}
             participant={participant}
             onParticipant={allerAuParticipant}
-            onOuvrirFiche={ouvrirFiche}
           />
         }
         sidebar={selectedId !== null ? (
@@ -592,7 +576,7 @@ const CENTRE_TABS: MasterTab<CentreTab>[] = [
   { key: 'personnelles', label: 'Parties personnelles', icon: User },
 ]
 
-function DetailMain({ entretien, isLoading, hasSelection, isEditing, isDirty, draft, onDraft, saveError, tab, onTab, participant, onParticipant, onOuvrirFiche }: {
+function DetailMain({ entretien, isLoading, hasSelection, isEditing, isDirty, draft, onDraft, saveError, tab, onTab, participant, onParticipant }: {
   entretien: EntretienDetail | null
   isLoading: boolean
   hasSelection: boolean
@@ -605,7 +589,6 @@ function DetailMain({ entretien, isLoading, hasSelection, isEditing, isDirty, dr
   onTab: (t: CentreTab) => void
   participant: ParticipantEntretien | null
   onParticipant: (id: number) => void
-  onOuvrirFiche: (p: ParticipantEntretien) => void
 }) {
   if (!hasSelection) {
     return (
@@ -666,7 +649,6 @@ function DetailMain({ entretien, isLoading, hasSelection, isEditing, isDirty, dr
             points={editable ? (draft.personnels[participant.id] ?? participant.points) : participant.points}
             onPoints={(pts) => draft && onDraft('personnels', { ...draft.personnels, [participant.id]: pts })}
             onParticipant={onParticipant}
-            onOuvrirFiche={onOuvrirFiche}
           />
         )}
       </MasterTabBody>
@@ -674,7 +656,7 @@ function DetailMain({ entretien, isLoading, hasSelection, isEditing, isDirty, dr
   )
 }
 
-function ParticipantVue({ entretien, participant: p, editable, isDirty, points, onPoints, onParticipant, onOuvrirFiche }: {
+function ParticipantVue({ entretien, participant: p, editable, isDirty, points, onPoints, onParticipant }: {
   entretien: EntretienDetail
   participant: ParticipantEntretien
   editable: boolean
@@ -682,7 +664,6 @@ function ParticipantVue({ entretien, participant: p, editable, isDirty, points, 
   points: PointEntretien[]
   onPoints: (pts: PointEntretien[]) => void
   onParticipant: (id: number) => void
-  onOuvrirFiche: (p: ParticipantEntretien) => void
 }) {
   const rang = entretien.participants.findIndex((x) => x.id === p.id)
   const precedent = entretien.participants[rang - 1]
@@ -701,9 +682,6 @@ function ParticipantVue({ entretien, participant: p, editable, isDirty, points, 
             {[p.poste, `${rang + 1} / ${entretien.participants.length}`].filter(Boolean).join(' · ')}
           </p>
         </div>
-        <Button variant="ghost" size="sm" className="h-8 flex-shrink-0 text-accent hover:text-accent hover:bg-accent/10" title="Ouvrir la fiche de l’employé" onClick={() => onOuvrirFiche(p)}>
-          <IdCard className="h-3.5 w-3.5 sm:mr-1" /><span className="hidden sm:inline">Fiche</span>
-        </Button>
         <Button variant="outline" size="icon" className="h-8 w-8 flex-shrink-0" title="Participant suivant" disabled={!suivant} onClick={() => suivant && onParticipant(suivant.id)}>
           <ChevronRight className="h-4 w-4" />
         </Button>
