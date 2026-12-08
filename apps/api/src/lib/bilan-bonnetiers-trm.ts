@@ -34,9 +34,13 @@
 // this screen and the email never judge a day differently.
 //   - Pause (Vincent 2026-12-08): they all sit around 19-21 min, so the measure
 //     is the minute, not a ± 5 window that every day passes. A day counts when
-//     its pause is 20 min or less. Days with no pause clocked (0) or a pause
-//     over 45 min (a return from pause never clocked: 95-135 min on prod) are
-//     clocking slips, not pauses: listed apart « à vérifier », never averaged.
+//     its pause is 20 min or less. ONLY the Pause button counts (début and fin
+//     de pause): the gap between two lines of a day is a sortie (an arranged
+//     absence: 2 h 15 on 12/11 for Daunovan), or a slip Laetitia corrects, never
+//     a pause — the email's rule counts it as one, the bilan does not. A day
+//     with no Pause pressed is out of the average, counted apart. No 15-25 min
+//     window: a 28 min pause is the drift to see, an 8 min one a real pause;
+//     45 min is only a guard against a forgotten end of pause (never seen).
 //   - Punctuality, on days with a planning row only: late = arrival more than
 //     5 min after it, early departure = more than 10 min before its end (the
 //     email's thresholds). A day whose arrival is more than 60 min off the
@@ -65,7 +69,7 @@ export const LIBELLES_TACHE: Record<Tache, string> = {
 export const POIDS_MIN: Record<Tache, number> = { fins: 5, nettoyages: 3, defauts: 1, visitages: 5 }
 
 export const PAUSE_CIBLE_MIN = 20
-/** A pause beyond this is a missed clock-in, not a pause. */
+/** A Pause-button pause beyond this is a forgotten end of pause (guard; none on prod). */
 export const PAUSE_ABERRANTE_MIN = 45
 export const RETARD_TOLERANCE_MIN = 5
 export const DEPART_TOLERANCE_MIN = 10
@@ -119,8 +123,9 @@ export interface JourPointe {
   /** First clock-in / last clock-out, epoch ms; fin null while the day is open. */
   debut: number | null
   fin: number | null
-  /** Clocked pauses and the gaps between two lines. */
+  /** Clocked pauses and the gaps between two lines (cut out of the presence). */
   pauses: Plage[]
+  /** The Pause button alone, in minutes: what the pause figures read. */
   pauseMin: number
   /** The planning row of the day. */
   prevu: Plage | null
@@ -162,7 +167,7 @@ export interface BilanBonnetier extends Personne {
   /** All tasks weighed by POIDS_MIN, in minutes. */
   travail: { faitMin: number; duMin: number; part: number | null }
   pauses: {
-    /** Closed days with a real pause (more than 0, at most PAUSE_ABERRANTE_MIN). */
+    /** Closed days with a Pause-button pause (more than 0, at most PAUSE_ABERRANTE_MIN). */
     jours: number
     /** Of those, the days over 20 min. */
     auDela: number
@@ -170,8 +175,10 @@ export interface BilanBonnetier extends Personne {
     moyenneMin: number | null
     /** Σ of the minutes beyond 20 on those days. */
     depassementMin: number
-    /** Closed days with no pause clocked or an aberrant one, oldest first. */
-    aVerifier: { jour: string; pauseMin: number }[]
+    /** Closed days with no Pause pressed and no sortie: out of the figures, counted. */
+    sansPause: number
+    /** Those days by length: under 18, 18-20, 21-22, over 22 min (whole minutes). */
+    tranches: [number, number, number, number]
   }
   ponctualite: {
     /** Days with a planning row, closed, arrival within HORS_PLANNING_MIN. */
@@ -249,10 +256,14 @@ export function bilanPauses(fermes: readonly JourPointe[]): BilanBonnetier['paus
     auDela: reels.filter((j) => j.pauseMin > PAUSE_CIBLE_MIN).length,
     moyenneMin: reels.length ? un(total / reels.length) : null,
     depassementMin: reels.reduce((s, j) => s + Math.max(0, j.pauseMin - PAUSE_CIBLE_MIN), 0),
-    aVerifier: fermes
-      .filter((j) => !estPauseReelle(j.pauseMin))
-      .map((j) => ({ jour: j.jour, pauseMin: Math.round(j.pauseMin) }))
-      .sort((a, b) => a.jour.localeCompare(b.jour)),
+    // A day with a sortie between two lines and no Pause pressed is an
+    // arrangement (Vincent 2026-12-08): ignored, not « sans pause ».
+    sansPause: fermes.filter((j) => j.pauseMin === 0 && j.pauses.length === 0).length,
+    tranches: reels.reduce<[number, number, number, number]>((t, j) => {
+      const m = Math.round(j.pauseMin)
+      t[m < 18 ? 0 : m <= 20 ? 1 : m <= 22 ? 2 : 3]++
+      return t
+    }, [0, 0, 0, 0]),
   }
 }
 

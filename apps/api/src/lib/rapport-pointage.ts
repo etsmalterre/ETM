@@ -92,6 +92,9 @@ export interface LigneRapport {
   /** Pauses shown in the report, in order: clocked ones, plus for a shift worker the gaps between lines. */
   pauses: Plage[]
   pauseMin: number
+  /** The Pause button alone (début and fin de pause), without the gaps
+   *  between two lines: what the bonnetiers' bilan measures. */
+  pauseBoutonMin: number
   /** Day hours only: the gaps between two lines of the day, i.e. the lunch
    *  clocked out and back in. Shown apart from the pauses and never counted
    *  in `pauseMin` (it is not paid time off the machine, it is time off work). */
@@ -161,6 +164,7 @@ export function analyserJournee(
       if (pd !== null && pf !== null && pf > pd) pauses.push({ debut: pd, fin: pf })
     }
   }
+  const pauseBoutonMin = pauses.reduce((t, p) => t + dureeMin(p), 0)
   // Between two lines: a forgotten clock-out, or a pause (shift worker) / the lunch (day hours).
   const repas: Plage[] = []
   for (let i = 0; i < tri.length - 1; i++) {
@@ -236,7 +240,7 @@ export function analyserJournee(
 
   const repasMin = repas.reduce((t, p) => t + dureeMin(p), 0)
   const enPosteMin = debut !== null && fin !== null ? Math.max(0, Math.round((fin - debut) / MIN) - pauseMin - repasMin) : null
-  return { salarie, regime, prevu, debut, fin, pauses, pauseMin, repas, repasMin, enPosteMin, alertes, rouge }
+  return { salarie, regime, prevu, debut, fin, pauses, pauseMin, pauseBoutonMin, repas, repasMin, enPosteMin, alertes, rouge }
 }
 
 /** Order of the report: by first clock-in, never-clocked (planned) salariés last. */

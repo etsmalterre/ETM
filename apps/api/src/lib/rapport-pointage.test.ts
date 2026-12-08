@@ -64,6 +64,8 @@ describe('shift worker (in the planning)', () => {
     const r = analyserJournee(sal('A'), [ligne(sec(5, 0), sec(9, 0)), ligne(sec(9, 25), sec(12, 0))], prevu, heure)
     expect(r.pauses).toEqual([{ debut: ms(9, 0), fin: ms(9, 25) }])
     expect(r.rouge.pause).toBe(true)
+    // The bonnetiers' bilan reads the Pause button alone: a gap is not one.
+    expect(r.pauseBoutonMin).toBe(0)
   })
 
   it('an open shift is « fin de poste non pointée » (Daunovan, 21/09)', () => {

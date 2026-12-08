@@ -100,7 +100,7 @@ export async function chargerDonnees(du: string, au: string): Promise<Donnees> {
   const jours: JourPointe[] = journees.flatMap((j) =>
     j.lignes.flatMap((l) => {
       const idBonnetier = idMps.get(l.salarie.id)
-      return idBonnetier ? [{ idBonnetier, jour: j.jour, debut: l.debut, fin: l.fin, pauses: l.pauses, pauseMin: l.pauseMin, prevu: l.prevu }] : []
+      return idBonnetier ? [{ idBonnetier, jour: j.jour, debut: l.debut, fin: l.fin, pauses: l.pauses, pauseMin: l.pauseBoutonMin, prevu: l.prevu }] : []
     }),
   )
   const tache = (e: string): Action['tache'] => (e === 'Fin du tricotage' ? 'fins' : e === 'Nettoyage' ? 'nettoyages' : 'visitages')
@@ -145,7 +145,7 @@ export interface MoisBilan {
   mois: string
   du: string
   au: string
-  /** `pauseMin`: his average pause that month (real pauses only), for the minutes curve. */
+  /** `pauseMin`: his average pause that month (Pause button only), for the minutes curve. */
   bonnetiers: { id: number; indicateurs: Indicateurs; pauseMin: number | null }[]
 }
 

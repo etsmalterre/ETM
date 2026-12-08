@@ -73,7 +73,7 @@ describe('part prise', () => {
 })
 
 describe('pointeuse', () => {
-  it('pauses: the minute counts, a missed clock-in is set apart, never averaged', () => {
+  it('pauses: the minute counts, a day without Pause pressed is set apart, never averaged', () => {
     const js = [19, 21, 0, 20, 129, 23].map((p, k) => ({ ...jour(1, t(5) + k * 24 * H, t(12) + k * 24 * H), jour: `2026110${k + 1}`, pauseMin: p }))
     const p = calculerBilan([A], js, [], []).bonnetiers[0]
     expect(p.pauses).toEqual({
@@ -81,8 +81,12 @@ describe('pointeuse', () => {
       auDela: 2,
       moyenneMin: 20.8,
       depassementMin: 4,
-      aVerifier: [{ jour: '20261103', pauseMin: 0 }, { jour: '20261105', pauseMin: 129 }],
+      sansPause: 1,
+      tranches: [0, 2, 1, 1],
     })
+    // A sortie between two lines (an arrangement) with no Pause pressed: ignored.
+    const sortie = { ...jour(1, t(5), t(12)), pauseMin: 0, pauses: [{ debut: t(7), fin: t(9) }] }
+    expect(calculerBilan([A], [sortie], [], []).bonnetiers[0].pauses.sansPause).toBe(0)
     // 20 min or less on 2 real days of 4.
     expect(p.indicateurs.pauses).toBe(50)
   })
