@@ -7,6 +7,8 @@
 //      clock in blue (blue is the time clock's alone);
 //   2. « Évolution mois par mois »: one small curve per measure over the
 //      period, its rule as a dashed line, short months (August) greyed.
+// A day-hours salarié (Nicolas, Mickaël, Olivier) gets his punctuality only:
+// FicheJournee.
 // Each figure against its rule (100 % of his part, 20 min of pause, every
 // day on time). No team average and no set objective: a bonnetier is read
 // against the rules, not against the others. No red, no amber: these are
@@ -25,11 +27,12 @@ import {
   type BilanBonnetier,
   type Indicateur,
 } from '../bilan-bonnetiers-trm.js'
-import type { ReponseBilan } from '../bilan-bonnetiers-trm-charge.js'
+import type { JourneeBilan, ReponseBilan } from '../bilan-bonnetiers-trm-charge.js'
 
 export interface BilanBonnetierPdfData {
   bilan: ReponseBilan
-  /** The bonnetiers to print, one page each. */
+  /** The bonnetiers to print, one page each; a day-hours salarié's id
+   *  (`bilan.journee`) prints his punctuality sheet. */
   ids: number[]
   /** Long-form print date, e.g. « 8 Décembre 2026 ». */
   printedDate: string
@@ -130,14 +133,21 @@ const BAS = 12
 /** One measure month by month: his line in its colour, the rule dashed,
  *  a short month (fewer than 10 worked days: August) shaded grey. */
 function Graphe({ b, i, bilan, large }: { b: BilanBonnetier; i: Indicateur; bilan: ReponseBilan; large?: boolean }) {
-  const LARGEUR_GRAPHE = large ? 495 : 236
-  const HAUTEUR_GRAPHE = large ? 130 : 78
   const pause = i === 'pauses'
-  const regle = pause ? 20 : 100
   const vals = bilan.mois.map((m) => {
     const x = m.bonnetiers.find((y) => y.id === b.id)
     return pause ? (x?.pauseMin ?? null) : (x?.indicateurs[i] ?? null)
   })
+  const valeur = pause ? minutes(b.pauses.moyenneMin) : pct(b.indicateurs[i])
+  return <GrapheMois i={i} bilan={bilan} vals={vals} valeur={valeur} large={large} />
+}
+
+/** The curve itself: `vals` one per month of `bilan.mois`, `valeur` the period's figure. */
+function GrapheMois({ i, bilan, vals, valeur, large }: { i: Indicateur; bilan: ReponseBilan; vals: (number | null)[]; valeur: string; large?: boolean }) {
+  const LARGEUR_GRAPHE = large ? 495 : 236
+  const HAUTEUR_GRAPHE = large ? 130 : 78
+  const pause = i === 'pauses'
+  const regle = pause ? 20 : 100
   const nums = [...vals.filter((v): v is number => v !== null), regle]
   const pasY = pause ? 2 : 20
   const lo = Math.floor(Math.min(...nums) / pasY) * pasY
@@ -156,7 +166,6 @@ function Graphe({ b, i, bilan, large }: { b: BilanBonnetier; i: Indicateur; bila
   if (cur.length) traits.push(cur.join(' '))
   const etiquette = (v: number) => (pause ? `${v} min` : `${v} %`)
   const ticks = [lo, regle, hi].filter((t, k, a) => a.indexOf(t) === k)
-  const valeur = pause ? minutes(b.pauses.moyenneMin) : pct(b.indicateurs[i])
   return (
     <View style={[s.graphe, large ? { width: '100%' } : {}]} wrap={false}>
       <View style={[s.grapheTitre, { justifyContent: 'space-between' }]}>
@@ -185,8 +194,59 @@ function Graphe({ b, i, bilan, large }: { b: BilanBonnetier; i: Indicateur; bila
   )
 }
 
-function Fiche({ b, bilan }: { b: BilanBonnetier; bilan: ReponseBilan }) {
+function MentionCourts({ bilan }: { bilan: ReponseBilan }) {
   const courts = bilan.mois.filter((m) => m.court)
+  if (!courts.length) return null
+  return (
+    <Text style={s.mention}>
+      En gris : {courts.map((m) => `${moisCourt(m.mois)} (${m.joursAtelier} jour${m.joursAtelier > 1 ? 's' : ''} travaillé${m.joursAtelier > 1 ? 's' : ''})`).join(', ')}, mois trop court pour être jugé : chiffres à lire avec prudence. Pointillés : la règle.
+    </Text>
+  )
+}
+
+/** A day-hours salarié (Nicolas, Mickaël, Olivier; Vincent 2026-12-08): his
+ *  days on time only, against his fixed schedule, and their curve month by
+ *  month. No task share, no pause (they have the lunch break, checked by the
+ *  morning report). */
+function FicheJournee({ j, bilan }: { j: JourneeBilan; bilan: ReponseBilan }) {
+  const vals = bilan.mois.map((m) => m.journee.find((x) => x.id === j.id)?.ponctualite ?? null)
+  return (
+    <>
+      <View style={s.partie}>
+        <Text style={s.partieTitre}>Le bilan de {j.prenom} {j.nom}</Text>
+        <Text style={s.partieSuite}>du {dateCourte(bilan.du)} au {dateCourte(bilan.au)}</Text>
+      </View>
+      <View style={s.intro} wrap={false}>
+        <Text style={s.introTitre}>Comment lire ce bilan</Text>
+        <Text style={s.introTexte}>
+          Les jours à l’heure, jugés contre son horaire de journée ({j.horaire}) avec la règle du rapport de pointage du
+          matin : pas plus de 5 min de retard à l’arrivée, pas de départ plus de 5 min avant la fin. Une demi-journée
+          ou un jour couvert par une absence déclarée n’est pas jugé.{' '}
+          <Text style={s.introFort}>Un écart de quelques points ne dit rien ; c’est la tendance sur plusieurs mois qui compte.</Text>
+        </Text>
+      </View>
+      <Text style={s.groupe}>POINTEUSE</Text>
+      <View style={[s.carte, s.carteTravail]} wrap={false}>
+        <View style={s.enTete}>
+          <Text style={s.nom}>{libelle('ponctualite')}</Text>
+          <Text style={s.grand}>{pct(j.aLHeure)}</Text>
+        </View>
+        <Barre valeur={j.aLHeure} lo={0} hi={100} repere={100} couleur={COULEUR_POINTEUSE} h={9} />
+      </View>
+      {bilan.mois.length > 1 && (
+        <>
+          <View style={[s.partie, s.partieGap]} minPresenceAhead={200}>
+            <Text style={s.partieTitre}>Évolution mois par mois</Text>
+          </View>
+          <GrapheMois i="ponctualite" bilan={bilan} vals={vals} valeur={pct(j.aLHeure)} large />
+          <MentionCourts bilan={bilan} />
+        </>
+      )}
+    </>
+  )
+}
+
+function Fiche({ b, bilan }: { b: BilanBonnetier; bilan: ReponseBilan }) {
   return (
     <>
       <View style={s.partie}>
@@ -237,11 +297,7 @@ function Fiche({ b, bilan }: { b: BilanBonnetier; bilan: ReponseBilan }) {
             <Graphe b={b} i="pauses" bilan={bilan} />
             <Graphe b={b} i="ponctualite" bilan={bilan} />
           </View>
-          {courts.length > 0 && (
-            <Text style={s.mention}>
-              En gris : {courts.map((m) => `${moisCourt(m.mois)} (${m.joursAtelier} jour${m.joursAtelier > 1 ? 's' : ''} travaillé${m.joursAtelier > 1 ? 's' : ''})`).join(', ')}, mois trop court pour être jugé : chiffres à lire avec prudence. Pointillés : la règle.
-            </Text>
-          )}
+          <MentionCourts bilan={bilan} />
         </>
       )}
 
@@ -254,9 +310,14 @@ function Fiche({ b, bilan }: { b: BilanBonnetier; bilan: ReponseBilan }) {
 
 export function BilanBonnetierPdf({ data }: { data: BilanBonnetierPdfData }) {
   const { bilan, ids } = data
-  const fiches = ids.map((id) => bilan.bonnetiers.find((b) => b.id === id)).filter((b): b is BilanBonnetier => !!b)
+  const fiches = ids.flatMap((id) => {
+    const b = bilan.bonnetiers.find((x) => x.id === id)
+    if (b) return [{ p: b as { id: number; prenom: string; nom: string }, el: <Fiche key={id} b={b} bilan={bilan} /> }]
+    const j = bilan.journee.find((x) => x.id === id)
+    return j ? [{ p: j, el: <FicheJournee key={id} j={j} bilan={bilan} /> }] : []
+  })
   const [premier, ...autres] = fiches
-  const reference = fiches.length === 1 ? `${premier.prenom} ${premier.nom}`.trim() : `${fiches.length} bonnetiers`
+  const reference = fiches.length === 1 ? `${premier.p.prenom} ${premier.p.nom}`.trim() : `${fiches.length} bonnetiers`
   return (
     <MalterreDocument
       documentType="Bilan bonnetier"
@@ -264,9 +325,9 @@ export function BilanBonnetierPdf({ data }: { data: BilanBonnetierPdfData }) {
       documentDate={data.printedDate}
       title={`Bilan bonnetier — ${reference}`}
       issuer={companyTrm}
-      extraPages={autres.map((b) => <Fiche key={b.id} b={b} bilan={bilan} />)}
+      extraPages={autres.map((f) => f.el)}
     >
-      {premier ? <Fiche b={premier} bilan={bilan} /> : <Text>Aucun bonnetier.</Text>}
+      {premier ? premier.el : <Text>Aucun bonnetier.</Text>}
     </MalterreDocument>
   )
 }

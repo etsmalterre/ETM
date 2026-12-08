@@ -7,7 +7,8 @@
 // figures.
 //
 //   GET /?du=YYYY-MM-DD&au=YYYY-MM-DD   the bilan of the period, months included
-//   GET /pdf?du&au&b=<id>[,<id>…]       the printed sheets, one page each
+//   GET /pdf?du&au&b=<id>[,<id>…]       the printed sheets, one page each (a day-hours
+//                                        salarié: punctuality only)
 //   GET /reglages                        objectives in force + their history + the bonnetiers followed
 //   PUT /reglages                        { objectifs?, exclus? }
 import { Router, type Request, type Response, type Router as RouterType } from 'express'
@@ -91,7 +92,10 @@ bilanBonnetiersTrmRouter.get('/pdf', async (req: Request, res: Response) => {
       .split(',')
       .map(Number)
       .filter((n) => Number.isInteger(n) && n > 0)
-    const ids = voulus.length ? voulus.filter((id) => bilan.bonnetiers.some((b) => b.id === id)) : bilan.bonnetiers.map((b) => b.id)
+    // A day-hours salarié (Nicolas, Mickaël, Olivier) prints too, on punctuality
+    // only (Vincent 2026-12-08); « all » stays the bonnetiers.
+    const connu = (id: number) => bilan.bonnetiers.some((b) => b.id === id) || bilan.journee.some((j) => j.id === id)
+    const ids = voulus.length ? voulus.filter(connu) : bilan.bonnetiers.map((b) => b.id)
     if (!ids.length) {
       res.status(404).json({ error: 'aucun bonnetier sur cette période' })
       return
@@ -100,7 +104,7 @@ bilanBonnetiersTrmRouter.get('/pdf', async (req: Request, res: Response) => {
     const buffer = await renderToBuffer(
       React.createElement(BilanBonnetierPdf, { data }) as unknown as React.ReactElement<import('@react-pdf/renderer').DocumentProps>,
     )
-    const nom = ids.length === 1 ? bilan.bonnetiers.find((b) => b.id === ids[0])!.prenom.toLowerCase() : 'equipe'
+    const nom = ids.length === 1 ? [...bilan.bonnetiers, ...bilan.journee].find((b) => b.id === ids[0])!.prenom.toLowerCase() : 'equipe'
     res.setHeader('Content-Type', 'application/pdf')
     res.setHeader('Content-Disposition', `inline; filename="bilan-${encodeURIComponent(nom)}-${p.du}-${p.au}.pdf"`)
     // The web origin embeds it (mps_designer § 21).
