@@ -227,10 +227,7 @@ function Fiche({ b, bilan }: { b: BilanBonnetier; bilan: ReponseBilan }) {
       )}
 
       <Text style={s.mention}>
-        Part du travail : 100 % = sa part des tâches de l’atelier, au prorata des bonnetiers pointés au moment de chaque tâche
-        (pauses déduites) ; une fin de pièce ou une visite pèse 5, un nettoyage 3, un défaut noté 1. Pause : moyenne
-        par jour, pauses pointées au bouton seulement ; une sortie entre deux pointages ne compte pas. Jours à l’heure : arrivée au plus 5 min après le planning et départ
-        au plus 5 min avant ; un jour à plus d’une heure du planning n’est pas jugé.
+        Part du travail : 100 % = sa part des tâches de l’atelier, au prorata des bonnetiers pointés au moment de chaque tâche (pauses déduites).
       </Text>
     </>
   )
