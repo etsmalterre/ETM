@@ -202,7 +202,7 @@ function Fiche({ b, bilan }: { b: BilanBonnetier; bilan: ReponseBilan }) {
           visitées. Le reste du travail d’un bonnetier, comme garnir les métiers ou nettoyer l’atelier, n’y figure pas :
           on suppose que chacun en prend sa part, ce qui n’est pas toujours le cas.{' '}
           <Text style={s.introFort}>Un écart de quelques points ne dit rien ; c’est la tendance sur plusieurs mois qui compte.</Text>{' '}
-          Côté pointeuse, un jour hors planning ou couvert par une absence déclarée n’est pas jugé.
+          Côté pointeuse, un jour travaillé sur d’autres horaires que ceux du planning (échange d’équipe…) ou couvert par une absence déclarée n’est pas jugé.
         </Text>
       </View>
       <Text style={s.groupe}>PRODUCTION</Text>
