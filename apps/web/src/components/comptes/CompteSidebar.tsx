@@ -363,7 +363,7 @@ function CompteTab({ compte }: { compte: Compte }) {
               label={a === 'admin' ? 'Console Administration' : `${APP_NAMES[a]} (${a.toUpperCase()})`}
               detail={a === 'admin'
                 ? (compte.apps.includes(a)
-                  ? 'Membre : Agents IA, Automates, Outils, et RH ou Utilisateurs selon ses droits.'
+                  ? 'Membre : les sections cochées dans Écrans › Console Administration.'
                   : 'Pas d’accès à la console.')
                 : compte.apps.includes(a)
                   ? (a === app ? 'Membre — cette application.' : 'Membre.')

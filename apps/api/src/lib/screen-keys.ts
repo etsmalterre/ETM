@@ -169,24 +169,11 @@ export const SCREEN_MENUS: readonly MenuDef[] = [
     label: 'Réseau',
     screens: [{ href: '/reseau/entreprises', label: 'Entreprises' }],
   },
-  // RH — HR data (birthdays, photos, suivi). In the Console Administration
-  // since 2026-10-27 (`console: true`: not a menu of the ERP's navigation),
-  // granted person by person (seed: false), and here too the curtain is the
-  // lock: every /rh route checks this grant (peutOuvrirRh, lib/rh-acces.ts)
-  // after the console membership and before the personal code.
-  // Agents IA and Paramètres left this axis for the console the same day:
-  // entering the console (membership 'admin') is their right now, so their
-  // old keys (screen_agents_ia, screen_settings…) are no longer storable.
-  {
-    id: 'rh',
-    href: '/rh',
-    label: 'RH',
-    screens: [
-      { href: '/rh/employes', label: 'Employés' },
-    ],
-    seed: false,
-    console: true,
-  },
+  // RH was here from 2026-10-27 (`console: true`, the grant `screen_rh`) until
+  // the console got its own rights on 2026-12-09 (lib/console-droits.ts,
+  // migration 0110): it is RH › Employés and RH › Entretiens of each company
+  // there, and `screen_rh` is no longer storable. Agents IA and Paramètres
+  // left this axis for the console on 2026-10-27.
 ] as const
 
 /** '/sous-traitants/commandes' → 'sous_traitants_commandes' */

@@ -11,10 +11,14 @@
 import type { NextFunction, Request, RequestHandler, Response } from 'express'
 import { isEffectiveAdmin } from './auth.js'
 import { estMembreConsole } from './utilisateur-apps.js'
+import { droitsConsole, type EntiteConsole, type SectionConsole } from './console-droits.js'
 
 /** 401 without a session, 404 for a non-member (the console does not exist
- *  for them, like RH). `sauf`: paths of the router left open. */
-export function exigerConsole(sauf?: RegExp): RequestHandler {
+ *  for them, like RH). `sauf`: paths of the router left open. `section`: the
+ *  entity and the sections the router serves (Vincent 2026-12-09,
+ *  lib/console-droits.ts): one of them opened, or 404. Automates and Tâches
+ *  planifiées share a router, so either opens it. */
+export function exigerConsole(sauf?: RegExp, section?: readonly [EntiteConsole, ...SectionConsole[]]): RequestHandler {
   return async (req: Request, res: Response, next: NextFunction) => {
     if (sauf?.test(req.path)) { next(); return }
     if (req.userId === undefined) {
@@ -22,7 +26,13 @@ export function exigerConsole(sauf?: RegExp): RequestHandler {
       return
     }
     try {
-      if (await estMembreConsole(req.userId, isEffectiveAdmin(req))) { next(); return }
+      const admin = isEffectiveAdmin(req)
+      if (await estMembreConsole(req.userId, admin)) {
+        if (!section) { next(); return }
+        const [entite, ...sections] = section
+        const ouvre = await droitsConsole(req.userId, admin)
+        if (sections.some((s) => ouvre(entite, s))) { next(); return }
+      }
       res.status(404).json({ error: 'not found' })
     } catch (err) {
       next(err)

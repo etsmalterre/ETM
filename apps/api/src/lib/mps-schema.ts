@@ -3121,6 +3121,41 @@ ${grantApi('USAGE, SELECT', 'SEQUENCE push_abonnement_id_seq')}
 ${grantApi('SELECT, INSERT', 'push_notifie')}
 `,
   },
+  {
+    // The Console Administration's own rights (Vincent 2026-12-09,
+    // lib/console-droits.ts): until now membership opened every section and
+    // RH was one grant of ETM's store (`screen_rh`) for both companies. The
+    // console now stores, under app = 'admin', which entity a member may open
+    // (`screen_console_<entity>`) and which of its sections are hidden
+    // (`hide_console_<entity>_<section>`). Nobody loses anything: every
+    // member who is not an administrator gets the three entities, and RH
+    // (both screens, both companies) hidden unless they held ETM's RH grant
+    // with Employés visible.
+    name: '0110_console_droits',
+    sql: `
+ALTER TABLE permission
+  DROP CONSTRAINT permission_app_check,
+  ADD CONSTRAINT permission_app_check CHECK (app IN ('etm', 'trm', 'expe', 'admin'));
+
+WITH membres AS (
+  SELECT m.idutilisateur,
+         EXISTS (SELECT 1 FROM permission p WHERE p.idutilisateur = m.idutilisateur AND p.app = 'etm' AND p.cle = 'screen_rh')
+           AND NOT EXISTS (SELECT 1 FROM permission p WHERE p.idutilisateur = m.idutilisateur AND p.app = 'etm' AND p.cle = 'hide_rh_employes')
+           AS rh
+  FROM utilisateur_app m JOIN utilisateur u ON u.idutilisateur = m.idutilisateur
+  WHERE m.app = 'admin' AND NOT u.est_admin
+)
+INSERT INTO permission (idutilisateur, app, cle)
+SELECT idutilisateur, 'admin', cle FROM membres,
+  unnest(ARRAY['screen_console_etm', 'screen_console_trm', 'screen_console_expe']) AS cle
+UNION ALL
+SELECT idutilisateur, 'admin', cle FROM membres,
+  unnest(ARRAY['hide_console_etm_rh_employes', 'hide_console_etm_rh_entretiens',
+               'hide_console_trm_rh_employes', 'hide_console_trm_rh_entretiens']) AS cle
+WHERE NOT rh
+ON CONFLICT DO NOTHING;
+`,
+  },
 ]
 
 export interface MigrationStatus {

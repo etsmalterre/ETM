@@ -1,7 +1,11 @@
 // RH menu (Console Administration): employees and their workload.
 //
 // Mounted behind the console membership (index.ts). Every route but /acces
-// goes through requireRh() (lib/rh-acces.ts): 404 without the Écrans grant.
+// goes through requireRh() (lib/rh-acces.ts): 404 without a RH screen of the
+// console's rights. Then each route its company's (Vincent 2026-12-09): a
+// fiche and everything under it needs RH › Employés of the fiche's company
+// (its Entretiens tab, RH › Entretiens too), a campaign RH › Entretiens of its
+// company (rh-entretiens.ts); the list holds the companies opened.
 // The data lives in PostgreSQL `rh` (lib/rh-store.ts).
 //
 //   GET    /api/rh/acces                         — anyone: may I?
@@ -38,13 +42,15 @@
 import { Router, type Request, type Response, type NextFunction, type Router as RouterType } from 'express'
 import multer from 'multer'
 import { z } from 'zod'
-import { requireRh, personneRhAutorisee } from '../lib/rh-acces.js'
+import { requireRh, personneRhAutorisee, rhOuvre, ecransRh, refuseRh } from '../lib/rh-acces.js'
+import { isEffectiveAdmin } from '../lib/auth.js'
 import {
   RhIndisponible,
   rhConfigure,
   journaliser,
   listerEmployes,
   lireEmploye,
+  societeEmploye,
   creerEmploye,
   modifierEmploye,
   supprimerEmploye,
@@ -146,16 +152,33 @@ rhRouter.get('/acces', h(async (req, res) => {
     res.json({ autorise: false })
     return
   }
-  res.json({ autorise: true, personne: personne.label, configure: rhConfigure() })
+  const ouvre = await rhOuvre(req.userId, isEffectiveAdmin(req))
+  res.json({ autorise: true, personne: personne.label, configure: rhConfigure(), ecrans: ecransRh(ouvre) })
 }))
 
-// Everything below needs the RH grant.
+// Everything below needs a RH screen.
 rhRouter.use(requireRh())
+
+// A fiche and everything under it: RH › Employés of its company, and for its
+// Entretiens tab RH › Entretiens too. An unknown fiche answers 404 as before.
+rhRouter.use('/employes/:id', (req: Request, res: Response, next: NextFunction) => {
+  const id = Number(req.params.id)
+  if (!Number.isInteger(id) || id <= 0) { next(); return }
+  societeEmploye(id).then((societe) => {
+    if (!societe) { next(); return }
+    if (refuseRh(req, res, societe, 'employes')) return
+    if (/^\/entretiens(\/|$)/.test(req.path) && refuseRh(req, res, societe, 'entretiens')) return
+    next()
+  }).catch(next)
+})
 
 // ── Employees ────────────────────────────────────────────
 
-rhRouter.get('/employes', h(async (_req, res) => {
-  res.json(await listerEmployes())
+// The companies opened only: Employés, or Entretiens (its participants are
+// picked in this list).
+rhRouter.get('/employes', h(async (req, res) => {
+  const ouvre = req.rhOuvre!
+  res.json((await listerEmployes()).filter((e) => ouvre(e.societe, 'employes') || ouvre(e.societe, 'entretiens')))
 }))
 
 rhRouter.get('/employes/:id', h(async (req, res) => {
@@ -184,6 +207,7 @@ rhRouter.post('/employes', h(async (req, res) => {
     res.status(400).json({ error: 'Validation failed', issues: parsed.error.issues })
     return
   }
+  if (refuseRh(req, res, parsed.data.societe, 'employes')) return
   const id = await creerEmploye(parsed.data.prenom, parsed.data.nom, parsed.data.societe, req.personneRh!.cle)
   await journaliser(req.personneRh!.cle, 'creation_employe', String(id))
   res.status(201).json({ id })
@@ -253,6 +277,8 @@ rhRouter.put('/employes/:id', h(async (req, res) => {
     res.status(404).json({ error: 'Not found' })
     return
   }
+  // Moved to the other company: it must be open too.
+  if (parsed.data.societe && refuseRh(req, res, parsed.data.societe, 'employes')) return
   const depart = parsed.data.dateDepart === undefined ? actuel.dateDepart : parsed.data.dateDepart
   if (refusDepart(parsed.data.dateEmbauche, depart)) {
     refuserDepart(res)

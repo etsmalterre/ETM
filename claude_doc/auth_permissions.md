@@ -168,16 +168,27 @@ each section keeps its app's rights.
   Membership unknown (0004 missing) = the admin only.
 - **Rules** (`lib/types-compte.ts refusAppsDuType`): `admin` alone is not enough (a person
   belongs to a company), a `poste` never enters, an `appareils` account holds nothing.
-- **Inside**: Utilisateurs = the effective admin; RH = `screen_rh` (ETM store, still on the
-  Écrans axis as a `console: true` menu of `screen-keys.ts`, drawn in the console's Écrans
-  tab; its code RH was removed 2026-10-27; one grant for its ETM and TRM tabs, which only
-  pick whose employees are listed, 2026-12-03); Agents IA / Automates / Outils = membership alone (decision
-  2026-10-27: their old grants `screen_agents_ia`, `screen_settings` are no longer storable
-  and are dropped at the next save of a user's keys); writes = each company's action keys,
-  the TRM sections reading TRM's store (`PermissionsProvider path="/permissions-trm"`).
-- **Utilisateurs per company** (`/utilisateurs/etm|trm`): the shared screen, its Écrans tree
-  from `GET /permissions[-trm]/screens` (the console cannot import TRM's navigation) —
-  the API manifests must therefore list every ERP screen (`check-screen-access[-trm].ts`).
+- **Inside** (Vincent 2026-12-09, `lib/console-droits.ts`, migration `0110_console_droits`):
+  the console has **its own store** (`permission.app = 'admin'`), on the ERPs' two-axis
+  model: an **entity** is a menu grant (`screen_console_etm|trm|expe`), each of its
+  **sections** a hide inside it (`hide_console_trm_rh_entretiens`); RH is two screens,
+  Employés and Entretiens, per company. Unlike an ERP's screen keys they are a **security
+  boundary**: `exigerConsole(sauf, [entity, ...sections])` on every console router, and RH
+  per company (`lib/rh-acces.ts`: the router needs one RH screen, a fiche and its subtree
+  Employés of its company, its Entretiens tab and every campaign Entretiens of theirs).
+  Drawn in the console's Utilisateurs › Écrans, sub-tab « Console Administration »
+  (`/permissions-admin`, no action key, so absent from Permissions). The effective admin
+  passes; Utilisateurs is theirs alone, with no key. Writes stay each company's action
+  keys, the TRM sections reading TRM's store (`PermissionsProvider path="/permissions-trm"`).
+  History: until then membership opened every section and RH was ETM's `screen_rh`
+  (a `console: true` menu of `screen-keys.ts`) for both companies, Entretiens without a
+  key; the migration kept every member's access as it was.
+- **Utilisateurs, one screen for every app** (Vincent 2026-12-09, `/utilisateurs`, no
+  entity): `SettingsUtilisateurs` with `droitsParApp`, the list holding every account once,
+  Écrans and Permissions showing one of the person's apps (sub-tabs), the console's own
+  among them. Each Écrans tree comes from `GET /permissions[-trm|-expe|-admin]/screens`
+  (the console cannot import TRM's navigation): the API manifests must therefore list
+  every ERP screen (`check-screen-access[-trm].ts`).
 - The ERPs' profile menu shows « Administration » to members (`useAccountMenu`).
 
 ## Dev login — « dev · Se connecter comme Vincent » (2026-09-30)

@@ -8,6 +8,9 @@ export interface RhAcces {
   autorise: boolean
   personne?: string
   configure?: boolean
+  /** Each company's two screens, as the console's rights open them (Vincent
+   *  2026-12-09, API lib/console-droits.ts). Absent from an older API. */
+  ecrans?: Record<'etm' | 'trm', { employes: boolean; entretiens: boolean }>
 }
 
 export const RH_ACCES_KEY = ['rh', 'acces'] as const

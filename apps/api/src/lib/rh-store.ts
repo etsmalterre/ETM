@@ -467,6 +467,14 @@ export async function listerEmployes(): Promise<Employe[]> {
   return rows.map((r) => versEmploye(r, aujourdhui))
 }
 
+/** The company of a fiche, or null when there is none: the RH lock reads it
+ *  on every route under /employes/:id (lib/rh-acces.ts). */
+export async function societeEmploye(id: number): Promise<SocieteRh | null> {
+  const s = await conn()
+  const [r] = await s<{ societe: SocieteRh }[]>`SELECT societe FROM employe WHERE id = ${id}`
+  return r?.societe ?? null
+}
+
 export async function lireEmploye(id: number): Promise<Employe | null> {
   const s = await conn()
   const aujourdhui = aujourdhuiParis()

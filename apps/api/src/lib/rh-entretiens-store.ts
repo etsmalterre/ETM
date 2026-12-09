@@ -220,6 +220,13 @@ export async function listerEntretiensEmploye(idemploye: number): Promise<Entret
 
 /** A campaign with its general part and its participants, each with their
  *  personal part and where both parts stand. `aujourdhui`: YYYY-MM-DD, Paris. */
+/** The company of a campaign, or null when there is none (the RH lock). */
+export async function societeEntretien(id: number): Promise<'etm' | 'trm' | null> {
+  const s = await conn()
+  const [r] = await s<{ societe: 'etm' | 'trm' }[]>`SELECT societe FROM entretien WHERE id = ${id}`
+  return r?.societe ?? null
+}
+
 export async function lireEntretien(id: number, aujourdhui: string): Promise<EntretienDetail | null> {
   const s = await conn()
   const [e] = await s<EntretienRow[]>`SELECT id, societe, titre, type, periode, cree_le FROM entretien WHERE id = ${id}`

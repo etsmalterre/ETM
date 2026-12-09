@@ -112,7 +112,7 @@ const egal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 export function RhEntretiens({ societe }: { societe: SocieteRh }) {
   return (
-    <RhGate>
+    <RhGate societe={societe} ecran="entretiens">
       <RhEntretiensScreen key={societe} societe={societe} />
     </RhGate>
   )

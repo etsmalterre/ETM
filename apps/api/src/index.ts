@@ -71,6 +71,7 @@ import { ticketsAdminRouter, ticketsExpeRouter, ticketsRouter, ticketsTrmRouter 
 import { permissionsRouter } from './routes/permissions.js'
 import { permissionsTrmRouter } from './routes/permissions-trm.js'
 import { permissionsExpeRouter } from './routes/permissions-expe.js'
+import { permissionsAdminRouter } from './routes/permissions-admin.js'
 import { notificationsRouter } from './routes/notifications.js'
 import { createAgentsIaRouter } from './routes/agents-ia.js'
 import { rhRouter } from './routes/rh.js'
@@ -173,6 +174,8 @@ app.use('/api/permissions', permissionsRouter)
 app.use('/api/permissions-trm', permissionsTrmRouter)
 // Expe's own catalog + store (console › Utilisateurs › EXPE), same reason.
 app.use('/api/permissions-expe', permissionsExpeRouter)
+// The Console Administration's own rights (lib/console-droits.ts).
+app.use('/api/permissions-admin', permissionsAdminRouter)
 app.use('/api/notifications', notificationsRouter)
 // TRM's own subscriptions (Paramètres › Utilisateurs › Notifications of the TRM app)
 app.use('/api/abonnements', abonnementsRouter)
@@ -238,8 +241,8 @@ app.use('/api/analyse-qualite', analyseQualiteRouter)
 app.use('/api/rapports', rapportsRouter)
 app.use('/api/rapports-trm', rapportsTrmRouter)
 // Console › Outils › Import de la balance Sage — one router per société.
-app.use('/api/outils/import-sage', exigerConsole(), importSageRouter)
-app.use('/api/outils-trm/import-sage', exigerConsole(), importSageTrmRouter)
+app.use('/api/outils/import-sage', exigerConsole(undefined, ['etm', 'outils']), importSageRouter)
+app.use('/api/outils-trm/import-sage', exigerConsole(undefined, ['trm', 'outils']), importSageTrmRouter)
 // TRM atelier planning — consumed by the TRM web app (C:\dev\etsmalterre\TRM)
 app.use('/api/planning-atelier', planningAtelierRouter)
 // TRM production orders (Gestion des OF) — consumed by the TRM web app.
@@ -291,23 +294,23 @@ app.use('/api/retours-client-trm', retoursClientTrmRouter)
 // the BL Ennoblisseur agent and its successors, lib/agents/.
 // Each app has its own menu: one route set per screen, mounted once per app,
 // listing only that app's agents / automates (lib/agents/app-scope.ts).
-app.use('/api/agents-ia', exigerConsole(POINTS_TABLEAU_DE_BORD), createAgentsIaRouter(AGENTS_IA_ETM))
-app.use('/api/agents-ia-trm', exigerConsole(POINTS_TABLEAU_DE_BORD), createAgentsIaRouter(AGENTS_IA_TRM))
-app.use('/api/agents-ia-expe', exigerConsole(POINTS_TABLEAU_DE_BORD), createAgentsIaRouter(AGENTS_IA_EXPE))
+app.use('/api/agents-ia', exigerConsole(POINTS_TABLEAU_DE_BORD, ['etm', 'agents']), createAgentsIaRouter(AGENTS_IA_ETM))
+app.use('/api/agents-ia-trm', exigerConsole(POINTS_TABLEAU_DE_BORD, ['trm', 'agents']), createAgentsIaRouter(AGENTS_IA_TRM))
+app.use('/api/agents-ia-expe', exigerConsole(POINTS_TABLEAU_DE_BORD, ['expe', 'agents']), createAgentsIaRouter(AGENTS_IA_EXPE))
 // Agents IA › Automates — deterministic scripts on the agents' engine,
 // lib/automates/ (ETM: Vidéosurveillance; TRM: the two pointage report emails).
 enregistrerTaches(tachesAutomates())
-app.use('/api/automates', exigerConsole(), createAutomatesRouter(AGENTS_IA_ETM))
-app.use('/api/automates-trm', exigerConsole(), createAutomatesRouter(AGENTS_IA_TRM))
-app.use('/api/automates-expe', exigerConsole(), createAutomatesRouter(AGENTS_IA_EXPE))
+app.use('/api/automates', exigerConsole(undefined, ['etm', 'automates', 'taches']), createAutomatesRouter(AGENTS_IA_ETM))
+app.use('/api/automates-trm', exigerConsole(undefined, ['trm', 'automates', 'taches']), createAutomatesRouter(AGENTS_IA_TRM))
+app.use('/api/automates-expe', exigerConsole(undefined, ['expe', 'automates', 'taches']), createAutomatesRouter(AGENTS_IA_EXPE))
 // Console › « Charge opérationnelle » (read-only, membership alone): the mail flow of the
 // followed mailboxes and each account's writes over the long term, lib/charge-ops/.
 // One route set per app; ETM only today.
-app.use('/api/charge-ops', exigerConsole(), createChargeOpsRouter(CHARGE_OPS_ETM))
+app.use('/api/charge-ops', exigerConsole(undefined, ['etm', 'charge']), createChargeOpsRouter(CHARGE_OPS_ETM))
 // RH (Console Administration, then its Écrans grant): lib/rh-acces.ts, PostgreSQL `rh`.
 app.use('/api/rh', exigerConsole(), rhRouter)
 // Console Administration › Inventaire: the yearly stock inventory (ETS Malterre).
-app.use('/api/inventaire', exigerConsole(), inventaireRouter)
+app.use('/api/inventaire', exigerConsole(undefined, ['etm', 'inventaire']), inventaireRouter)
 // The website (etsmalterre.fr customer space + QR sample page) — replaces the
 // WinDev webservice MPS_WS. PUBLIC through Caddy (alpha.etsmalterre.com →
 // /api/site/*): read-only documents + the catalogue-request form only.

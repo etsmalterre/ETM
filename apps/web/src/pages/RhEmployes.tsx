@@ -63,6 +63,7 @@ import { useUnsavedGuard } from '@/hooks/useUnsavedGuard'
 import { useAutoSelectFirst } from '@/hooks/useAutoSelectFirst'
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout'
 import { RhGate } from '@/components/rh/RhGate'
+import { useRhAcces } from '@/hooks/useRhAcces'
 import { EmployeList, filtrerEmployes, filtrerParEtat, useEmployeSelection, useEmployes, type FiltreEtat } from '@/components/rh/EmployeList'
 import { SuiviCard } from '@/components/rh/SuiviCard'
 import { ArretsCard, useArretsRh } from '@/components/rh/ArretsCard'
@@ -134,7 +135,7 @@ function draftDe(e: Employe): Draft {
 
 export function RhEmployes({ societe }: { societe: SocieteRh }) {
   return (
-    <RhGate>
+    <RhGate societe={societe} ecran="employes">
       <RhEmployesScreen key={societe} societe={societe} />
     </RhGate>
   )
@@ -639,6 +640,10 @@ function DetailMain({ employe, employeId, isLoading, hasSelection, saveError, is
   // Back to « Suivi » on every other employee (§ 39.3); a link's tab applies
   // to the fiche it opens.
   const [tab, setTab] = useMasterTab<OngletFiche>('suivi', employeId, ongletInitial)
+  // The Entretiens tab follows RH › Entretiens of the fiche's company (Vincent
+  // 2026-12-09): someone given the employees alone does not see it.
+  const { data: acces } = useRhAcces()
+  const avecEntretiens = !employe || acces?.ecrans?.[employe.societe].entretiens !== false
 
   if (!hasSelection) {
     return (
@@ -662,13 +667,13 @@ function DetailMain({ employe, employeId, isLoading, hasSelection, saveError, is
           <AlertCircle className="h-4 w-4 flex-shrink-0" />{saveError}
         </div>
       )}
-      <MasterTabs tabs={MAIN_TABS} active={tab} onChange={setTab} />
+      <MasterTabs tabs={avecEntretiens ? MAIN_TABS : MAIN_TABS.filter((t) => t.key !== 'entretiens')} active={tab} onChange={setTab} />
       {/* Usable while the fiche is edited too: an event, an arrêt and a signed
           interview are saved on their own, never with the fiche. */}
       <MasterTabBody>
         {tab === 'suivi' && <SuiviCard employeId={employe.id} />}
         {tab === 'arrets' && <ArretsCard employeId={employe.id} isEditing={isEditing} />}
-        {tab === 'entretiens' && <EntretiensCard employeId={employe.id} nom={nomComplet(employe)} isEditing={isEditing} />}
+        {tab === 'entretiens' && avecEntretiens && <EntretiensCard employeId={employe.id} nom={nomComplet(employe)} isEditing={isEditing} />}
       </MasterTabBody>
     </div>
   )

@@ -162,10 +162,14 @@ export interface SettingsUtilisateursProps {
 
 /** One app whose rights the console's single screen edits. */
 export interface DroitsApp {
-  code: AppCode
+  /** An app, or the Console Administration itself (its own rights, API
+   *  lib/console-droits.ts: which entity and sections a member opens). */
+  code: AppCode | 'admin'
   nom: string
   permissionsPath: string
   ecrans: EcransArbre
+  /** No action key of its own (the console): absent from Permissions. */
+  ecransSeulement?: true
 }
 
 /** The Écrans tab's tree and the menus « Tout » never grants (given person by
@@ -233,7 +237,7 @@ export function SettingsUtilisateurs({
   const appHote = useAppCode()
   // The console's single screen: the app whose rights are shown, among the
   // selected person's (kept from a person to the next when they have it).
-  const [appChoisie, setAppChoisie] = useState<AppCode | null>(null)
+  const [appChoisie, setAppChoisie] = useState<AppCode | 'admin' | null>(null)
   // Only EFFECTIVE admins (admin acting as themselves) can access this page.
   // When an admin impersonates another user, this drops to false and the
   // route guard below redirects to /. The admin must switch back to
@@ -286,7 +290,10 @@ export function SettingsUtilisateurs({
     [droitsParApp, compteChoisi],
   )
   const droits = appsDuCompte.find((d) => d.code === appChoisie) ?? appsDuCompte[0] ?? null
-  const app: AppCode = droits?.code ?? appHote
+  // The app a new account joins, whose members « Copier les droits de… »
+  // offers: the console's rights are copied among its members too.
+  const app: AppCode = droits && droits.code !== 'admin' ? droits.code : appHote
+  const appDroits: AppCode | 'admin' = droits?.code ?? appHote
   const droitsPath = droits?.permissionsPath ?? permissionsPath
   const droitsEcrans = droits?.ecrans ?? ecrans
   const { data: droitsUsers } = useQuery<PermissionUser[]>({
@@ -443,9 +450,9 @@ export function SettingsUtilisateurs({
           extraTabs={extraTabs}
           ecrans={droitsEcrans}
           appsDroits={droitsParApp && droits ? {
-            items: appsDuCompte.map((d) => ({ cle: d.code, nom: d.nom })),
+            items: appsDuCompte.map((d) => ({ cle: d.code, nom: d.nom, ecransSeulement: d.ecransSeulement })),
             actif: droits.code,
-            onChange: (c) => setAppChoisie(c as AppCode),
+            onChange: (c) => setAppChoisie(c as AppCode | 'admin'),
           } : undefined}
           isUpdating={updateMut.isPending}
           onToggle={(key, nextValue) => {
@@ -492,7 +499,7 @@ export function SettingsUtilisateurs({
       onClose={() => setCopyOpen(false)}
       target={selected}
       users={users
-        .filter((u) => { const c = compteById.get(u.IDutilisateur); return !!c && c.typeCompte !== 'appareils' && c.apps.includes(app) })
+        .filter((u) => { const c = compteById.get(u.IDutilisateur); return !!c && c.typeCompte !== 'appareils' && c.apps.includes(appDroits) })
         .map((u) => ({ ...u, granted: droitsById.get(u.IDutilisateur) ?? [] }))}
       isSaving={updateMut.isPending}
       onConfirm={(source) => {
@@ -743,7 +750,7 @@ function DetailBody({
   ecrans: EcransArbre
   /** The console's single screen: the person's apps, whose rights Écrans and
    *  Permissions show one at a time. */
-  appsDroits?: { items: ReadonlyArray<{ cle: string; nom: string }>; actif: string; onChange: (cle: string) => void }
+  appsDroits?: { items: ReadonlyArray<{ cle: string; nom: string; ecransSeulement?: true }>; actif: string; onChange: (cle: string) => void }
   onGrantedChange: (mutateSet: (s: Set<string>) => void) => void
   onCopyRights: () => void
 }) {
@@ -756,6 +763,14 @@ function DetailBody({
   const [tabChoisi, setActiveTab] = useState(visibles[0])
   // A tab the selected account does not have falls back to its first one.
   const activeTab = tabs.some((t) => t.key === tabChoisi) ? tabChoisi : visibles[0]
+
+  // Permissions lists the apps with action keys only (not the console): one
+  // without them, picked in Écrans, gives way to the first that has some.
+  const appsPermissions = appsDroits?.items.filter((i) => !i.ecransSeulement) ?? []
+  const appSansPermissions = activeTab === 'permissions' && !!appsDroits && !appsPermissions.some((i) => i.cle === appsDroits.actif)
+  useEffect(() => {
+    if (appSansPermissions && appsPermissions[0]) appsDroits!.onChange(appsPermissions[0].cle)
+  }, [appSansPermissions]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Land back on the main-info tab whenever the selection changes.
   useEffect(() => { setActiveTab(tabsDuCompte(compte, !!NotificationsTab)[0]) }, [user?.IDutilisateur]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -851,8 +866,9 @@ function DetailBody({
           </>
         )}
 
-        {appsDroits && (activeTab === 'ecrans' || activeTab === 'permissions') && (
-          <SousOngletsApps {...appsDroits} />
+        {appsDroits && activeTab === 'ecrans' && <SousOngletsApps {...appsDroits} />}
+        {appsDroits && activeTab === 'permissions' && appsPermissions.length > 0 && (
+          <SousOngletsApps {...appsDroits} items={appsPermissions} />
         )}
 
         {activeTab === 'ecrans' && (

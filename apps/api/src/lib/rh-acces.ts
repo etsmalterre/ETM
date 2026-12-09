@@ -5,8 +5,13 @@
 //
 //   1. console membership (`exigerConsole`, lib/console-acces.ts, mounted on
 //      /rh in index.ts): a non-member gets 404 before reaching this file;
-//   2. the RH menu of the Écrans axis (`screen_rh`, never handed out by the
-//      seed scripts): every /rh route checks it (peutOuvrirRh).
+//   2. the console's own rights (lib/console-droits.ts, Vincent 2026-12-09):
+//      RH › Employés and RH › Entretiens, per company. Until then it was one
+//      grant of ETM's Écrans axis (`screen_rh`) for both companies, and
+//      Entretiens had no key: Laetitia needed Tricotage Malterre's employees
+//      alone, without the interviews. Every /rh route checks it: the router
+//      needs one of the four (requireRh), each route its company's
+//      (`req.rhOuvre`, routes/rh.ts and rh-entretiens.ts).
 //
 // Until 2026-10-27 a third lock asked for a personal « code RH », then the
 // account password again (cookie `mps_rh`, 12 h). It dated from the name
@@ -18,8 +23,8 @@
 import type { Request, Response, NextFunction, RequestHandler } from 'express'
 import { query } from './hfsql-auto.js'
 import { isEffectiveAdmin } from './auth.js'
-import { getUserPermissions } from './permissions.js'
-import { menuAccessKey, screenHideKey } from './screen-keys.js'
+import { droitsConsole } from './console-droits.js'
+import type { SocieteRh } from './rh-store.js'
 
 export interface PersonneRh {
   /** Stable key stored in the database (journal) — one per PERSON,
@@ -54,19 +59,28 @@ export function personneRh(u: { prenom?: string | null; nom?: string | null }): 
   return { cle: `u-${slug}`, label: `${prenom} ${nom}`.trim() }
 }
 
-export const RH_MENU = '/rh'
-// One screen since 2026-12-03: « Charge de travail » left the console.
-export const RH_ECRANS = ['/rh/employes'] as const
+/** A RH screen of the console. */
+export type EcranRh = 'employes' | 'entretiens'
 
-/** The first lock: the RH menu granted in Écrans (admins always pass) with at
- *  least one of its screens left visible — hiding them all is revoking the
- *  menu, the same rule the navigation applies. Read on every request, never cached:
- *  a withdrawal takes effect at once. */
+/** What a user may open in RH, company by company. */
+export type RhOuvre = (societe: SocieteRh, ecran: EcranRh) => boolean
+
+export async function rhOuvre(userId: number | undefined, admin: boolean): Promise<RhOuvre> {
+  const ouvre = await droitsConsole(userId, admin)
+  return (societe, ecran) => ouvre(societe, ecran === 'employes' ? 'rh_employes' : 'rh_entretiens')
+}
+
+/** What the screens are told (GET /rh/acces): each company's two screens. */
+export function ecransRh(ouvre: RhOuvre): Record<SocieteRh, Record<EcranRh, boolean>> {
+  const de = (s: SocieteRh) => ({ employes: ouvre(s, 'employes'), entretiens: ouvre(s, 'entretiens') })
+  return { etm: de('etm'), trm: de('trm') }
+}
+
+/** The first lock: one of RH's screens open in one company. */
 export async function peutOuvrirRh(userId: number | undefined, admin: boolean): Promise<boolean> {
   if (!userId) return false
-  if (admin) return true
-  const granted = new Set(await getUserPermissions(userId))
-  return granted.has(menuAccessKey(RH_MENU)) && RH_ECRANS.some((s) => !granted.has(screenHideKey(s)))
+  const ouvre = await rhOuvre(userId, admin)
+  return (['etm', 'trm'] as const).some((s) => ouvre(s, 'employes') || ouvre(s, 'entretiens'))
 }
 
 // ── Who is the current user (cached: one HFSQL read per user per 5 min) ──
@@ -99,22 +113,32 @@ declare global {
     interface Request {
       /** Set by requireRh(): the RH person behind the request (journal key). */
       personneRh?: PersonneRh
+      /** Set by requireRh(): what they may open, company by company. */
+      rhOuvre?: RhOuvre
     }
   }
 }
 
-/** 404 for anyone without the RH menu in Écrans (it does not exist for them). */
+/** 404 for anyone without a RH screen (it does not exist for them). */
 export function requireRh(): RequestHandler {
   return (req: Request, res: Response, next: NextFunction) => {
     personneRhAutorisee(req)
-      .then((personne) => {
+      .then(async (personne) => {
         if (!personne) {
           res.status(404).json({ error: 'Not found' })
           return
         }
         req.personneRh = personne
+        req.rhOuvre = await rhOuvre(req.userId, isEffectiveAdmin(req))
         next()
       })
       .catch(next)
   }
+}
+
+/** A route's own check: its company's screen, or 404 (sent here). */
+export function refuseRh(req: Request, res: Response, societe: SocieteRh | null | undefined, ecran: EcranRh): boolean {
+  if (societe && req.rhOuvre?.(societe, ecran)) return false
+  res.status(404).json({ error: 'Not found' })
+  return true
 }

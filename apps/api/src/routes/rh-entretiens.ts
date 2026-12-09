@@ -1,8 +1,8 @@
 // RH › Entretiens: the individual interview campaigns (rules lib/rh-entretiens.ts,
 // storage lib/rh-entretiens-store.ts). Mounted by routes/rh.ts on its own
-// router, AFTER requireRh(): the same lock as the rest of /api/rh (console
-// membership, then the Écrans grant `screen_rh`), no entry of its own. Every
-// write goes to rh.journal.
+// router, AFTER requireRh(): the console membership, then a RH screen of the
+// console's rights (lib/rh-acces.ts); each campaign then needs RH › Entretiens
+// of its company (Vincent 2026-12-09). Every write goes to rh.journal.
 //
 //   GET    /api/rh/entretiens?societe=etm|trm               the campaigns, newest first
 //   POST   /api/rh/entretiens  { societe, titre, type, periode }
@@ -35,6 +35,7 @@ import { renderToBuffer } from '@react-pdf/renderer'
 import { PDFDocument } from 'pdf-lib'
 import { z } from 'zod'
 import { journaliser, SOCIETES_RH } from '../lib/rh-store.js'
+import { refuseRh } from '../lib/rh-acces.js'
 import { afficheEnLigne } from '../lib/rh-documents.js'
 import { annexeIllisible, joindreAnnexe } from '../lib/rh-entretiens-pdf.js'
 import { aujourdhuiParis } from '../lib/rh-depart.js'
@@ -61,6 +62,7 @@ import {
   ecrirePoints,
   lireAnnexe,
   lireEntretien,
+  societeEntretien,
   listerEntretiens,
   listerEntretiensEmploye,
   modifierEntretien,
@@ -160,9 +162,24 @@ function envoyerPdf(res: Response, buf: Buffer | Uint8Array, nom: string): void 
 }
 
 export function monterEntretiens(router: Router, { h, recevoirFichier, nomFichier }: OutilsRh): void {
+  // A campaign and everything under it: RH › Entretiens of its company
+  // (Vincent 2026-12-09, lib/rh-acces.ts). An unknown one answers 404 as before.
+  router.use('/entretiens/:id', (req, res, next) => {
+    const id = entier(req.params.id)
+    if (!id) { next(); return }
+    societeEntretien(id).then((societe) => {
+      if (!societe) { next(); return }
+      if (refuseRh(req, res, societe, 'entretiens')) return
+      next()
+    }).catch(next)
+  })
+
+  // The companies opened only.
   router.get('/entretiens', h(async (req, res) => {
     const societe = SOCIETES_RH.find((s) => s === req.query.societe)
-    res.json(await listerEntretiens(societe))
+    if (societe && refuseRh(req, res, societe, 'entretiens')) return
+    const ouvre = req.rhOuvre!
+    res.json((await listerEntretiens(societe)).filter((e) => ouvre(e.societe, 'entretiens')))
   }))
 
   // The campaigns one employee takes part in: the fiche's « Entretiens » card,
@@ -183,6 +200,7 @@ export function monterEntretiens(router: Router, { h, recevoirFichier, nomFichie
       return
     }
     const { societe, ...champs } = parsed.data
+    if (refuseRh(req, res, societe, 'entretiens')) return
     const id = await creerEntretien(societe, champs, [], req.personneRh!.label, aujourdhuiParis())
     await journaliser(req.personneRh!.cle, 'creation_entretien', `${id}:${societe}`)
     res.status(201).json({ id })
@@ -238,6 +256,7 @@ export function monterEntretiens(router: Router, { h, recevoirFichier, nomFichie
       res.status(400).json({ error: 'Validation failed', issues: parsed.success ? undefined : parsed.error.issues })
       return
     }
+    if (refuseRh(req, res, parsed.data.societe, 'entretiens')) return
     const aujourdhui = aujourdhuiParis()
     const source = await lireEntretien(id, aujourdhui)
     if (!source) {

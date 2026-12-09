@@ -29,7 +29,10 @@ export function oublierPermissions(): void {
   for (const f of oublis) f()
 }
 
-export function createPermissionStore(app: PermissionApp, isStorable: (k: string) => boolean): PermissionStore {
+/** The Console Administration's own store (lib/console-droits.ts, migration
+ *  0110): what a member may open in it. Not a PermissionApp: no session is
+ *  ever the console's app. */
+export function createPermissionStore(app: PermissionApp | 'admin', isStorable: (k: string) => boolean): PermissionStore {
   let cache: { at: number; byUser: Map<number, string[]> } | null = null
   oublis.push(() => { cache = null })
 
