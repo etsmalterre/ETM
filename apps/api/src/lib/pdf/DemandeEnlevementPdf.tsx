@@ -173,7 +173,9 @@ export function DemandeEnlevementPdf({ data }: { data: DemandeEnlevementPdfData 
   const nom = cotation ? 'Demande de cotation' : "Demande d'enlèvement"
   const charge = data.nbRacks && data.placesSol
     ? `${kg(data.poidsBrut)} kg, en ${data.nbRacks > 1 ? `${data.nbRacks} racks gerbés` : '1 rack'}, soit ${data.placesSol} place${data.placesSol > 1 ? 's' : ''} au sol`
-    : `${kg(data.poidsBrut)} kg de marchandises, racks à préciser`
+    : data.nbRacks === 0
+      ? `${kg(data.poidsBrut)} kg, sans rack (${data.contenu})`
+      : `${kg(data.poidsBrut)} kg de marchandises, racks à préciser`
 
   return (
     <MalterreDocument

@@ -58,6 +58,16 @@ describe('statutTransport', () => {
     expect(statutTransport({ nb_racks: null, faits: [] })).toBe('en_preparation')
     expect(statutTransport({ nb_racks: 7, faits: [] })).toBe('pret_a_partir')
   })
+  it('has no « Prêt à partir » where the place books its own pickups, racks or not', () => {
+    expect(statutTransport({ nb_racks: 1, faits: [], enlevement_par_lieu: true })).toBe('en_preparation')
+    expect(statutTransport({ nb_racks: 1, faits: [fait('enlevement_demande')], enlevement_par_lieu: true })).toBe('depart_demande')
+    const choix = changementsStatut({ statut: 'en_preparation', nb_racks: 1, faits: [], enlevement_par_lieu: true })
+    expect(choix.map((c) => c.statut)).toEqual(['en_preparation', 'depart_demande', 'en_transit', 'livre'])
+    expect(choix.find((c) => c.statut === 'depart_demande')?.declare).toBe('enlevement_demande')
+  })
+  it('is ready without racks once « Sans rack » is said (0)', () => {
+    expect(statutTransport({ nb_racks: 0, faits: [] })).toBe('pret_a_partir')
+  })
   it('follows the furthest fact', () => {
     expect(statutTransport({ nb_racks: 7, faits: [fait('enlevement_demande')] })).toBe('depart_demande')
     expect(statutTransport({ nb_racks: 7, faits: [fait('enlevement_demande'), fait('parti')] })).toBe('en_transit')
@@ -116,8 +126,10 @@ describe('the status chosen by hand', () => {
     expect(vers(t, 'pret_a_partir').annule.map((x) => x.type)).toEqual(['parti'])
   })
   it('reads its body', () => {
-    expect(lireStatut({ statut: 'livre', date: '2026-12-04' })).toEqual({ statut: 'livre', date: '2026-12-04' })
-    expect(lireStatut({ statut: 'pret_a_partir' })).toEqual({ statut: 'pret_a_partir', date: null })
+    expect(lireStatut({ statut: 'livre', date: '2026-12-04' })).toEqual({ statut: 'livre', date: '2026-12-04', livraison_prevue: null })
+    expect(lireStatut({ statut: 'pret_a_partir' })).toEqual({ statut: 'pret_a_partir', date: null, livraison_prevue: null })
+    expect(lireStatut({ statut: 'en_transit', date: '2026-12-09', livraison_prevue: '2026-12-11' }))
+      .toEqual({ statut: 'en_transit', date: '2026-12-09', livraison_prevue: '2026-12-11' })
     expect(lireStatut({ statut: 'perdu' })).toBeNull()
     expect(lireStatut({ statut: 'livre', date: '04/12/2026' })).toBeNull()
   })
@@ -134,6 +146,10 @@ describe('actionTransport', () => {
   })
   it('is red as soon as the racks are ready: the pickup is ours to ask', () => {
     expect(a({ statut: 'pret_a_partir' }, '2026-11-26')).toEqual({ couleur: 'rouge', geste: 'Demander l’enlèvement' })
+  })
+  it('stays neutral when the place books its own pickup (MATEL): we wait for its notice', () => {
+    expect(a({ statut: 'pret_a_partir', enlevement_par_lieu: true }, '2026-11-26')).toBeNull()
+    expect(a({ statut: 'en_preparation', enlevement_par_lieu: true }, '2026-11-26')).toBeNull()
   })
   it('stays neutral while the carrier is within the pickup day it gave', () => {
     const t = { statut: 'depart_demande' as const, enlevement_prevu: '2026-11-27', livraison_prevue: '2026-12-01', faits: [fait('enlevement_demande')] }
@@ -208,6 +224,19 @@ describe('transportDe', () => {
     expect(t.poids_brut).toBeNull()
     expect(t.statut).toBe('en_preparation')
   })
+  it('« Sans rack »: ready, no floor place, the goods alone as gross weight', () => {
+    const t = transportDe({ ...envoi, nb_racks: 0 }, [doc()], [], '2026-11-26')
+    expect(t.statut).toBe('pret_a_partir')
+    expect(t.places_sol).toBe(0)
+    expect(t.poids_brut).toBe(t.poids)
+  })
+  it('knows the place orders its own pickups, and then asks nothing of us', () => {
+    const matel = doc({ lieu: { id: 31, nom: 'MATEL' } })
+    const t = transportDe(envoi, [matel], [], '2026-11-26', [], 0, undefined, new Set([31]))
+    expect(t.enlevement_par_lieu).toBe(true)
+    expect(t.action).toBeNull()
+    expect(transportDe(envoi, [matel], [], '2026-11-26').action).toEqual({ couleur: 'rouge', geste: 'Demander l’enlèvement' })
+  })
 })
 
 describe('bodies', () => {
@@ -217,14 +246,16 @@ describe('bodies', () => {
     // The carrier and the racks may come with it, or wait.
     expect(lireCreation({ documents: [{ type: 'avis', id: 1 }], idtransporteur: 21, nb_racks: 7 }))
       .toEqual({ documents: [{ type: 'avis', id: 1 }], idtransporteur: 21, nb_racks: 7 })
-    expect(lireCreation({ documents: [{ type: 'avis', id: 1 }], nb_racks: 0 })).toBeNull()
+    expect(lireCreation({ documents: [{ type: 'avis', id: 1 }], nb_racks: 0 })?.nb_racks).toBe(0)
+    expect(lireCreation({ documents: [{ type: 'avis', id: 1 }], nb_racks: -1 })).toBeNull()
     expect(lireCreation({ documents: [] })).toBeNull()
     expect(lireCreation({ documents: [{ type: 'facture', id: 1 }] })).toBeNull()
   })
   it('reads a modification, and refuses one that names nothing', () => {
     expect(lireModifTransport({})).toBeNull()
     expect(lireModifTransport({ nb_racks: 7 })).toEqual({ nb_racks: 7 })
-    expect(lireModifTransport({ nb_racks: 0 })).toBeNull()
+    expect(lireModifTransport({ nb_racks: 0 })).toEqual({ nb_racks: 0 })
+    expect(lireModifTransport({ nb_racks: -1 })).toBeNull()
     expect(lireModifTransport({ nb_racks: null })).toEqual({ nb_racks: null })
     expect(lireModifTransport({ numero_suivi: '  AB   12 ' })).toEqual({ numero_suivi: 'AB 12' })
     expect(lireModifTransport({ livraison_prevue: '2026-12-01' })).toEqual({ livraison_prevue: '2026-12-01' })
@@ -299,6 +330,18 @@ describe('journalDe', () => {
     expect(j[2]).toMatchObject({ annule: true, idfait: null })
     expect(j[3].details).toEqual(['À exploit@lachal.fr'])
     expect(j[4].details).toEqual(['Racks : - → 4'])
+  })
+  it('names who announced a pickup they booked, and says « Sans rack »', () => {
+    const j = journalDe(envoi, [brut({ id: 10, type: 'enlevement_demande', detail: { sans_mail: true, annonce_par: 'MATEL' } })], [
+      { id: 5, idenvoi: 5, action: 'modifie', detail: { changements: [{ champ: 'Racks', avant: '', apres: 'Sans rack' }] }, cree_le: '2026-11-30 09:30:00', par: 'Laetitia' },
+    ])
+    expect(j.map((e) => e.titre)).toContain('Ramasse annoncée par MATEL le 30/11/2026')
+    const k = journalDe(envoi, [brut({ id: 11, type: 'enlevement_demande', detail: { sans_mail: true, annonce_par: 'MATEL', ramasse_le: '2026-12-11' } })], [])
+    expect(k.map((e) => e.titre)).toContain('Ramasse annoncée par MATEL pour le 11/12/2026')
+    expect(changementsTransport(
+      { transporteur: '', nb_racks: null, numero_suivi: '', recepisse: '', enlevement_prevu: null, livraison_prevue: null, poids_pese: null, prix_convenu: null, offre_retenue: '' },
+      { transporteur: '', nb_racks: 0, numero_suivi: '', recepisse: '', enlevement_prevu: null, livraison_prevue: null, poids_pese: null, prix_convenu: null, offre_retenue: '' },
+    )).toEqual([{ champ: 'Racks', avant: '', apres: 'Sans rack' }])
   })
   it('offers to cancel a departure still standing', () => {
     expect(journalDe(envoi, [brut({ id: 9 })], [])[0].idfait).toBe(9)

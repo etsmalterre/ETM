@@ -34,6 +34,15 @@ export const EXPE_PERMISSION_KEYS = [
       'Autorise, dans Expéditions › Transporteurs, à créer un transporteur, modifier ses coordonnées et gérer ses contacts (dont ceux qui reçoivent les demandes d’enlèvement). Sans ce droit l’écran est en lecture seule.',
     category: 'Transporteurs',
   },
+  // Sous-traitants: Expe's settings of a place goods leave from (Vincent
+  // 2026-12-09), first « commande lui-même ses enlèvements » (MATEL).
+  {
+    key: 'edit_sous_traitants',
+    label: 'Régler les sous-traitants',
+    description:
+      'Autorise, dans Expéditions › Sous-traitants, à dire qu’un sous-traitant commande lui-même ses enlèvements (MATEL fait venir Cognard et envoie ses colis DPD) : ses transports n’attendent alors plus de demande d’enlèvement de notre part. Sans ce droit l’écran est en lecture seule.',
+    category: 'Sous-traitants',
+  },
   // Agents IA: Expe's agents and automates, in the Console Administration.
   // Same keys as ETM's and TRM's, in Expe's store: reading needs only the
   // console (lib/console-acces.ts); every write of /api/agents-ia-expe and

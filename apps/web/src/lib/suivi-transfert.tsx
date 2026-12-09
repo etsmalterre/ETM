@@ -103,7 +103,7 @@ export function etapesBon(s: SuiviBon, aujourdhui: string = aujourdHui()): Etape
     switch (cle) {
       case 'a_faire_partir': return 'Dans aucun transport'
       case 'en_preparation': return s.cree_le ? `Transport créé le ${jourFr(s.cree_le)}` : ''
-      case 'pret_a_partir': return s.nb_racks ? `${s.nb_racks} rack${s.nb_racks > 1 ? 's' : ''}` : ''
+      case 'pret_a_partir': return s.nb_racks === 0 ? 'Sans rack' : s.nb_racks ? `${s.nb_racks} rack${s.nb_racks > 1 ? 's' : ''}` : ''
       case 'depart_demande': return s.demande_le ? `Demandé le ${jourFr(s.demande_le)}` : ''
       case 'en_transit':
         if (s.parti_le) return `Parti le ${jourFr(s.parti_le)}`

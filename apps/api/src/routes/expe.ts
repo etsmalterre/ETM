@@ -49,6 +49,7 @@ import { loadEnlevementAdresse, loadPiecesAvis } from './expeditions.js'
 import { expeTransportRouter } from './expe-transport.js'
 import { expeCotationRouter } from './expe-cotation.js'
 import { expeTransporteursRouter } from './expe-transporteurs.js'
+import { expeSousTraitantsRouter } from './expe-sous-traitants.js'
 import { createPushRouter } from './push.js'
 import { SondageEnCoursError, sonder } from '../lib/agents/scheduler.js'
 import { cleTache } from '../lib/automates/execution.js'
@@ -59,6 +60,7 @@ export const expeRouter: RouterType = Router()
 expeRouter.use('/', expeTransportRouter)
 expeRouter.use('/', expeCotationRouter)
 expeRouter.use('/transporteurs', expeTransporteursRouter)
+expeRouter.use('/sous-traitants', expeSousTraitantsRouter)
 
 expeRouter.post('/push/veiller', async (req: Request, res: Response) => {
   try {

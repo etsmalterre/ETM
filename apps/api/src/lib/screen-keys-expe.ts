@@ -51,6 +51,9 @@ export const EXPE_SCREEN_MENUS: readonly ExpeMenuDef[] = [
   // The carriers: their coordinates and contacts, their price grids, their
   // invoices (Vincent 2026-12-08: a menu of its own, « Paramètres » is gone).
   { id: 'transporteurs', href: '/transporteurs', label: 'Transporteurs', screens: [] },
+  // The places goods leave from, with Expe's settings for their transports
+  // (Vincent 2026-12-09: MATEL orders its own pickups).
+  { id: 'sous-traitants', href: '/sous-traitants', label: 'Sous-traitants', screens: [] },
 ]
 
 /** '/a-faire-partir' → 'a_faire_partir' */

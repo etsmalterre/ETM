@@ -33,7 +33,7 @@ import { mpsPg } from '../lib/mps-pg.js'
 import { nomUtilisateur } from '../lib/stock-fini-mesures.js'
 import { corpsAvecConsigne } from '../lib/consigne-livraison.js'
 import {
-  auteur, chargerTransport, dateCourte, demandePdf, donneesDemande, emailBody, envoyer, envoyerPdf, idDe, kg, libelleContenu,
+  auteur, chargeDemande, chargerTransport, dateCourte, demandePdf, donneesDemande, emailBody, envoyer, envoyerPdf, idDe, kg, libelleContenu,
   libelleDocuments, peutModifier, pluriel, repondreEchecEnvoi, repondreErreur, reponse,
 } from './expe-transport.js'
 
@@ -42,9 +42,7 @@ export const expeCotationRouter: RouterType = Router()
 /** « 1 050 kg en 3 racks gerbés (2 places au sol) », or the goods alone
  *  before the racks are counted. */
 function charge(t: Transport): string {
-  const poids = kg(t.poids_pese ?? t.poids_brut ?? t.poids)
-  if (!t.nb_racks) return `${poids} kg de marchandises (${libelleContenu(t)}), racks à préciser`
-  return `${poids} kg en ${pluriel(t.nb_racks, 'rack')}${t.nb_racks > 1 ? ' gerbés' : ''} (${pluriel(t.places_sol ?? 1, 'place')} au sol)`
+  return chargeDemande(t)
 }
 
 const ligneAdresse = (a: Transport['enlevement'] | Transport['destination']) =>

@@ -49,6 +49,7 @@ import { mpsPg } from './mps-pg.js'
 import { destinationDe, lieuDe, lireDeparts, type Depart, type Destination, type LieuDepart } from './expe-departs.js'
 import type { AdresseEnlevement } from './expe-transports.js'
 import type { Auteur } from './expe-envoi.js'
+import { lieuxQuiCommandent } from './expe-sous-traitants.js'
 import { loadEnlevementAdresse } from '../routes/expeditions.js'
 import {
   FENETRE_HO, actionConsultation, cotationsDe, lireConsultations, maintenantParis, offreARetenir, plusHeuresOuvrees, relanceDe,
@@ -143,6 +144,10 @@ export interface Transport {
   /** 'YYYY-MM-DD': the day the transport was made. */
   date: string
   lieu: LieuDepart
+  /** The place orders its own pickups (expe_sous_traitant, Expe ›
+   *  Sous-traitants): MATEL books Cognard itself and ships its parcels. No
+   *  pickup request is ours to do; « Départ demandé » records its notice. */
+  enlevement_par_lieu: boolean
   /** Pickup address of the place, filled by the route. */
   enlevement: AdresseEnlevement | null
   /** Who receives it (client or sous-traitant). */
@@ -270,11 +275,21 @@ const dernier = (faits: readonly Pick<Fait, 'type' | 'date'>[], type: TypeFait) 
 
 /** The furthest step a fact proves. A delivery declared without a departure
  *  is still a delivery. */
-export function statutTransport(t: { nb_racks: number | null; faits: readonly Pick<Fait, 'type' | 'date'>[] }): StatutTransport {
+export function statutTransport(t: {
+  nb_racks: number | null
+  faits: readonly Pick<Fait, 'type' | 'date'>[]
+  /** The place books its own pickups (MATEL): « Prêt à partir » has no fact
+   *  of ours there (it packs, we learn it from its notice), so the transport
+   *  stays « en préparation » until the pickup is announced, racks or not
+   *  (Vincent 2026-12-09). */
+  enlevement_par_lieu?: boolean
+}): StatutTransport {
   if (dernier(t.faits, 'livre')) return 'livre'
   if (dernier(t.faits, 'parti')) return 'en_transit'
   if (dernier(t.faits, 'enlevement_demande')) return 'depart_demande'
-  return t.nb_racks != null && t.nb_racks > 0 ? 'pret_a_partir' : 'en_preparation'
+  if (t.enlevement_par_lieu) return 'en_preparation'
+  // Racks counted, or « Sans rack » (0): the packing is known.
+  return t.nb_racks != null ? 'pret_a_partir' : 'en_preparation'
 }
 
 export const ORDRE_STATUTS: readonly StatutTransport[] = ['en_preparation', 'pret_a_partir', 'depart_demande', 'en_transit', 'livre']
@@ -305,24 +320,27 @@ export function changementsStatut(t: {
   statut: StatutTransport
   nb_racks: number | null
   faits: readonly Pick<Fait, 'id' | 'type' | 'date' | 'sans_mail'>[]
+  /** The place books its own pickups: four steps, no « Prêt à partir ». */
+  enlevement_par_lieu?: boolean
 }): ChangementStatut[] {
-  const racks = t.nb_racks != null && t.nb_racks > 0
+  const racks = t.nb_racks != null && !t.enlevement_par_lieu
   const etapeProuvee = (type: TypeFait) => ORDRE_STATUTS.findIndex((s) => PREUVE[s] === type)
-  return ORDRE_STATUTS.map((statut, rang): ChangementStatut => {
-    if (statut === t.statut) return { statut, bloque: null, declare: null, annule: [] }
+  return ORDRE_STATUTS.flatMap((statut, rang): ChangementStatut[] => {
+    if (t.enlevement_par_lieu && statut === 'pret_a_partir') return []
+    if (statut === t.statut) return [{ statut, bloque: null, declare: null, annule: [] }]
     const annule = t.faits.filter((f) => etapeProuvee(f.type) > rang)
     const preuve = PREUVE[statut] ?? null
     const bloque = annule.some((f) => f.type === 'enlevement_demande' && !f.sans_mail)
       ? 'La demande d’enlèvement est partie par e-mail : elle ne peut pas être annulée.'
-      : statut === 'pret_a_partir' && !racks ? 'Saisissez d’abord les racks (Modifier).'
-      : statut === 'en_preparation' && racks ? 'Les racks sont comptés : le transport est prêt à partir.'
+      : statut === 'pret_a_partir' && !racks ? 'Saisissez d’abord les racks, ou « Sans rack » (Modifier).'
+      : statut === 'en_preparation' && racks ? 'Les racks sont saisis : le transport est prêt à partir.'
       : null
-    return {
+    return [{
       statut,
       bloque,
       declare: preuve && !t.faits.some((f) => f.type === preuve) ? preuve : null,
       annule: annule.map((f) => ({ id: f.id, type: f.type, date: f.date })),
-    }
+    }]
   })
 }
 
@@ -332,6 +350,7 @@ const jourMois = (ymd: string) => `${ymd.slice(8, 10)}/${ymd.slice(5, 7)}`
  *  working in normal time. `aujourdHui` is 'YYYY-MM-DD'. */
 export function actionTransport(
   t: Pick<Transport, 'statut' | 'enlevement_prevu' | 'livraison_prevue' | 'transporteur'> & {
+    enlevement_par_lieu?: boolean
     faits: readonly Pick<Fait, 'type' | 'date'>[]
     cotations?: readonly Pick<Cotation, 'transporteur' | 'etat' | 'offres'>[]
     idoffre_retenue?: number | null
@@ -352,6 +371,8 @@ export function actionTransport(
     // in their window = nothing to do, even once the racks are counted).
     const cotations = t.cotations ?? []
     if (cotations.length > 0 && !t.idoffre_retenue) return actionConsultation(cotations, false)
+    // The place books its own pickup: we wait for its notice, nothing to do.
+    if (t.enlevement_par_lieu) return null
     return t.statut === 'pret_a_partir' ? { couleur: 'rouge', geste: 'Demander l’enlèvement' } : null
   }
   if (t.statut === 'depart_demande') {
@@ -390,6 +411,9 @@ export function aujourdHuiParis(): string {
 
 const txt = (v: unknown): string => (v == null ? '' : String(v).trim())
 const num = (v: unknown): number => { const x = Number(v); return Number.isFinite(x) ? x : 0 }
+/** The racks of an envoi: null = not given yet, 0 = « Sans rack » (a parcel,
+ *  or goods the carrier palletises; migration 0111). */
+export const racksLus = (v: unknown): number | null => (v == null || !(Number(v) >= 0) ? null : Number(v))
 
 /** A document with where it leaves from and where it goes: the shape both
  *  screens are built from. */
@@ -591,7 +615,7 @@ export interface FaitBrut {
   date: string
   cree_le: string
   par: string | null
-  detail: { to?: unknown; cc?: unknown; sans_mail?: unknown } | null
+  detail: { to?: unknown; cc?: unknown; sans_mail?: unknown; annonce_par?: unknown; ramasse_le?: unknown } | null
   annule_le?: string | null
   annule_par?: string | null
 }
@@ -643,13 +667,17 @@ export function journalDe(
     const sansMail = f.type === 'enlevement_demande' && f.detail?.sans_mail === true
     const jourFait = f.type === 'parti' || f.type === 'livre' || sansMail
     const a = [...adresses(f.detail?.to), ...adresses(f.detail?.cc)]
-    const titre = sansMail ? 'Enlèvement déclaré demandé' : TITRE_FAIT[f.type]
+    const annoncePar = txt(f.detail?.annonce_par)
+    const titre = sansMail ? (annoncePar ? `Ramasse annoncée par ${annoncePar}` : 'Enlèvement déclaré demandé') : TITRE_FAIT[f.type]
     out.push({
       cle: `fait-${f.id}`,
       quand: f.cree_le,
       par: txt(f.par),
-      titre: jourFait ? `${titre} le ${dateFr(f.date)}` : titre,
-      details: sansMail ? ['Sans e-mail d’Expe : demandé par quelqu’un d’autre'] : a.length > 0 ? [`À ${a.join(', ')}`] : [],
+      // An announced pickup names its day, which can be to come (Vincent
+      // 2026-12-09): « pour le », not the day the notice was recorded.
+      titre: annoncePar && typeof f.detail?.ramasse_le === 'string' ? `${titre} pour le ${dateFr(f.detail.ramasse_le)}`
+        : jourFait ? `${titre} le ${dateFr(f.date)}` : titre,
+      details: sansMail ? (annoncePar ? [] : ['Sans e-mail d’Expe : demandé par quelqu’un d’autre']) : a.length > 0 ? [`À ${a.join(', ')}`] : [],
       annule: !!f.annule_le,
       idfait: jourFait && !f.annule_le ? Number(f.id) : null,
     })
@@ -724,7 +752,7 @@ export function changementsTransport(avant: EtatModifiable, apres: EtatModifiabl
     ['Récépissé', (s) => s.recepisse],
     ['Enlèvement prévu', (s) => dateFr(s.enlevement_prevu)],
     ['Livraison au plus tard', (s) => dateFr(s.livraison_prevue)],
-    ['Racks', (s) => (s.nb_racks == null ? '' : String(s.nb_racks))],
+    ['Racks', (s) => (s.nb_racks == null ? '' : s.nb_racks === 0 ? 'Sans rack' : String(s.nb_racks))],
     ['Poids pesé', (s) => kgJournal(s.poids_pese)],
     ['Offre retenue', (s) => s.offre_retenue],
     ['Prix convenu', (s) => libellePrix(s.prix_convenu)],
@@ -748,21 +776,25 @@ function faitDe(f: FaitBrut): Fait {
 export function transportDe(
   e: EnvoiBrut, docs: readonly DocLu[], tousFaits: readonly FaitBrut[], maintenant: string,
   lignesJournal: readonly LigneJournalBrut[] = [], nbFichiers = 0, consultation: LignesConsultation = CONSULTATION_VIDE,
+  /** The sous-traitants that order their own pickups (lib/expe-sous-traitants.ts). */
+  lieuxQuiCommandent: ReadonlySet<number> = new Set(),
 ): Transport {
   const premier = docs.find((d) => d.type === 'bon_transfert') ?? docs[0]
   // Cancelled facts are only for the journal: a status never reads them.
   const lesFaits = tousFaits.filter((f) => !f.annule_le).map(faitDe)
-  const nbRacks = e.nb_racks != null && num(e.nb_racks) > 0 ? num(e.nb_racks) : null
+  const nbRacks = racksLus(e.nb_racks)
   const idsTransporteur = new Set(docs.map((d) => d.idtransporteur))
   const unSeul = idsTransporteur.size === 1 && premier.idtransporteur > 0
   const poids = docs.reduce((n, d) => n + d.poids, 0)
-  const statut = statutTransport({ nb_racks: nbRacks, faits: lesFaits })
+  const parLieu = premier.lieu.id != null && premier.lieu.id > 0 && lieuxQuiCommandent.has(premier.lieu.id)
+  const statut = statutTransport({ nb_racks: nbRacks, faits: lesFaits, enlevement_par_lieu: parLieu })
   const t: Transport = {
     idenvoi: Number(e.id),
     statut,
     action: null,
     date: e.cree_le.slice(0, 10),
     lieu: premier.lieu,
+    enlevement_par_lieu: parLieu,
     enlevement: null,
     destinataire: premier.destinataire,
     iddestinataire_sst: docs.find((d) => d.iddestinataire_sst > 0)?.iddestinataire_sst ?? 0,
@@ -775,8 +807,8 @@ export function transportDe(
     numero_suivi: txt(e.numero_suivi),
     recepisse: txt(e.recepisse),
     nb_racks: nbRacks,
-    places_sol: nbRacks ? placesAuSol(nbRacks) : null,
-    poids_brut: nbRacks ? poidsBrut(poids, nbRacks) : null,
+    places_sol: nbRacks != null ? placesAuSol(nbRacks) : null,
+    poids_brut: nbRacks != null ? poidsBrut(poids, nbRacks) : null,
     poids_pese: e.poids_pese != null && num(e.poids_pese) > 0 ? num(e.poids_pese) : null,
     enlevement_prevu: e.enlevement_prevu,
     livraison_prevue: e.livraison_prevue,
@@ -788,7 +820,7 @@ export function transportDe(
     journal: journalDe(e, tousFaits, lignesJournal, consultation),
     nb_fichiers: nbFichiers,
     engage: lesFaits.some((f) => f.type === 'enlevement_demande' || f.type === 'parti' || f.type === 'livre'),
-    changements_statut: changementsStatut({ statut, nb_racks: nbRacks, faits: lesFaits }),
+    changements_statut: changementsStatut({ statut, nb_racks: nbRacks, faits: lesFaits, enlevement_par_lieu: parLieu }),
     cotations: cotationsDe(consultation, Number(e.id), maintenant),
     idoffre_retenue: e.idoffre_retenue != null ? Number(e.idoffre_retenue) : null,
     prix_convenu: e.prix_convenu != null ? num(e.prix_convenu) : null,
@@ -813,7 +845,7 @@ async function documentsDesEnvois(sql: Sql, ids: number[]): Promise<DocLu[]> {
 async function lireTransports(sql: Sql, envois: EnvoiBrut[], maintenant: string): Promise<Transport[]> {
   if (envois.length === 0) return []
   const ids = envois.map((e) => Number(e.id))
-  const [docs, faits, lignes, fichiers, consultation] = await Promise.all([
+  const [docs, faits, lignes, fichiers, consultation, quiCommandent] = await Promise.all([
     documentsDesEnvois(sql, ids),
     sql<FaitBrut[]>`
       SELECT id, idenvoi, type, date_fait::text AS date,
@@ -833,6 +865,7 @@ async function lireTransports(sql: Sql, envois: EnvoiBrut[], maintenant: string)
        WHERE idenvoi IN ${sql(ids)} AND supprime_le IS NULL
        GROUP BY idenvoi`,
     lireConsultations(sql, ids),
+    lieuxQuiCommandent(sql),
   ])
   const de = <T extends { idenvoi: number | null }>(rows: readonly T[], id: number) => rows.filter((r) => Number(r.idenvoi) === id)
   const transports = envois
@@ -846,6 +879,7 @@ async function lireTransports(sql: Sql, envois: EnvoiBrut[], maintenant: string)
         offres: de(consultation.offres, Number(e.id)),
         relances: de(consultation.relances, Number(e.id)),
       },
+      quiCommandent,
     ))
   const consignes = await consignesLivraison(sql, transports.map((t) => t.idadresse))
   for (const t of transports) t.consigne_livraison = consignes.get(t.idadresse) ?? ''
@@ -928,7 +962,7 @@ export interface RefDocument { type: TypeDoc; id: number }
 const corpsCreation = z.object({
   documents: z.array(z.object({ type: z.enum(['avis', 'avis_divers', 'bon_transfert']), id: z.number().int().positive() })).min(1).max(100),
   idtransporteur: z.number().int().nonnegative().optional(),
-  nb_racks: z.number().int().positive().max(200).nullable().optional(),
+  nb_racks: z.number().int().nonnegative().max(200).nullable().optional(),
 })
 
 export interface Creation {
@@ -1003,7 +1037,7 @@ export async function creerTransport(c: Creation, par: Auteur, sql: Sql = mpsPg(
   // checks, the carrier on the documents).
   const modif: ModifTransport = {}
   if (c.idtransporteur && c.idtransporteur > 0) modif.idtransporteur = c.idtransporteur
-  if (c.nb_racks) modif.nb_racks = c.nb_racks
+  if (c.nb_racks != null) modif.nb_racks = c.nb_racks
   if (Object.keys(modif).length > 0) await modifierTransport(idenvoi, modif, par, sql)
   return { idenvoi }
 }
@@ -1054,7 +1088,7 @@ export interface ModifTransport {
 }
 
 const corpsModif = z.object({
-  nb_racks: z.number().int().positive().max(200).nullable().optional(),
+  nb_racks: z.number().int().nonnegative().max(200).nullable().optional(),
   idtransporteur: z.number().int().nonnegative().optional(),
   numero_suivi: z.string().max(400).optional(),
   recepisse: z.string().max(200).optional(),
@@ -1156,7 +1190,7 @@ async function etatModifiable(tx: Sql, idenvoi: number, docs: readonly RefDocume
   }
   return {
     transporteur,
-    nb_racks: e?.nb_racks != null && num(e.nb_racks) > 0 ? num(e.nb_racks) : null,
+    nb_racks: racksLus(e?.nb_racks),
     numero_suivi: txt(e?.numero_suivi),
     recepisse: txt(e?.recepisse),
     enlevement_prevu: e?.enlevement_prevu ?? null,
@@ -1303,20 +1337,30 @@ export async function declarerFait(
 const corpsStatut = z.object({
   statut: z.enum(['en_preparation', 'pret_a_partir', 'depart_demande', 'en_transit', 'livre']),
   date: jour.nullish(),
+  /** With « parti »: the delivery day the carrier gives, to come or not
+   *  (Vincent 2026-12-09); it becomes the transport's planned delivery. */
+  livraison_prevue: jour.nullish(),
 })
 
 /** The body of PUT /api/expe/envois/:id/statut, or null. */
-export function lireStatut(body: unknown): { statut: StatutTransport; date: string | null } | null {
+export function lireStatut(body: unknown): { statut: StatutTransport; date: string | null; livraison_prevue?: string | null } | null {
   const p = corpsStatut.safeParse(body)
-  return p.success ? { statut: p.data.statut, date: p.data.date ?? null } : null
+  return p.success ? { statut: p.data.statut, date: p.data.date ?? null, livraison_prevue: p.data.livraison_prevue ?? null } : null
 }
 
 /** A person chooses the status of a transport (the pill « Changer »): what
  *  `changementsStatut` says of that choice is written in one go. `date` is
- *  the day of the fact to declare, never a day to come. */
+ *  the day of the fact to declare, never a day to come; except a pickup
+ *  announced by a place that books its own (MATEL): `date` is then the
+ *  pickup day it gave, to come or not (Vincent 2026-12-09). The fact is dated
+ *  the day it was learnt (that day at the latest), and the day becomes the
+ *  transport's « Enlèvement prévu », journaled. */
 export async function changerStatut(
-  idenvoi: number, vers: { statut: StatutTransport; date: string | null }, par: Auteur, sql: Sql = mpsPg(), aujourdHui = aujourdHuiParis(),
+  idenvoi: number, vers: { statut: StatutTransport; date: string | null; livraison_prevue?: string | null }, par: Auteur, sql: Sql = mpsPg(), aujourdHui = aujourdHuiParis(),
 ): Promise<void> {
+  // A place that books its own pickups announced it: the fact says who.
+  const avant = await lireTransport(idenvoi, sql)
+  const annoncePar = avant?.enlevement_par_lieu ? avant.lieu.nom : null
   await sql.begin(async (t) => {
     const tx = t as unknown as Sql
     await documentsDe(tx, idenvoi)
@@ -1326,15 +1370,17 @@ export async function changerStatut(
       SELECT id, type, date_fait::text AS date, COALESCE(detail->>'sans_mail', '') = 'true' AS sans_mail
         FROM envoi_evenement WHERE idenvoi = ${idenvoi} AND annule_le IS NULL ORDER BY cree_le, id`
     const faits = lus.map((f) => ({ id: Number(f.id), type: f.type, date: f.date, sans_mail: f.sans_mail }))
-    const nbRacks = envoi?.nb_racks != null && num(envoi.nb_racks) > 0 ? num(envoi.nb_racks) : null
-    const statut = statutTransport({ nb_racks: nbRacks, faits })
+    const nbRacks = racksLus(envoi?.nb_racks)
+    const parLieu = avant?.enlevement_par_lieu === true
+    const statut = statutTransport({ nb_racks: nbRacks, faits, enlevement_par_lieu: parLieu })
     // Already there (a second click, another session): nothing to write.
     if (vers.statut === statut) return
-    const plan = changementsStatut({ statut, nb_racks: nbRacks, faits }).find((c) => c.statut === vers.statut)
+    const plan = changementsStatut({ statut, nb_racks: nbRacks, faits, enlevement_par_lieu: parLieu }).find((c) => c.statut === vers.statut)
     if (!plan) return
     if (plan.bloque) throw new RefusTransport('statut_refuse', plan.bloque)
     if (plan.declare && !vers.date) throw new RefusTransport('date_invalide', 'Indiquez le jour.')
-    if (plan.declare && vers.date && vers.date > aujourdHui) throw new RefusTransport('date_invalide', 'Cette date n’est pas encore arrivée.')
+    const annonce = plan.declare === 'enlevement_demande' && annoncePar !== null
+    if (plan.declare && !annonce && vers.date && vers.date > aujourdHui) throw new RefusTransport('date_invalide', 'Cette date n’est pas encore arrivée.')
     if (plan.annule.length > 0) {
       await tx`
         UPDATE envoi_evenement SET annule_le = now(), annule_par_id = ${par.id}, annule_par = ${par.nom}
@@ -1343,8 +1389,32 @@ export async function changerStatut(
     if (plan.declare) {
       await tx`
         INSERT INTO envoi_evenement (idenvoi, type, date_fait, detail, cree_par_id, cree_par)
-        VALUES (${idenvoi}, ${plan.declare}, ${vers.date}::date,
-                ${plan.declare === 'enlevement_demande' ? tx.json({ sans_mail: true }) : null}, ${par.id}, ${par.nom})`
+        VALUES (${idenvoi}, ${plan.declare}, ${annonce && vers.date! > aujourdHui ? aujourdHui : vers.date}::date,
+                ${plan.declare === 'enlevement_demande'
+                  ? tx.json({ sans_mail: true, ...(annonce && { annonce_par: annoncePar, ramasse_le: vers.date }) })
+                  : null},
+                ${par.id}, ${par.nom})`
+    }
+    // The day a place announced becomes the planned pickup; the delivery day
+    // given at departure the planned delivery. Journaled as a modification.
+    const enlevement = annonce && vers.date ? vers.date : null
+    const livraison = plan.declare === 'parti' && vers.livraison_prevue ? vers.livraison_prevue : null
+    if (enlevement || livraison) {
+      const docs = await documentsDe(tx, idenvoi)
+      const avantModif = await etatModifiable(tx, idenvoi, docs)
+      const apres = {
+        ...avantModif,
+        ...(enlevement && { enlevement_prevu: enlevement }),
+        ...(livraison && { livraison_prevue: livraison }),
+      }
+      const changements = changementsTransport(avantModif, apres)
+      if (changements.length > 0) {
+        await tx`
+          UPDATE envoi SET enlevement_prevu = ${apres.enlevement_prevu}::date, livraison_prevue = ${apres.livraison_prevue}::date,
+                 modifie_le = now(), modifie_par_id = ${par.id}, modifie_par = ${par.nom}
+           WHERE id = ${idenvoi}`
+        await journaliser(tx, idenvoi, 'modifie', { changements }, par)
+      }
     }
   })
 }
@@ -1393,14 +1463,17 @@ export interface TransportDuBon {
 
 /** The transport a bon de transfert travels in, or null. */
 export async function transportDuBon(idbon: number, sql: Sql = mpsPg()): Promise<TransportDuBon | null> {
-  const [lien] = await sql<{ idenvoi: number; nb_racks: number | null }[]>`
-    SELECT d.idenvoi, e.nb_racks FROM envoi_document d JOIN envoi e ON e.id = d.idenvoi
+  const [lien] = await sql<{ idenvoi: number; nb_racks: number | null; par_lieu: boolean }[]>`
+    SELECT d.idenvoi, e.nb_racks, coalesce(x.commande_enlevements, false) AS par_lieu
+      FROM envoi_document d JOIN envoi e ON e.id = d.idenvoi
+      JOIN bon_transfert b ON b.idbon_transfert = d.iddocument
+      LEFT JOIN expe_sous_traitant x ON x.idsous_traitant = b.idmagasin_source AND b.idmagasin_source > 0
      WHERE d.type_doc = 'bon_transfert' AND d.iddocument = ${idbon}`
   if (!lien) return null
   const faits = await sql<{ type: TypeFait; date: string }[]>`
     SELECT type, date_fait::text AS date FROM envoi_evenement
      WHERE idenvoi = ${Number(lien.idenvoi)} AND annule_le IS NULL ORDER BY cree_le, id`
-  const statut = statutTransport({ nb_racks: lien.nb_racks, faits })
+  const statut = statutTransport({ nb_racks: lien.nb_racks, faits, enlevement_par_lieu: lien.par_lieu === true })
   return { idenvoi: Number(lien.idenvoi), statut, verrouille: statut !== 'en_preparation' && statut !== 'pret_a_partir' }
 }
 
@@ -1454,6 +1527,7 @@ export function suiviBon(b: {
   enlevement_prevu: string | null
   livraison_prevue: string | null
   faits: readonly Pick<Fait, 'type' | 'date'>[]
+  enlevement_par_lieu?: boolean
 }): SuiviBon | null {
   const dansUnTransport = b.idenvoi != null
   const statut = dansUnTransport ? statutTransport(b) : null
@@ -1464,7 +1538,7 @@ export function suiviBon(b: {
     idenvoi: b.idenvoi,
     verrouille: statut !== null && statut !== 'en_preparation' && statut !== 'pret_a_partir',
     cree_le: dansUnTransport ? b.cree_le : null,
-    nb_racks: dansUnTransport && b.nb_racks != null && b.nb_racks > 0 ? Number(b.nb_racks) : null,
+    nb_racks: dansUnTransport ? racksLus(b.nb_racks) : null,
     enlevement_prevu: dansUnTransport ? b.enlevement_prevu : null,
     livraison_prevue: dansUnTransport ? b.livraison_prevue : null,
     demande_le: dernier(b.faits, 'enlevement_demande')?.date ?? null,
@@ -1479,14 +1553,16 @@ export async function suiviDesBons(ids: readonly number[], sql: Sql = mpsPg()): 
   if (ids.length === 0) return suivis
   const bons = await sql<{
     id: number; date: string | null; idenvoi: number | null; cree_le: string | null; nb_racks: number | null
-    enlevement_prevu: string | null; livraison_prevue: string | null
+    enlevement_prevu: string | null; livraison_prevue: string | null; par_lieu: boolean
   }[]>`
     SELECT b.idbon_transfert AS id, b.date::text AS date, ed.idenvoi, e.nb_racks,
+           coalesce(x.commande_enlevements, false) AS par_lieu,
            to_char(e.cree_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS cree_le,
            e.enlevement_prevu::text AS enlevement_prevu, e.livraison_prevue::text AS livraison_prevue
       FROM bon_transfert b
       LEFT JOIN envoi_document ed ON ed.type_doc = 'bon_transfert' AND ed.iddocument = b.idbon_transfert
       LEFT JOIN envoi e ON e.id = ed.idenvoi
+      LEFT JOIN expe_sous_traitant x ON x.idsous_traitant = b.idmagasin_source AND b.idmagasin_source > 0
      WHERE b.idbon_transfert IN ${sql([...ids])}`
   const envois = [...new Set(bons.flatMap((b) => (b.idenvoi != null ? [Number(b.idenvoi)] : [])))]
   const faits = envois.length === 0 ? [] : await sql<{ idenvoi: number; type: TypeFait; date: string }[]>`
@@ -1496,7 +1572,7 @@ export async function suiviDesBons(ids: readonly number[], sql: Sql = mpsPg()): 
     const idenvoi = b.idenvoi != null ? Number(b.idenvoi) : null
     const suivi = suiviBon({
       date: b.date, idenvoi, cree_le: b.cree_le, nb_racks: b.nb_racks,
-      enlevement_prevu: b.enlevement_prevu, livraison_prevue: b.livraison_prevue,
+      enlevement_prevu: b.enlevement_prevu, livraison_prevue: b.livraison_prevue, enlevement_par_lieu: b.par_lieu === true,
       faits: idenvoi === null ? [] : faits.filter((f) => Number(f.idenvoi) === idenvoi),
     })
     if (suivi) suivis.set(Number(b.id), suivi)

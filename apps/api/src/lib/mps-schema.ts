@@ -3153,6 +3153,33 @@ SELECT idutilisateur, 'admin', 'screen_console_rh' FROM membres WHERE rh
 ON CONFLICT DO NOTHING;
 `,
   },
+  {
+    // Expe, two answers to « Laetitia is stuck at En préparation » (Vincent
+    // 2026-12-09, from her mailbox and the 21 first transports):
+    //   - envoi.nb_racks = 0 is « Sans rack »: a parcel, or goods the carrier
+    //     palletises. The packing is known all the same, so the transport is
+    //     prêt à partir. Until then a parcel of 3 kg was given « 1 rack » to
+    //     move on, and its estimate gained 40 kg.
+    //   - expe_sous_traitant: what Expe knows of a sous-traitant for its
+    //     transports, keyed by sous_traitant.idsous_traitant (ETM's row is
+    //     never changed). `commande_enlevements`: the place orders its own
+    //     pickups (MATEL books Cognard every day, « RAMASSE DU jj/mm », and
+    //     ships its DPD parcels itself), so no « Demander l'enlèvement » is
+    //     ours to do and nothing turns red while we wait for it.
+    name: '0111_expe_sous_traitants',
+    sql: `
+ALTER TABLE envoi DROP CONSTRAINT envoi_nb_racks_check;
+ALTER TABLE envoi ADD CONSTRAINT envoi_nb_racks_check CHECK (nb_racks >= 0);
+CREATE TABLE expe_sous_traitant (
+  idsous_traitant bigint PRIMARY KEY,
+  commande_enlevements boolean NOT NULL DEFAULT false,
+  modifie_le timestamptz NOT NULL DEFAULT now(),
+  modifie_par_id bigint NOT NULL DEFAULT 0,
+  modifie_par text
+);
+${grantApi('SELECT, INSERT, UPDATE', 'expe_sous_traitant')}
+`,
+  },
 ]
 
 export interface MigrationStatus {

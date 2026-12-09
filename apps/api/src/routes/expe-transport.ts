@@ -431,7 +431,15 @@ expeTransportRouter.get('/envois/:id/documents/pdf', async (req: Request, res: R
   }
 })
 
-const A_COMPTER = 'Comptez d’abord les racks de ce transport.'
+const A_COMPTER = 'Comptez d’abord les racks de ce transport, ou indiquez « Sans rack ».'
+
+/** « 1 050 kg en 3 racks gerbés (2 places au sol) », « 12 kg, sans rack (2 cartons) ». */
+export function chargeDemande(t: Pick<Transport, 'nb_racks' | 'places_sol' | 'poids_pese' | 'poids_brut' | 'poids' | 'nb_rouleaux' | 'nb_cartons'>): string {
+  const poids = kg(t.poids_pese ?? t.poids_brut ?? t.poids)
+  if (t.nb_racks == null) return `${poids} kg de marchandises (${libelleContenu(t)}), racks à préciser`
+  if (t.nb_racks === 0) return `${poids} kg, sans rack (${libelleContenu(t)})`
+  return `${poids} kg en ${pluriel(t.nb_racks, 'rack')}${t.nb_racks > 1 ? ' gerbés' : ''} (${pluriel(t.places_sol ?? 1, 'place')} au sol)`
+}
 
 /** The sheet of the pickup request; the price request (`cotation`) may leave
  *  before the racks are counted, and names the carrier asked. */
@@ -439,7 +447,7 @@ export function donneesDemande(
   t: Transport, expediteur: string, variante: 'enlevement' | 'cotation' = 'enlevement', transporteurNom?: string,
 ): DemandeEnlevementPdfData | null {
   if (!t.enlevement) return null
-  if (variante === 'enlevement' && (!t.nb_racks || t.places_sol == null || t.poids_brut == null)) return null
+  if (variante === 'enlevement' && (t.nb_racks == null || t.places_sol == null || t.poids_brut == null)) return null
   return {
     variante,
     numero: t.idenvoi,
@@ -489,7 +497,7 @@ expeTransportRouter.get('/envois/:id/demande/email-defaults', async (req: Reques
   try {
     const t = await chargerTransport(req, res)
     if (!t) return
-    if (!t.nb_racks) { res.status(409).json({ error: 'racks_a_compter', message: A_COMPTER }); return }
+    if (t.nb_racks == null) { res.status(409).json({ error: 'racks_a_compter', message: A_COMPTER }); return }
     // The carrier's contacts ticked « destinataire des demandes », else its
     // own mail (Expe › Transporteurs, lib/expe-transporteurs.ts).
     const fiche = t.idtransporteur > 0 ? await lireFiche(t.idtransporteur) : null
@@ -515,8 +523,7 @@ expeTransportRouter.get('/envois/:id/demande/email-defaults', async (req: Reques
     const body = corpsAvecConsigne([
       `Bonjour,`,
       ...(fil ? [`C’est d’accord pour votre offre${fil.prix ? ` (${fil.prix})` : ''}, merci.`] : []),
-      `Veuillez trouver ci-joint notre demande d'enlèvement : ${kg(t.poids_pese ?? t.poids_brut ?? t.poids)} kg en ${pluriel(t.nb_racks, 'rack')}` +
-        `${t.nb_racks > 1 ? ' gerbés' : ''} (${pluriel(t.places_sol ?? 1, 'place')} au sol), à enlever chez ${t.enlevement?.nom ?? 'ETS Malterre'}` +
+      `Veuillez trouver ci-joint notre demande d'enlèvement : ${chargeDemande(t)}, à enlever chez ${t.enlevement?.nom ?? 'ETS Malterre'}` +
         `${t.enlevement_prevu ? ` le ${dateCourte(t.enlevement_prevu)}` : ''}, pour livraison chez ${ou}.`,
     ], t.consigne_livraison, [
       `Merci de nous confirmer par retour la date d'enlèvement et la date de livraison.`,
