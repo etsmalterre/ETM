@@ -3715,7 +3715,7 @@ function ExpeditionTab({
               render: (r) => (
                 <span className="inline-flex items-center gap-0.5">
                   {/* LIVA #1189 — an avis on « À définir » can't leave: the
-                      three documents wait for the real address (set on the avis). */}
+                      two documents wait for the real address (set on the avis). */}
                   {r.adresse_a_definir && (
                     <span title={ADRESSE_A_DEFINIR_BLOQUE} className="inline-flex h-6 w-6 items-center justify-center text-amber-600">
                       <MapPinOff className="h-3.5 w-3.5" />
@@ -3736,16 +3736,6 @@ function ExpeditionTab({
                     onClick={(e) => { e.stopPropagation(); setEmailExpId(r.IDexpedition) }}
                   >
                     <AtSign className="h-3.5 w-3.5" />
-                  </Button>
-                  {/* Fiche de transport — internal pickup request for the carrier. */}
-                  <Button
-                    variant="ghost" size="icon" className="h-6 w-6 text-muted-foreground hover:text-accent hover:bg-accent/10"
-                    title={r.adresse_a_definir ? ADRESSE_A_DEFINIR_BLOQUE : 'Imprimer le bon de transport'}
-                    disabled={r.adresse_a_definir}
-                    onClick={(e) => { e.stopPropagation(); window.open(`${API_URL}/expeditions/formelle/${r.IDexpedition}/demande-transport/pdf`, '_blank') }}
-                  >
-                    {/* A sheet, not the truck: the truck is the avis d'expédition's icon (LIVA #1387). */}
-                    <FileText className="h-3.5 w-3.5" />
                   </Button>
                 </span>
               ),
