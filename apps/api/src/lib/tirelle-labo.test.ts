@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { delaiControle, demandesParPhase, etapeLabo, horsTolerance, type LaboRow } from './tirelle-labo.js'
 
-const TOUT = { laize: true, poids: true, stabilites: true, vrillage: true, allongement: false }
+const TOUT = { laize: true, laizeUtile: false, poids: true, stabilites: true, vrillage: true, allongement: false }
 const labo = (p: Partial<LaboRow> = {}): LaboRow => ({
   termine_le: null, a_jeter_depuis: null, a_jeter_motif: null, a_jeter_casier: null, ...p,
 })
@@ -26,7 +26,7 @@ describe('etapeLabo', () => {
   })
 
   it('a reference asking nothing before the wash goes straight to « après lavage »', () => {
-    const d = { laize: false, poids: false, stabilites: true, vrillage: false, allongement: false }
+    const d = { laize: false, laizeUtile: false, poids: false, stabilites: true, vrillage: false, allongement: false }
     expect(etapeLabo({ demandees: d, colorisDu: false, manque: ['stabilités'], labo: null })).toBe('apres_lavage')
   })
 
@@ -53,18 +53,33 @@ describe('etapeLabo with the allongement', () => {
   })
 })
 
+describe('laize utile (#1448)', () => {
+  it('measured on the round, right after the laize hors tout, when the reference asks it', () => {
+    expect(demandesParPhase({ ...TOUT, laizeUtile: true }, true).rond).toEqual(['laize', 'laize utile', 'poids', 'coloris'])
+  })
+  it('a missing laize utile keeps the lot before the wash', () => {
+    expect(etapeLabo({ demandees: { ...TOUT, laizeUtile: true }, colorisDu: false, manque: ['laize utile', 'stabilités'], labo: null })).toBe('avant_lavage')
+  })
+  it('judged on the fiche’s laize utile bounds, not the hors-tout ones', () => {
+    const t = { laize: { min: 160, max: 164 }, laizeutile: { min: 156, max: 160 }, poids: { min: 0, max: 0 }, stabh: null, stabl: null, vrillageMax: 5, allongementh: { min: 0, max: 0 }, allongementl: { min: 0, max: 0 } }
+    const m = { laize: 162, laizeutile: 158, poids: 0, stabh: null, stabl: null, vrillage: null, allongementh: null, allongementl: null, coloris: null }
+    expect(horsTolerance(m, t)).toMatchObject({ laize: false, laizeutile: false })
+    expect(horsTolerance({ ...m, laizeutile: 162 }, t)).toMatchObject({ laize: false, laizeutile: true })
+  })
+})
+
 describe('horsTolerance', () => {
-  const t = { laize: { min: 150, max: 160 }, poids: { min: 200, max: 220 }, stabh: -5, stabl: -3, vrillageMax: 5, allongementh: { min: 85, max: 95 }, allongementl: { min: 0, max: 0 } }
+  const t = { laize: { min: 150, max: 160 }, laizeutile: { min: 146, max: 150 }, poids: { min: 200, max: 220 }, stabh: -5, stabl: -3, vrillageMax: 5, allongementh: { min: 85, max: 95 }, allongementl: { min: 0, max: 0 } }
   it('reads the fiche bounds, the retrait référentiel and the vrillage max', () => {
-    const h = horsTolerance({ laize: 162, poids: 210, stabh: -6, stabl: -2, vrillage: 5, allongementh: 80, allongementl: 120, coloris: 'ecart' }, t)
-    expect(h).toEqual({ laize: true, poids: false, stabh: true, stabl: false, vrillage: false, allongementh: true, allongementl: null, coloris: true })
+    const h = horsTolerance({ laize: 162, laizeutile: 0, poids: 210, stabh: -6, stabl: -2, vrillage: 5, allongementh: 80, allongementl: 120, coloris: 'ecart' }, t)
+    expect(h).toEqual({ laize: true, laizeutile: null, poids: false, stabh: true, stabl: false, vrillage: false, allongementh: true, allongementl: null, coloris: true })
   })
   it('says nothing about what is not measured', () => {
-    const h = horsTolerance({ laize: 0, poids: 0, stabh: null, stabl: null, vrillage: null, allongementh: null, allongementl: null, coloris: null }, t)
-    expect(h).toEqual({ laize: null, poids: null, stabh: null, stabl: null, vrillage: null, allongementh: null, allongementl: null, coloris: null })
+    const h = horsTolerance({ laize: 0, laizeutile: 0, poids: 0, stabh: null, stabl: null, vrillage: null, allongementh: null, allongementl: null, coloris: null }, t)
+    expect(h).toEqual({ laize: null, laizeutile: null, poids: null, stabh: null, stabl: null, vrillage: null, allongementh: null, allongementl: null, coloris: null })
   })
   it('0 / 0 is an ultra-stable matter, within tolerance (#1358)', () => {
-    const h = horsTolerance({ laize: 155, poids: 210, stabh: 0, stabl: 0, vrillage: 0, allongementh: 90, allongementl: null, coloris: null }, t)
+    const h = horsTolerance({ laize: 155, laizeutile: 0, poids: 210, stabh: 0, stabl: 0, vrillage: 0, allongementh: 90, allongementl: null, coloris: null }, t)
     expect(h).toMatchObject({ stabh: false, stabl: false, vrillage: false })
   })
 })

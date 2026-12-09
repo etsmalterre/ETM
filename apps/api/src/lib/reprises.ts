@@ -122,7 +122,7 @@ async function mesuresLot(tx: Sql, ligneId: number, lot: string): Promise<Record
   const [s] = await tx<Record<string, unknown>[]>`
     SELECT s.idsuivilot, s.idetatlot, s.laize_sst, s.poids_sst, s.rendement_sst, s.stabl_sst, s.stabh_sst, s.vrillage_sst,
            s.laize_tirelle, s.poids_tirelle, s.rendement_tirelle, s.stabl_tirelle, s.stabh_tirelle, s.vrillage_tirelle,
-           s.allongementh_tirelle, s.allongementl_tirelle, s.coloris_tirelle, trim(s.emplacement_tirelle::text) AS emplacement_tirelle,
+           s.allongementh_tirelle, s.allongementl_tirelle, s.laizeutile_sst, s.laizeutile_tirelle, s.coloris_tirelle, trim(s.emplacement_tirelle::text) AS emplacement_tirelle,
            t.idsuivilot IS NOT NULL AS labo_connu, t.termine_le AS labo_termine_le
     FROM suivilot s LEFT JOIN tirelle_labo t ON t.idsuivilot = s.idsuivilot
     WHERE s.idligne_commande_sous_traitant = ${ligneId} AND trim(s.lot::text) = ${lot}

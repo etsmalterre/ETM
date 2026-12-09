@@ -221,6 +221,12 @@ interface SuiviLotDetail {
   allongementL_tirelle?: number | null
   /** The fiche's « Allongement H / L » min · max; 0 = no bound. */
   allongement_tolerance?: { h: { min: number; max: number }; l: { min: number; max: number } }
+  /** Laize utile (LIVA #1448), both sides: 0 = not measured, like the laize hors
+   *  tout. Absent on an older API. */
+  laizeUtile_sst?: number
+  laizeUtile_tirelle?: number
+  /** The fiche's laize utile min · max; 0 = no bound. */
+  laize_utile_tolerance?: { min: number; max: number }
   /** Malterre's coloris check against the rond 0 (LIVA #1332). Absent on an older API. */
   coloris_tirelle?: 'conforme' | 'ecart' | null
   coloris_controle?: ColorisControle
@@ -263,7 +269,7 @@ interface SuiviLotDetail {
     ennoblisseur: boolean
     malterre: boolean
     /** Per measure (#1345); absent from an older API = all asked. */
-    mesures?: Record<'ennoblisseur' | 'malterre', { laize: boolean; poids: boolean; stabilites: boolean; vrillage?: boolean; allongement?: boolean }>
+    mesures?: Record<'ennoblisseur' | 'malterre', { laize: boolean; laizeUtile?: boolean; poids: boolean; stabilites: boolean; vrillage?: boolean; allongement?: boolean }>
   }
   /** The clients its pieces are affected to: the rapport de contrôle's recipients. */
   clients_rc?: ClientRc[]
@@ -287,8 +293,12 @@ interface ColorisControle {
 }
 
 interface RefBounds {
+  /** The laize hors tout (laizeHT). */
   laize_min: number
   laize_max: number
+  /** The laize utile (#1448), merged in from laize_utile_tolerance. */
+  laize_utile_min?: number
+  laize_utile_max?: number
   poids_min: number
   poids_max: number
   stab_hauteur: number
@@ -351,6 +361,8 @@ interface EditState {
   vrillage_tirelle: string
   allongementH_tirelle: string
   allongementL_tirelle: string
+  laizeUtile_sst: string
+  laizeUtile_tirelle: string
   coloris_tirelle: '' | 'conforme' | 'ecart'
   observations: string
   emplacement_tirelle: string
@@ -383,6 +395,8 @@ function snapshotEdit(d: SuiviLotDetail): EditState {
     // 0 is a real allongement too: only null is empty.
     allongementH_tirelle: d.allongementH_tirelle == null ? '' : String(d.allongementH_tirelle),
     allongementL_tirelle: d.allongementL_tirelle == null ? '' : String(d.allongementL_tirelle),
+    laizeUtile_sst: numStr(d.laizeUtile_sst ?? 0),
+    laizeUtile_tirelle: numStr(d.laizeUtile_tirelle ?? 0),
     coloris_tirelle: d.coloris_tirelle ?? '',
     observations: d.observations ?? '',
     emplacement_tirelle: d.emplacement_tirelle ?? '',
@@ -501,6 +515,8 @@ export function QualiteSuiviLots() {
           vrillage_tirelle: edit.vrillage_tirelle,
           allongementH_tirelle: edit.allongementH_tirelle,
           allongementL_tirelle: edit.allongementL_tirelle,
+          laizeUtile_sst: edit.laizeUtile_sst,
+          laizeUtile_tirelle: edit.laizeUtile_tirelle,
           coloris_tirelle: edit.coloris_tirelle || null,
           observations: edit.observations,
           emplacement_tirelle: edit.emplacement_tirelle,
@@ -1972,8 +1988,10 @@ function RecapSection({ detail, rouge }: { detail: SuiviLotDetail; rouge: boolea
         )}
         {/* Spec banner — the lot's target values, so it keeps a divider above:
             it belongs to the lot, not to either order panel. */}
-        <div className={cn('mt-3 pt-3 border-t border-border/50 grid grid-cols-2 gap-2', detail.controles?.mesures?.malterre?.allongement ? 'sm:grid-cols-9' : 'sm:grid-cols-7')}>
+        <div className={cn('mt-3 pt-3 border-t border-border/50 grid grid-cols-2 gap-2', SPEC_COLS[7 + (detail.controles?.mesures?.malterre?.allongement ? 2 : 0) + (laizeUtileDemandee(detail) ? 1 : 0)])}>
           <SpecStat label="Laize" value={fmtNum(detail.laize_demandee)} />
+          {/* Laize utile (#1448): only on the references that ask it, on either side. */}
+          {laizeUtileDemandee(detail) && <SpecStat label="Laize utile" value={bornesTexte(detail.laize_utile_tolerance, 'cm')} />}
           <SpecStat label="Poids" value={fmtNum(detail.poids_demande)} />
           <SpecStat label="Freinte" value={fmtNum(detail.freinte_demandee * 100, 0)} suffix="%" />
           <SpecStat label="Rendement" value={fmtNum(detail.rendement_demande, 2)} highlight />
@@ -2132,13 +2150,13 @@ function RecapField({ label, value, mono, to, toTitle }: { label: string; value:
 }
 
 /** « 85 – 95 », « ≥ 85 », « ≤ 95 » from a fiche's min · max (0 = no bound); « — » without any. */
-function bornesTexte(t?: { min: number; max: number }): string {
+function bornesTexte(t?: { min: number; max: number }, unite = '%'): string {
   const min = t && t.min > 0 ? t.min : null
   const max = t && t.max > 0 ? t.max : null
   const f = (x: number) => fmtNum(x, Number.isInteger(x) ? 0 : 1)
-  if (min != null && max != null) return `${f(min)} – ${f(max)} %`
-  if (min != null) return `≥ ${f(min)} %`
-  if (max != null) return `≤ ${f(max)} %`
+  if (min != null && max != null) return `${f(min)} – ${f(max)} ${unite}`
+  if (min != null) return `≥ ${f(min)} ${unite}`
+  if (max != null) return `≤ ${f(max)} ${unite}`
   return '—'
 }
 
@@ -2439,9 +2457,18 @@ function ActionsQualiteTab({ lotId, canManage }: { lotId: number; canManage: boo
 
 // ── Contrôles tab ────────────────────────────────────────
 
+/** Static class names, so Tailwind sees them. */
+const SPEC_COLS: Record<number, string> = { 7: 'sm:grid-cols-7', 8: 'sm:grid-cols-8', 9: 'sm:grid-cols-9', 10: 'sm:grid-cols-10' }
+
+/** Does the lot's reference ask the laize utile (#1448) of either side? */
+function laizeUtileDemandee(d: SuiviLotDetail): boolean {
+  const m = d.controles?.mesures
+  return !!(m?.ennoblisseur?.laizeUtile || m?.malterre?.laizeUtile)
+}
+
 const editCardClass = 'border-l-4 border-l-accent/70 bg-accent/[0.03]'
 
-type ConformKind = 'laize' | 'poids' | 'stabH' | 'stabL' | 'rendement'
+type ConformKind = 'laize' | 'laizeUtile' | 'poids' | 'stabH' | 'stabL' | 'rendement'
 
 // A measurement's tolerance: a min/max band. `null` on a bound means "not
 // defined" (legacy stores 0 for undefined bounds — treat <=0 as absent). Stab
@@ -2463,6 +2490,7 @@ function resolveTolerance(kind: ConformKind, b: RefBounds | undefined, rdt: Tole
   }
   switch (kind) {
     case 'laize': return { min: pos(b?.laize_min), max: pos(b?.laize_max) }
+    case 'laizeUtile': return { min: pos(b?.laize_utile_min), max: pos(b?.laize_utile_max) }
     case 'poids': return { min: pos(b?.poids_min), max: pos(b?.poids_max) }
     // Stab is a symmetric tolerance: the ref_fini stores a single figure (e.g.
     // -5) meaning the fabric may move ±5% — mostly shrink, occasionally stretch.
@@ -2588,13 +2616,16 @@ function ControlesTab({
 }) {
   // Only flag conformity when a ref_fini is attached (otherwise there's nothing
   // to compare against and stab would falsely flag any shrinkage as non-conforme).
-  const bounds = detail.reference ? detail.ref_bounds : undefined
+  const bounds = detail.reference && detail.ref_bounds
+    ? { ...detail.ref_bounds, laize_utile_min: detail.laize_utile_tolerance?.min ?? 0, laize_utile_max: detail.laize_utile_tolerance?.max ?? 0 }
+    : undefined
   const controles = detail.controles ?? { ennoblisseur: true, malterre: true }
   const vrillageMax = detail.vrillage_max ?? 5
   /** Does one side hold any measure? (0 is empty for laize / poids / stab, a value for vrillage.) */
   const aDesValeurs = (cote: 'sst' | 'tirelle') =>
     [detail[`laize_${cote}`], detail[`poids_${cote}`], detail[`stabH_${cote}`], detail[`stabL_${cote}`]].some((v) => Number(v) !== 0)
     || detail[`vrillage_${cote}`] != null
+    || Number(detail[`laizeUtile_${cote}`] ?? 0) !== 0
     || (cote === 'tirelle' && (detail.allongementH_tirelle != null || detail.allongementL_tirelle != null))
   // The allongement (Malterre only, off by default): shown when the reference
   // asks it, or when the lot already holds a value.
@@ -2604,8 +2635,11 @@ function ControlesTab({
   /** A measure the reference does not ask of a side has no line on that side
    *  (the chip of the card names it), unless the lot holds a value for it — the
    *  lab tablet's rule (Vincent 2026-11-24, ref 1731: no dyer vrillage). */
-  const voir = (cote: 'sst' | 'tirelle', mesure: 'laize' | 'poids' | 'stabilites' | 'vrillage') => {
+  const voir = (cote: 'sst' | 'tirelle', mesure: 'laize' | 'laizeUtile' | 'poids' | 'stabilites' | 'vrillage') => {
     const qui = cote === 'sst' ? 'ennoblisseur' : 'malterre'
+    // The laize utile (#1448) is off by default: shown only when the reference
+    // asks it, or when the lot holds one.
+    if (mesure === 'laizeUtile') return (controles[qui] && !!controles.mesures?.[qui]?.laizeUtile) || Number(detail[`laizeUtile_${cote}`] ?? 0) !== 0
     if (controles[qui] && controles.mesures?.[qui]?.[mesure] !== false) return true
     if (mesure === 'stabilites') return detail[`stabH_${cote}`] != null || detail[`stabL_${cote}`] != null
     if (mesure === 'vrillage') return detail[`vrillage_${cote}`] != null
@@ -2616,7 +2650,8 @@ function ControlesTab({
       {/* Sous-Traitant */}
       <SidebarCard title="Sous-Traitant" icon={<Factory className="h-3.5 w-3.5 text-accent" />} highlight={isEditing} aside={<SansControle qui="ennoblisseur" asked={controles.ennoblisseur} mesures={controles.mesures?.ennoblisseur} />}>
         <CarteSansValeur.Provider value={!aDesValeurs('sst')}>
-        {voir('sst', 'laize') && <KVNum label="Laize" field="laize_sst" detailVal={detail.laize_sst} conformKind="laize" bounds={bounds} isEditing={isEditing} edit={edit} onEditField={onEditField} />}
+        {voir('sst', 'laize') && <KVNum label="Laize HT" titre="Laize hors tout" field="laize_sst" detailVal={detail.laize_sst} conformKind="laize" bounds={bounds} isEditing={isEditing} edit={edit} onEditField={onEditField} />}
+        {voir('sst', 'laizeUtile') && <KVNum label="Laize utile" field="laizeUtile_sst" detailVal={detail.laizeUtile_sst ?? 0} conformKind="laizeUtile" bounds={bounds} isEditing={isEditing} edit={edit} onEditField={onEditField} />}
         {voir('sst', 'poids') && <KVNum label="Poids" field="poids_sst" detailVal={detail.poids_sst} conformKind="poids" bounds={bounds} isEditing={isEditing} edit={edit} onEditField={onEditField} />}
         {voir('sst', 'stabilites') && (
           <>
@@ -2631,7 +2666,8 @@ function ControlesTab({
       {/* Tirelle */}
       <SidebarCard title="Tirelle" icon={<Ruler className="h-3.5 w-3.5 text-accent" />} highlight={isEditing} aside={<SansControle qui="Malterre" asked={controles.malterre} mesures={controles.mesures?.malterre} />}>
         <CarteSansValeur.Provider value={!aDesValeurs('tirelle')}>
-        {voir('tirelle', 'laize') && <KVNum label="Laize" field="laize_tirelle" detailVal={detail.laize_tirelle} conformKind="laize" bounds={bounds} isEditing={isEditing} edit={edit} onEditField={onEditField} />}
+        {voir('tirelle', 'laize') && <KVNum label="Laize HT" titre="Laize hors tout" field="laize_tirelle" detailVal={detail.laize_tirelle} conformKind="laize" bounds={bounds} isEditing={isEditing} edit={edit} onEditField={onEditField} />}
+        {voir('tirelle', 'laizeUtile') && <KVNum label="Laize utile" field="laizeUtile_tirelle" detailVal={detail.laizeUtile_tirelle ?? 0} conformKind="laizeUtile" bounds={bounds} isEditing={isEditing} edit={edit} onEditField={onEditField} />}
         {voir('tirelle', 'poids') && <KVNum label="Poids" field="poids_tirelle" detailVal={detail.poids_tirelle} conformKind="poids" bounds={bounds} isEditing={isEditing} edit={edit} onEditField={onEditField} />}
         {voir('tirelle', 'stabilites') && (
           <>
@@ -2711,12 +2747,12 @@ function SidebarCard({ title, icon, highlight, aside, children }: { title: strin
 function SansControle({ qui, asked, mesures }: {
   qui: string
   asked: boolean
-  mesures?: { laize: boolean; poids: boolean; stabilites: boolean; vrillage?: boolean }
+  mesures?: { laize: boolean; laizeUtile?: boolean; poids: boolean; stabilites: boolean; vrillage?: boolean }
 }) {
   // A side asked with every measure: nothing to say. Some measures off (#1345):
   // name them, e.g. « Sans stabilités (réf.) » on a bord côte.
   const absentes = asked && mesures
-    ? ([['laize', 'laize'], ['poids', 'poids'], ['stabilites', 'stabilités'], ['vrillage', 'vrillage']] as const).filter(([k]) => mesures[k] === false).map(([, l]) => l)
+    ? ([['laize', 'laize hors tout'], ['poids', 'poids'], ['stabilites', 'stabilités'], ['vrillage', 'vrillage']] as const).filter(([k]) => mesures[k] === false).map(([, l]) => l)
     : []
   if (asked && absentes.length === 0) return null
   const quoi = asked ? absentes.join(', ') : `contrôle ${qui}`
@@ -2753,8 +2789,11 @@ function KVNum({
   bounds,
   rdtBounds,
   zeroIsValue,
+  titre,
 }: {
   label: string
+  /** The full name on hover, when the label is shortened (« Laize HT »). */
+  titre?: string
   field: keyof EditState
   /** null = not measured. */
   detailVal: number | null
@@ -2780,6 +2819,7 @@ function KVNum({
   return (
     <MesureRow
       label={label}
+      titre={titre}
       gauge={tol && <ToleranceGauge value={currentVal ?? 0} tol={tol} conform={conform} dec={dec} zeroIsValue={zeroIsValue} />}
       schema={conformKind && conformKind !== 'rendement' ? conformKind : undefined}
       isEditing={isEditing && !!edit}

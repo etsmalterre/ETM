@@ -8,7 +8,7 @@
 //     POST /appareil/enroler                { code } → sets the `mps_tirelle` cookie
 //   The lab (enrolled tablet; reads also open to an admin session):
 //     GET  /lots                            every lot with something to do, by status
-//     POST /lots/:id/avant-lavage           { laize, poids, allongementh?, allongementl?, coloris, observations?, note? }
+//     POST /lots/:id/avant-lavage           { laize, laizeutile?, poids, allongementh?, allongementl?, coloris, observations?, note? }
 //     POST /lots/:id/apres-lavage           { stabh, stabl, vrillage, casier, observations? } — done
 //     POST /lots/:id/jete                   after a reprise: round, square, tirelle thrown
 //   The shelf (LIVA #1380, lib/tirelle-boites.ts + lib/tirelle-rangement.ts):
@@ -210,6 +210,7 @@ tirelleRouter.get('/lots', async (req: Request, res: Response) => {
 const avantBody = z
   .object({
     laize: z.union([z.number(), z.string()]).nullable().optional(),
+    laizeutile: z.union([z.number(), z.string()]).nullable().optional(),
     poids: z.union([z.number(), z.string()]).nullable().optional(),
     allongementh: z.union([z.number(), z.string()]).nullable().optional(),
     allongementl: z.union([z.number(), z.string()]).nullable().optional(),

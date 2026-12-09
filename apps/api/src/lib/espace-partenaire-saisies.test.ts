@@ -41,6 +41,10 @@ describe('the measures a partner types', () => {
   it('only the measures the reference asks are read', () => {
     expect(lireSaisieMesures({ laize: 150, stabH: -9, vrillage: 2 }, avant, ['laize', 'poids'])).toEqual({ ...avant, laize: 150 })
   })
+  it('the laize utile, when asked, like the laize (#1448)', () => {
+    expect(lireSaisieMesures({ laizeUtile: '157,6' }, avant, [...toutes, 'laizeUtile'])).toEqual({ ...avant, laizeUtile: 158 })
+    expect(lireSaisieMesures({ laizeUtile: 158 }, avant, toutes)).toEqual(avant)
+  })
   it('the typo guards of Suivi lots apply', () => {
     expect(code(() => lireSaisieMesures({ stabH: 75 }, avant, toutes))).toBe('mesure_invalide')
     expect(code(() => lireSaisieMesures({ vrillage: -1 }, avant, toutes))).toBe('mesure_invalide')

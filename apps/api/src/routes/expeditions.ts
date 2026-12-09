@@ -2308,7 +2308,7 @@ async function loadFormelleFiniLines(id: number): Promise<FormelleFiniCtx | null
 /** Prefer the suivilot row that carries operator data — measurements can be
  *  negative (stab), so check "any non-zero" plus the free-text columns. */
 function suivilotRowHasData(row: Record<string, unknown>): boolean {
-  const numCols = ['laize_sst', 'poids_sst', 'rendement_sst', 'laize_tirelle', 'poids_tirelle', 'rendement_tirelle']
+  const numCols = ['laize_sst', 'poids_sst', 'rendement_sst', 'laize_tirelle', 'poids_tirelle', 'rendement_tirelle', 'laizeutile_sst', 'laizeutile_tirelle']
   if (numCols.some((c) => Number(row[c]) !== 0 && Number.isFinite(Number(row[c])))) return true
   // A stabilité is NULL when not measured, 0 is a measure (#1358).
   if (['stabH_sst', 'stabL_sst', 'stabH_tirelle', 'stabL_tirelle'].some((c) => valeurStab(row[c]) !== null)) return true

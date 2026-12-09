@@ -31,7 +31,8 @@
 //    the first délai given against the first lot received — the partner's own figures, those of « Qualité de
 //    service », lib/qualite-service-sst.ts). Never add the relances or the answer time to it.
 //  - Since 2026-11-26 (Vincent) the partner reads ITS OWN measures of a lot (the dyer side, suivilot `*_sst`:
-//    laize, poids, stabilités, vrillage — only those the reference asks it, lib/controles-lot.ts) with the
+//    laize, poids, stabilités, vrillage, and since #1448 the laize utile — only those the reference asks it,
+//    lib/controles-lot.ts) with the
 //    tolerance each is judged by, exactly as Qualité › Suivi lots shows them (`tolerancesRef`), and types them
 //    itself, as it types its délai (lib/espace-partenaire-saisies.ts).
 //  - The lot's page (`lotPartenaire`, Vincent 2026-11-26: « permettre aux partenaires de voir toute l'information
@@ -305,8 +306,9 @@ export function defautsDuBl(remarque: string | null | undefined): string[] {
     .filter((d) => d && !/^tirell?es?$/i.test(d))
 }
 
-/** The dyer's measures of a lot. Units: laize cm, poids g/m², stabilités and vrillage %. */
-export const CLES_MESURE = ['laize', 'poids', 'stabH', 'stabL', 'vrillage'] as const
+/** The dyer's measures of a lot. Units: laize (hors tout) and laize utile (#1448) cm, poids g/m², stabilités
+ *  and vrillage %. */
+export const CLES_MESURE = ['laize', 'laizeUtile', 'poids', 'stabH', 'stabL', 'vrillage'] as const
 export type CleMesure = (typeof CLES_MESURE)[number]
 
 export interface MesureLot {
@@ -413,7 +415,7 @@ export interface CommandeDetail extends Omit<CommandeResume, 'articles'> {
 // ── The partner's control of a lot (pure, tested) ───────────
 
 /** ref_fini's tolerance figures; 0 = not set. */
-export interface BornesRef { laizeMin: number; laizeMax: number; poidsMin: number; poidsMax: number; stabHauteur: number; stabLargeur: number }
+export interface BornesRef { laizeMin: number; laizeMax: number; laizeUtileMin?: number; laizeUtileMax?: number; poidsMin: number; poidsMax: number; stabHauteur: number; stabLargeur: number }
 
 /** The tolerance of each measure, as Qualité › Suivi lots judges it (`resolveTolerance` of its page — keep both in
  *  step): laize and poids between the reference's min and max, a bound ≤ 0 being « not set »; a stabilité inside
@@ -426,6 +428,7 @@ export function tolerancesRef(b: BornesRef | undefined): Record<CleMesure, { min
   }
   return {
     laize: { min: pos(b?.laizeMin), max: pos(b?.laizeMax) },
+    laizeUtile: { min: pos(b?.laizeUtileMin), max: pos(b?.laizeUtileMax) },
     poids: { min: pos(b?.poidsMin), max: pos(b?.poidsMax) },
     stabH: sym(b?.stabHauteur),
     stabL: sym(b?.stabLargeur),
@@ -439,9 +442,10 @@ export function mesuresDuLot(valeurs: MesuresSst | undefined, bornes: BornesRef 
   if (!controles.ennoblisseur) return []
   const d = controles.mesures.ennoblisseur
   const tol = tolerancesRef(bornes)
-  const demandee: Record<CleMesure, boolean> = { laize: d.laize, poids: d.poids, stabH: d.stabilites, stabL: d.stabilites, vrillage: d.vrillage }
+  const demandee: Record<CleMesure, boolean> = { laize: d.laize, laizeUtile: d.laizeUtile, poids: d.poids, stabH: d.stabilites, stabL: d.stabilites, vrillage: d.vrillage }
   const valeur: Record<CleMesure, number | null> = {
     laize: valeurs && valeurs.laize > 0 ? valeurs.laize : null,
+    laizeUtile: valeurs && (valeurs.laizeUtile ?? 0) > 0 ? valeurs.laizeUtile! : null,
     poids: valeurs && valeurs.poids > 0 ? valeurs.poids : null,
     stabH: valeurs?.stabH ?? null,
     stabL: valeurs?.stabL ?? null,
@@ -453,7 +457,7 @@ export function mesuresDuLot(valeurs: MesuresSst | undefined, bornes: BornesRef 
 /** Malterre's own measures of the tirelle, those the reference asks IT, against the same tolerances as the
  *  partner's; the allongement against the fiche's min · max (lib/allongement.ts). Empty when it asks none. */
 export function mesuresMalterre(
-  v: { laize: number; poids: number; stabH: number | null; stabL: number | null; vrillage: number | null; allongementH: number | null; allongementL: number | null },
+  v: { laize: number; laizeUtile?: number; poids: number; stabH: number | null; stabL: number | null; vrillage: number | null; allongementH: number | null; allongementL: number | null },
   bornes: BornesRef & { allongementHMin: number; allongementHMax: number; allongementLMin: number; allongementLMax: number },
   controles: ControlesRef = CONTROLES_PAR_DEFAUT,
 ): MesureMalterre[] {
@@ -467,6 +471,7 @@ export function mesuresMalterre(
   }
   const lignes: [CleMesureMalterre, boolean, number | null][] = [
     ['laize', d.laize, v.laize > 0 ? v.laize : null],
+    ['laizeUtile', d.laizeUtile, (v.laizeUtile ?? 0) > 0 ? v.laizeUtile! : null],
     ['poids', d.poids, v.poids > 0 ? v.poids : null],
     ['stabH', d.stabilites, v.stabH],
     ['stabL', d.stabilites, v.stabL],
@@ -765,13 +770,15 @@ async function controlesDesLots(idsuivilots: number[]): Promise<Map<number, Cont
   const ids = [...new Set(idsuivilots.filter((x) => x > 0))]
   const out = new Map<number, ControleRow>()
   if (ids.length === 0) return out
-  type Row = Record<'laize' | 'poids' | 'laize_min' | 'laize_max' | 'poids_min' | 'poids_max' | 'stab_hauteur' | 'stab_largeur', number> &
+  type Row = Record<'laize' | 'laizeutile' | 'poids' | 'laize_min' | 'laize_max' | 'laizeutile_min' | 'laizeutile_max' | 'poids_min' | 'poids_max' | 'stab_hauteur' | 'stab_largeur', number> &
     { id: number; stabh: number | null; stabl: number | null; vrillage: number | null }
   const rows = await mpsPg()<Row[]>`
     SELECT s.idsuivilot AS id,
            COALESCE(s.laize_sst, 0)::float8 AS laize, COALESCE(s.poids_sst, 0)::float8 AS poids,
+           COALESCE(s.laizeutile_sst, 0)::float8 AS laizeutile,
            s.stabh_sst::float8 AS stabh, s.stabl_sst::float8 AS stabl, s.vrillage_sst::float8 AS vrillage,
            COALESCE(r.laizeht_min, 0)::float8 AS laize_min, COALESCE(r.laizeht_max, 0)::float8 AS laize_max,
+           COALESCE(r.laizeutile_min, 0)::float8 AS laizeutile_min, COALESCE(r.laizeutile_max, 0)::float8 AS laizeutile_max,
            COALESCE(r.poids_min, 0)::float8 AS poids_min, COALESCE(r.poids_max, 0)::float8 AS poids_max,
            COALESCE(r.stab_hauteur, 0)::float8 AS stab_hauteur, COALESCE(r.stab_largeur, 0)::float8 AS stab_largeur
     FROM suivilot s
@@ -781,9 +788,10 @@ async function controlesDesLots(idsuivilots: number[]): Promise<Map<number, Cont
   const ouNull = (v: number | null) => (v == null ? null : Number(v))
   for (const r of rows) {
     out.set(Number(r.id), {
-      valeurs: { laize: Number(r.laize) || 0, poids: Number(r.poids) || 0, stabH: ouNull(r.stabh), stabL: ouNull(r.stabl), vrillage: ouNull(r.vrillage) },
+      valeurs: { laize: Number(r.laize) || 0, laizeUtile: Number(r.laizeutile) || 0, poids: Number(r.poids) || 0, stabH: ouNull(r.stabh), stabL: ouNull(r.stabl), vrillage: ouNull(r.vrillage) },
       bornes: {
-        laizeMin: Number(r.laize_min) || 0, laizeMax: Number(r.laize_max) || 0, poidsMin: Number(r.poids_min) || 0, poidsMax: Number(r.poids_max) || 0,
+        laizeMin: Number(r.laize_min) || 0, laizeMax: Number(r.laize_max) || 0,
+        laizeUtileMin: Number(r.laizeutile_min) || 0, laizeUtileMax: Number(r.laizeutile_max) || 0, poidsMin: Number(r.poids_min) || 0, poidsMax: Number(r.poids_max) || 0,
         stabHauteur: Number(r.stab_hauteur) || 0, stabLargeur: Number(r.stab_largeur) || 0,
       },
     })
@@ -1048,7 +1056,7 @@ export async function lotPartenaire(idSousTraitant: number, idLot: number): Prom
   if (!v || !vu) return null
 
   type Row = Record<
-    'laize' | 'poids' | 'rendement_demande' | 'poids_min' | 'poids_max' | 'laize_min' | 'laize_max' | 'freinte' | 'rendement'
+    'laize' | 'laizeutile' | 'poids' | 'rendement_demande' | 'poids_min' | 'poids_max' | 'laize_min' | 'laize_max' | 'laizeutile_min' | 'laizeutile_max' | 'freinte' | 'rendement'
     | 'stab_hauteur' | 'stab_largeur' | 'allh_min' | 'allh_max' | 'alll_min' | 'alll_max', number> &
     Record<'stabh' | 'stabl' | 'vrillage' | 'allh' | 'alll', number | null> & { coloris: string | null }
   const [noms, controles, [r], pieces, reprises, actions, documents] = await Promise.all([
@@ -1056,12 +1064,14 @@ export async function lotPartenaire(idSousTraitant: number, idLot: number): Prom
     controlesDesLots([idLot]),
     sql<Row[]>`
       SELECT COALESCE(s.laize_tirelle, 0)::float8 AS laize, COALESCE(s.poids_tirelle, 0)::float8 AS poids,
+             COALESCE(s.laizeutile_tirelle, 0)::float8 AS laizeutile,
              s.stabh_tirelle::float8 AS stabh, s.stabl_tirelle::float8 AS stabl, s.vrillage_tirelle::float8 AS vrillage,
              s.allongementh_tirelle::float8 AS allh, s.allongementl_tirelle::float8 AS alll,
              s.coloris_tirelle AS coloris,
              COALESCE(s.rendement_demande, 0)::float8 AS rendement_demande,
              COALESCE(r.poids_min, 0)::float8 AS poids_min, COALESCE(r.poids_max, 0)::float8 AS poids_max,
              COALESCE(r.laizeht_min, 0)::float8 AS laize_min, COALESCE(r.laizeht_max, 0)::float8 AS laize_max,
+             COALESCE(r.laizeutile_min, 0)::float8 AS laizeutile_min, COALESCE(r.laizeutile_max, 0)::float8 AS laizeutile_max,
              COALESCE(r.freinte, 0)::float8 AS freinte, COALESCE(r.rendement, 0)::float8 AS rendement,
              COALESCE(r.stab_hauteur, 0)::float8 AS stab_hauteur, COALESCE(r.stab_largeur, 0)::float8 AS stab_largeur,
              COALESCE(r.allongementh_min, 0)::float8 AS allh_min, COALESCE(r.allongementh_max, 0)::float8 AS allh_max,
@@ -1086,11 +1096,12 @@ export async function lotPartenaire(idSousTraitant: number, idLot: number): Prom
   const ouNull = (x: number | null) => (x == null ? null : Number(x))
   const bornes = {
     laizeMin: Number(r.laize_min) || 0, laizeMax: Number(r.laize_max) || 0, poidsMin: Number(r.poids_min) || 0, poidsMax: Number(r.poids_max) || 0,
+    laizeUtileMin: Number(r.laizeutile_min) || 0, laizeUtileMax: Number(r.laizeutile_max) || 0,
     stabHauteur: Number(r.stab_hauteur) || 0, stabLargeur: Number(r.stab_largeur) || 0,
     allongementHMin: Number(r.allh_min) || 0, allongementHMax: Number(r.allh_max) || 0, allongementLMin: Number(r.alll_min) || 0, allongementLMax: Number(r.alll_max) || 0,
   }
   const malterre = mesuresMalterre(
-    { laize: Number(r.laize) || 0, poids: Number(r.poids) || 0, stabH: ouNull(r.stabh), stabL: ouNull(r.stabl), vrillage: ouNull(r.vrillage), allongementH: ouNull(r.allh), allongementL: ouNull(r.alll) },
+    { laize: Number(r.laize) || 0, laizeUtile: Number(r.laizeutile) || 0, poids: Number(r.poids) || 0, stabH: ouNull(r.stabh), stabL: ouNull(r.stabl), vrillage: ouNull(r.vrillage), allongementH: ouNull(r.allh), allongementL: ouNull(r.alll) },
     bornes, vu.fait.controles,
   )
   const bande = bornesRendement(Number(r.rendement_demande) || 0, {

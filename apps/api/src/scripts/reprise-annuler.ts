@@ -44,7 +44,8 @@ const sql = postgres(url, {
 })
 
 // What effacerControlesPourReprise() erases (lib/tirelle-labo.ts), and to what.
-const A_ZERO = ['laize_sst', 'poids_sst', 'rendement_sst', 'laize_tirelle', 'poids_tirelle', 'rendement_tirelle']
+const A_ZERO = ['laize_sst', 'poids_sst', 'rendement_sst', 'laize_tirelle', 'poids_tirelle', 'rendement_tirelle',
+  'laizeutile_sst', 'laizeutile_tirelle']
 const A_NULL = ['stabh_sst', 'stabl_sst', 'vrillage_sst', 'stabh_tirelle', 'stabl_tirelle', 'vrillage_tirelle',
   'coloris_tirelle', 'allongementh_tirelle', 'allongementl_tirelle']
 const jour = (d: Date | string | null) => (d ? new Date(d).toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' }) : '?')

@@ -5781,7 +5781,7 @@ async function upsertSuivilot(opts: {
  *  checked — the accented `*_demandée` spec columns are system-filled copies
  *  of ref_fini and carry no operator input. */
 function suivilotHasControles(row: Record<string, unknown>): boolean {
-  const numCols = ['laize_sst', 'poids_sst', 'rendement_sst', 'laize_tirelle', 'poids_tirelle', 'rendement_tirelle']
+  const numCols = ['laize_sst', 'poids_sst', 'rendement_sst', 'laize_tirelle', 'poids_tirelle', 'rendement_tirelle', 'laizeutile_sst', 'laizeutile_tirelle']
   if (numCols.some((c) => Number(row[c]) > 0)) return true
   // A stabilité is NULL when not measured, 0 is a measure (#1358).
   if (['stabH_sst', 'stabL_sst', 'stabH_tirelle', 'stabL_tirelle'].some((c) => valeurStab(row[c]) !== null)) return true

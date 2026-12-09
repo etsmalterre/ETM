@@ -67,6 +67,7 @@ import { FiniRollIcon } from '@/components/icons/FiniRollIcon'
 import { TmRollIcon } from '@/components/icons/TmRollIcon'
 import { RepriseColorisDialog } from '@/components/finis/RepriseColorisDialog'
 import { cn } from '@/lib/utils'
+import { invalidateLotQualityCaches } from '@/lib/cache-sync'
 import { apiFetch, API_URL } from '@/lib/api'
 import { fmtNum } from '@/lib/format'
 import { formatHfsqlDate } from '@/lib/dates'
@@ -175,6 +176,9 @@ interface RefFiniDetail {
   controle_malterre_vrillage: number
   /** Allongement H / L on the tirelle (2026-11-10): Malterre only, off by default. */
   controle_malterre_allongement: number
+  /** Laize utile (#1448), both sides, off by default. */
+  controle_ennoblisseur_laize_utile: number
+  controle_malterre_laize_utile: number
   /** « Expédier dès la réception » (#1351): En Contrôle rolls may ship. */
   expedier_des_reception: number
   archive: number
@@ -352,12 +356,16 @@ interface HeaderDraft {
   controle_ennoblisseur_vrillage: boolean
   controle_malterre_vrillage: boolean
   controle_malterre_allongement: boolean
+  controle_ennoblisseur_laize_utile: boolean
+  controle_malterre_laize_utile: boolean
   expedier_des_reception: boolean
 }
 
 /** The lot-control switches of the fiche (#1345): one per measure and per side. */
 const CONTROLE_MESURES = [
-  { mesure: 'Laize', ennoblisseur: 'controle_ennoblisseur_laize', malterre: 'controle_malterre_laize' },
+  { mesure: 'Laize hors tout', ennoblisseur: 'controle_ennoblisseur_laize', malterre: 'controle_malterre_laize' },
+  // Between the glued lisières (#1448): asked by a few clients only, off by default on both sides.
+  { mesure: 'Laize utile', ennoblisseur: 'controle_ennoblisseur_laize_utile', malterre: 'controle_malterre_laize_utile' },
   { mesure: 'Poids', ennoblisseur: 'controle_ennoblisseur_poids', malterre: 'controle_malterre_poids' },
   { mesure: 'Stabilités', ennoblisseur: 'controle_ennoblisseur_stab', malterre: 'controle_malterre_stab' },
   { mesure: 'Vrillage', ennoblisseur: 'controle_ennoblisseur_vrillage', malterre: 'controle_malterre_vrillage' },
@@ -367,7 +375,7 @@ const CONTROLE_MESURES = [
 type ControleKey = NonNullable<(typeof CONTROLE_MESURES)[number]['ennoblisseur' | 'malterre']>
 const CONTROLE_KEYS: ControleKey[] = CONTROLE_MESURES.flatMap((r) => (r.ennoblisseur ? [r.ennoblisseur, r.malterre] : [r.malterre]))
 /** The switches a new reference starts with off (all others on). */
-const CONTROLE_OFF_PAR_DEFAUT: ControleKey[] = ['controle_malterre_allongement']
+const CONTROLE_OFF_PAR_DEFAUT: ControleKey[] = ['controle_malterre_allongement', 'controle_ennoblisseur_laize_utile', 'controle_malterre_laize_utile']
 
 const numStr = (n: number | null | undefined): string => (n == null ? '' : String(n))
 
@@ -603,6 +611,10 @@ export function FinisReferences() {
   const invalidateAll = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ['refs-fini'] })
     queryClient.invalidateQueries({ queryKey: ['ref-fini', selectedId] })
+    // A fiche's controls and tolerances decide what each lot of the reference is
+    // asked (Qualité › Suivi lots, the lot's step on Sous-traitants › Commandes):
+    // without this, those screens keep their cache 5 minutes (#1448).
+    invalidateLotQualityCaches(queryClient)
   }, [queryClient, selectedId])
 
   const saveMutation = useMutation({

@@ -4,10 +4,12 @@
 // drawn by hand; the gold arrow is what the figure measures; a dashed outline is
 // the tirelle before washing.
 
-export type SchemaKind = 'laize' | 'poids' | 'stabH' | 'stabL' | 'vrillage' | 'coloris'
+export type SchemaKind = 'laize' | 'laizeUtile' | 'poids' | 'stabH' | 'stabL' | 'vrillage' | 'coloris'
 
 const LEGENDES: Record<SchemaKind, { titre: string; texte: string }> = {
-  laize: { titre: 'Laize', texte: 'Largeur du tissu, en cm.' },
+  laize: { titre: 'Laize hors tout', texte: 'Largeur totale du tissu, lisières comprises, en cm.' },
+  // LIVA #1448: the usable width between the glued lisières.
+  laizeUtile: { titre: 'Laize utile', texte: 'Largeur de tissu utilisable entre les lisières, en cm.' },
   poids: { titre: 'Poids', texte: 'Masse d’un mètre carré de tissu, en g/m².' },
   stabH: { titre: 'Stabilité hauteur', texte: 'Retrait dans la hauteur après lavage, en % (négatif = le tissu rétrécit).' },
   stabL: { titre: 'Stabilité largeur', texte: 'Retrait dans la largeur après lavage, en % (négatif = le tissu rétrécit).' },
@@ -63,6 +65,19 @@ function Dessin({ kind }: { kind: SchemaKind }) {
           <rect x={X0} y={Y0} width={X1 - X0} height={Y1 - Y0} className={tissu} strokeWidth={1.5} rx={1} />
           <path d={mailles(X0, X1, Y0, Y1)} className={maille} fill="none" strokeWidth={1.2} />
           <Fleche x1={X0} y1={Y1 + 12} x2={X1} y2={Y1 + 12} />
+        </>
+      )
+    case 'laizeUtile':
+      return (
+        <>
+          <rect x={X0} y={Y0} width={X1 - X0} height={Y1 - Y0} className={tissu} strokeWidth={1.5} rx={1} />
+          <path d={mailles(X0 + 10, X1 - 10, Y0, Y1)} className={maille} fill="none" strokeWidth={1.2} />
+          {/* The glued lisières, shaded, left out of the measure. */}
+          <rect x={X0} y={Y0} width={10} height={Y1 - Y0} className="fill-primary/25" />
+          <rect x={X1 - 10} y={Y0} width={10} height={Y1 - Y0} className="fill-primary/25" />
+          <line x1={X0 + 10} y1={Y0} x2={X0 + 10} y2={Y1 + 16} className="stroke-primary/50" strokeWidth={1} strokeDasharray="3 2" />
+          <line x1={X1 - 10} y1={Y0} x2={X1 - 10} y2={Y1 + 16} className="stroke-primary/50" strokeWidth={1} strokeDasharray="3 2" />
+          <Fleche x1={X0 + 10} y1={Y1 + 12} x2={X1 - 10} y2={Y1 + 12} />
         </>
       )
     case 'poids':

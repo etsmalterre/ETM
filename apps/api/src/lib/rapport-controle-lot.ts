@@ -156,12 +156,12 @@ export async function rapportControleLot(idsuivilot: number, idclient: number): 
   const sql = mpsPg()
   const [s] = await sql<{
     ligne: number; lot: string; idref_fini: number; idref_fini_colori: number; idcoloris: number
-    laize: number; poids: number; stabh: number | null; stabl: number | null
+    laize: number; laizeutile: number; poids: number; stabh: number | null; stabl: number | null
   }[]>`
     SELECT idligne_commande_sous_traitant AS ligne, trim(lot::text) AS lot, COALESCE(idref_fini, 0) AS idref_fini,
            COALESCE(idref_fini_colori, 0) AS idref_fini_colori, COALESCE(idcoloris, 0) AS idcoloris,
-           COALESCE(laize_tirelle, 0) AS laize, COALESCE(poids_tirelle, 0) AS poids,
-           stabh_tirelle AS stabh, stabl_tirelle AS stabl
+           COALESCE(laize_tirelle, 0) AS laize, COALESCE(laizeutile_tirelle, 0)::float8 AS laizeutile,
+           COALESCE(poids_tirelle, 0) AS poids, stabh_tirelle AS stabh, stabl_tirelle AS stabl
     FROM suivilot WHERE idsuivilot = ${idsuivilot}`
   if (!s || !(Number(s.ligne) > 0) || !s.lot) return null
 
@@ -178,9 +178,10 @@ export async function rapportControleLot(idsuivilot: number, idclient: number): 
   if (rouleaux.length === 0) return null
 
   const [rf] = Number(s.idref_fini) > 0
-    ? await sql<{ reference: string | null; designation: string | null; avec_teinture: number; lmin: number; lmax: number; pmin: number; pmax: number; sh: number; sl: number }[]>`
+    ? await sql<{ reference: string | null; designation: string | null; avec_teinture: number; lmin: number; lmax: number; umin: number; umax: number; utile: number; pmin: number; pmax: number; sh: number; sl: number }[]>`
         SELECT reference::text AS reference, designation::text AS designation, COALESCE(avec_teinture, 0) AS avec_teinture,
-               laizeht_min AS lmin, laizeht_max AS lmax, poids_min AS pmin, poids_max AS pmax,
+               laizeht_min AS lmin, laizeht_max AS lmax, laizeutile_min AS umin, laizeutile_max AS umax,
+               controle_malterre * controle_malterre_laize_utile AS utile, poids_min AS pmin, poids_max AS pmax,
                stab_hauteur AS sh, stab_largeur AS sl
         FROM ref_fini WHERE idref_fini = ${Number(s.idref_fini)}`
     : []
@@ -214,7 +215,9 @@ export async function rapportControleLot(idsuivilot: number, idclient: number): 
         lot: s.lot,
         hasSuivilot: true,
         rows: [
-          { parametre: 'Laize HT', min: nul0(rf?.lmin), max: nul0(rf?.lmax), releve: nul0(s.laize) },
+          { parametre: 'Laize hors tout', min: nul0(rf?.lmin), max: nul0(rf?.lmax), releve: nul0(s.laize) },
+          // The laize utile (#1448), only on a reference that asks it of us.
+          ...(Number(rf?.utile) > 0 ? [{ parametre: 'Laize utile', min: nul0(rf?.umin), max: nul0(rf?.umax), releve: nul0(s.laizeutile) }] : []),
           { parametre: 'Poids', min: nul0(rf?.pmin), max: nul0(rf?.pmax), releve: nul0(s.poids) },
           { parametre: 'Stab H', min: nul0(rf?.sh), max: null, releve: valeurStab(s.stabh) },
           { parametre: 'Stab L', min: nul0(rf?.sl), max: null, releve: valeurStab(s.stabl) },

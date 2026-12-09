@@ -5,7 +5,9 @@
 //   - the dyer's carton of tirelles arrives with the lot (the dyer's own
 //     controls come by mail and are typed in ETM, not here);
 //   - BEFORE THE WASH: she cuts a round and a 50 × 50 cm square (lot written on
-//     it) out of each tirelle, weighs the round, measures the laize, compares
+//     it) out of each tirelle, weighs the round, measures the laize (hors tout,
+//     and on the few references that ask it the laize utile between the glued
+//     lisières, #1448), compares
 //     the round with the « rond 0 » of the ref + coloris in the binder, and on
 //     the references that ask it stretches a 10 cm strip both ways beside a
 //     ruler: the allongement H / L in % (lib/allongement.ts, 2026-11-10);
@@ -65,7 +67,10 @@ export interface LaboRow {
 }
 
 export interface MesuresTirelle {
+  /** The laize hors tout. */
   laize: number
+  /** The laize utile (#1448), 0 = not measured. */
+  laizeutile: number
   poids: number
   /** NULL = not measured, 0 is a measure (#1358). */
   stabh: number | null
@@ -81,6 +86,7 @@ export interface MesuresTirelle {
 export function demandesParPhase(d: MesuresDemandees, colorisDu: boolean): { rond: string[]; carre: string[] } {
   const rond: string[] = []
   if (d.laize) rond.push('laize')
+  if (d.laizeUtile) rond.push('laize utile')
   if (d.poids) rond.push('poids')
   if (d.allongement) rond.push('allongement')
   if (colorisDu) rond.push('coloris')
@@ -111,7 +117,10 @@ export function etapeLabo(f: {
 // ── Tolerances (Qualité › Analyse's rules) ───────────────
 
 export interface Tolerances {
+  /** The fiche's laize hors-tout min · max. */
   laize: { min: number; max: number }
+  /** The fiche's laize utile min · max (#1448). */
+  laizeutile: { min: number; max: number }
   poids: { min: number; max: number }
   /** Référentiel retraits (negative = shrinkage); null = none. */
   stabh: number | null
@@ -124,6 +133,7 @@ export interface Tolerances {
 
 export interface HorsTolerance {
   laize: boolean | null
+  laizeutile: boolean | null
   poids: boolean | null
   stabh: boolean | null
   stabl: boolean | null
@@ -138,6 +148,7 @@ const pos = (v: number) => (v > 0 ? v : null)
 export function horsTolerance(m: MesuresTirelle, t: Tolerances): HorsTolerance {
   return {
     laize: horsBornes(pos(m.laize), t.laize.min, t.laize.max),
+    laizeutile: horsBornes(pos(m.laizeutile), t.laizeutile.min, t.laizeutile.max),
     poids: horsBornes(pos(m.poids), t.poids.min, t.poids.max),
     stabh: horsRetrait(m.stabh, t.stabh),
     stabl: horsRetrait(m.stabl, t.stabl),
@@ -216,6 +227,7 @@ interface LotBrut {
   coloris_id: string
   idcoloris: string
   laize_tirelle: string | null
+  laizeutile_tirelle: string | null
   poids_tirelle: string | null
   stabh_tirelle: string | null
   stabl_tirelle: string | null
@@ -257,7 +269,7 @@ export async function lireLotsLabo(opts: { ids?: number[] } = {}, sql: Sql = mps
            COALESCE(NULLIF(s.idref_fini, 0), l.idreference, 0) AS ref,
            COALESCE(s.idref_fini_colori, 0) AS coloris_id, COALESCE(s.idcoloris, 0) AS idcoloris,
            s.laize_tirelle, s.poids_tirelle, s.stabh_tirelle, s.stabl_tirelle, s.vrillage_tirelle, s.coloris_tirelle,
-           s.allongementh_tirelle, s.allongementl_tirelle,
+           s.allongementh_tirelle, s.allongementl_tirelle, s.laizeutile_tirelle,
            trim(s.emplacement_tirelle::text) AS emplacement, s.observations::text AS observations,
            COALESCE(s.idligne_commande_sous_traitant, 0) AS ligne_sst, COALESCE(l.idcommande_sous_traitant, 0) AS cmd_sst,
            s.stabh_demandee, s.stabl_demandee, st.nom::text AS sst,
@@ -276,6 +288,7 @@ export async function lireLotsLabo(opts: { ids?: number[] } = {}, sql: Sql = mps
     const rr = await sql<Record<string, unknown>[]>`
       SELECT idref_fini AS id, trim(reference::text) AS reference, COALESCE(avec_teinture, 0)::int AS avec_teinture,
         COALESCE(laizeht_min, 0)::float8 AS laize_min, COALESCE(laizeht_max, 0)::float8 AS laize_max,
+        COALESCE(laizeutile_min, 0)::float8 AS laizeutile_min, COALESCE(laizeutile_max, 0)::float8 AS laizeutile_max,
         COALESCE(poids_min, 0)::float8 AS poids_min, COALESCE(poids_max, 0)::float8 AS poids_max,
         COALESCE(stab_hauteur, 0)::float8 AS stab_hauteur, COALESCE(stab_largeur, 0)::float8 AS stab_largeur,
         COALESCE(allongementh_min, 0)::float8 AS allongementh_min, COALESCE(allongementh_max, 0)::float8 AS allongementh_max,
@@ -283,7 +296,7 @@ export async function lireLotsLabo(opts: { ids?: number[] } = {}, sql: Sql = mps
         controle_ennoblisseur, controle_malterre,
         controle_ennoblisseur_laize, controle_ennoblisseur_poids, controle_ennoblisseur_stab, controle_ennoblisseur_vrillage,
         controle_malterre_laize, controle_malterre_poids, controle_malterre_stab, controle_malterre_vrillage,
-        controle_malterre_allongement
+        controle_malterre_allongement, controle_ennoblisseur_laize_utile, controle_malterre_laize_utile
       FROM ref_fini WHERE idref_fini = ANY(${refIds})`
     for (const r of rr) refs.set(Number(r.id), r)
   }
@@ -327,6 +340,7 @@ export async function lireLotsLabo(opts: { ids?: number[] } = {}, sql: Sql = mps
     const avecTeinture = teinte(ref)
     const mesures: MesuresTirelle = {
       laize: num(r.laize_tirelle),
+      laizeutile: num(r.laizeutile_tirelle),
       poids: num(r.poids_tirelle),
       stabh: valeurStab(r.stabh_tirelle),
       stabl: valeurStab(r.stabl_tirelle),
@@ -338,7 +352,7 @@ export async function lireLotsLabo(opts: { ids?: number[] } = {}, sql: Sql = mps
     const colorisDu = controles.malterre && colorisAControler(avecTeinture, id, r0)
     const demandees = controles.mesures.malterre
     const manque = mesuresManquantes(
-      { laize: mesures.laize, poids: mesures.poids, stabH: mesures.stabh, stabL: mesures.stabl, vrillage: mesures.vrillage,
+      { laize: mesures.laize, laizeUtile: mesures.laizeutile, poids: mesures.poids, stabH: mesures.stabh, stabL: mesures.stabl, vrillage: mesures.vrillage,
         allongementH: mesures.allongementh, allongementL: mesures.allongementl, colorisManquant: colorisDu && !mesures.coloris },
       demandees,
     )
@@ -352,6 +366,7 @@ export async function lireLotsLabo(opts: { ids?: number[] } = {}, sql: Sql = mps
     }
     const tolerances: Tolerances = {
       laize: { min: num(fiche?.laize_min), max: num(fiche?.laize_max) },
+      laizeutile: { min: num(fiche?.laizeutile_min), max: num(fiche?.laizeutile_max) },
       poids: { min: num(fiche?.poids_min), max: num(fiche?.poids_max) },
       stabh: stabRef(r.stabh_demandee, fiche?.stab_hauteur),
       stabl: stabRef(r.stabl_demandee, fiche?.stab_largeur),
@@ -479,16 +494,18 @@ async function toucherLabo(sql: Sql, id: number): Promise<void> {
   await sql`INSERT INTO tirelle_labo (idsuivilot) VALUES (${id}) ON CONFLICT (idsuivilot) DO NOTHING`
 }
 
-/** Before the wash (on the round): laize, poids, allongement H / L (a 10 cm
+/** Before the wash (on the round): laize hors tout, laize utile (when the
+ *  reference asks it, #1448), poids, allongement H / L (a 10 cm
  *  strip, when the reference asks it), coloris vs the rond 0. Every
  *  measure the reference asks here is required; a later call corrects them.
  *  Once given, the lot moves to « après lavage » on its own. An écart of
  *  coloris carries its why into the lot's observations, like on Suivi lots
  *  (`note`, sent by builds older than the observations field). */
-export async function enregistrerAvantLavage(id: number, b: { laize?: unknown; poids?: unknown; allongementh?: unknown; allongementl?: unknown; coloris?: unknown; note?: unknown; observations?: unknown }): Promise<LotLabo | null> {
+export async function enregistrerAvantLavage(id: number, b: { laize?: unknown; laizeutile?: unknown; poids?: unknown; allongementh?: unknown; allongementl?: unknown; coloris?: unknown; note?: unknown; observations?: unknown }): Promise<LotLabo | null> {
   const l = await lotOuRefus(id)
   if (l.etape === 'a_jeter') throw new RefusLabo('lot_a_jeter', 'Ce lot est parti en reprise : jetez d’abord son rond, son carré et sa tirelle.')
-  const laize = borner(lireNombre(b.laize), 10, 400, 'Laize')
+  const laize = borner(lireNombre(b.laize), 10, 400, l.demandes.rond.includes('laize utile') ? 'Laize hors tout' : 'Laize')
+  const laizeutile = borner(lireNombre(b.laizeutile), 10, 400, 'Laize utile')
   const poids = borner(lireNombre(b.poids), 10, 2000, 'Poids')
   const coloris = b.coloris === undefined || b.coloris === null || b.coloris === '' ? null : lireVerdictColoris(b.coloris)
   if (b.coloris && !coloris) throw new RefusLabo('coloris_invalide', 'Coloris : conforme ou écart.', 400)
@@ -502,7 +519,8 @@ export async function enregistrerAvantLavage(id: number, b: { laize?: unknown; p
     throw e
   }
   const manque: string[] = []
-  if (l.demandes.rond.includes('laize') && !laize) manque.push('la laize')
+  if (l.demandes.rond.includes('laize') && !laize) manque.push(l.demandes.rond.includes('laize utile') ? 'la laize hors tout' : 'la laize')
+  if (l.demandes.rond.includes('laize utile') && !laizeutile) manque.push('la laize utile')
   if (l.demandes.rond.includes('poids') && !poids) manque.push('le poids')
   // 0 is a measure; a value already on the lot (typed on a PC) stands for the one left empty.
   if (l.demandes.rond.includes('allongement') && ((allongementh ?? l.mesures.allongementh) === null || (allongementl ?? l.mesures.allongementl) === null)) {
@@ -516,7 +534,8 @@ export async function enregistrerAvantLavage(id: number, b: { laize?: unknown; p
   await mpsPg().begin(async (t) => {
     const tx = t as unknown as Sql
     await tx`UPDATE suivilot SET
-        laize_tirelle = ${laize ?? l.mesures.laize}, poids_tirelle = ${poids ?? l.mesures.poids},
+        laize_tirelle = ${laize ?? l.mesures.laize}, laizeutile_tirelle = ${laizeutile ?? l.mesures.laizeutile},
+        poids_tirelle = ${poids ?? l.mesures.poids},
         coloris_tirelle = ${coloris ?? l.mesures.coloris},
         allongementh_tirelle = ${allongementh ?? l.mesures.allongementh},
         allongementl_tirelle = ${allongementl ?? l.mesures.allongementl}
@@ -612,7 +631,8 @@ export async function effacerControlesPourReprise(tx: Sql, ligneId: number, lot:
   await tx`UPDATE suivilot SET
       laize_sst = 0, poids_sst = 0, rendement_sst = 0, stabh_sst = NULL, stabl_sst = NULL, vrillage_sst = NULL,
       laize_tirelle = 0, poids_tirelle = 0, rendement_tirelle = 0, stabh_tirelle = NULL, stabl_tirelle = NULL,
-      vrillage_tirelle = NULL, coloris_tirelle = NULL, allongementh_tirelle = NULL, allongementl_tirelle = NULL
+      vrillage_tirelle = NULL, coloris_tirelle = NULL, allongementh_tirelle = NULL, allongementl_tirelle = NULL,
+      laizeutile_sst = 0, laizeutile_tirelle = 0
     WHERE idsuivilot = ANY(${ids})`
   // The lab's material of a received lot goes to the bin; the reworked lot
   // comes back with a new tirelle and starts again at « rond ».

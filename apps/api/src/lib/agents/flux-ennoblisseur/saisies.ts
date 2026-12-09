@@ -248,20 +248,22 @@ export async function ecrireDelai(idligne: number, delai: string, par: Auteur, c
 
 // ── The dyer's measures on a lot (« the dyer said so ») ──
 
-/** The dyer side of a lot's control (suivilot *_sst). laize / poids / stab are
- *  integers in the table; stab and vrillage NULL = not measured, 0 is a measure (#1358). */
-export interface MesuresSst { laize: number; poids: number; stabH: number | null; stabL: number | null; vrillage: number | null }
+/** The dyer side of a lot's control (suivilot *_sst). laize (hors tout) / poids / stab are
+ *  integers in the table; stab and vrillage NULL = not measured, 0 is a measure (#1358).
+ *  `laizeUtile` (#1448, laizeutile_sst): 0 = not measured; absent = left as it is on a write. */
+export interface MesuresSst { laize: number; laizeUtile?: number; poids: number; stabH: number | null; stabL: number | null; vrillage: number | null }
 
-/** One canonical text per measure set: « nothing changed » is a string comparison. */
+/** One canonical text per measure set: « nothing changed » is a string comparison. The laize
+ *  utile joins it only when measured, so the texts stored before #1448 still compare. */
 export const texteMesures = (m: MesuresSst) =>
-  JSON.stringify({ laize: m.laize, poids: m.poids, stabH: m.stabH, stabL: m.stabL, vrillage: m.vrillage })
+  JSON.stringify({ laize: m.laize, poids: m.poids, stabH: m.stabH, stabL: m.stabL, vrillage: m.vrillage, ...((m.laizeUtile ?? 0) > 0 ? { laizeUtile: m.laizeUtile } : {}) })
 
 export async function lireMesuresLot(idsuivilot: number, sql: Sql = mpsPg()): Promise<MesuresSst | null> {
-  const [r] = await sql<{ laize: number; poids: number; stabh: number | null; stabl: number | null; vrillage: number | null }[]>`
-    SELECT laize_sst AS laize, poids_sst AS poids, stabh_sst AS stabh, stabl_sst AS stabl, vrillage_sst AS vrillage
+  const [r] = await sql<{ laize: number; laizeutile: number | null; poids: number; stabh: number | null; stabl: number | null; vrillage: number | null }[]>`
+    SELECT laize_sst AS laize, laizeutile_sst AS laizeutile, poids_sst AS poids, stabh_sst AS stabh, stabl_sst AS stabl, vrillage_sst AS vrillage
     FROM suivilot WHERE idsuivilot = ${idsuivilot}`
   if (!r) return null
-  return { laize: Number(r.laize) || 0, poids: Number(r.poids) || 0, stabH: valeurStab(r.stabh), stabL: valeurStab(r.stabl), vrillage: r.vrillage == null ? null : Number(r.vrillage) }
+  return { laize: Number(r.laize) || 0, laizeUtile: Number(r.laizeutile) || 0, poids: Number(r.poids) || 0, stabH: valeurStab(r.stabh), stabL: valeurStab(r.stabl), vrillage: r.vrillage == null ? null : Number(r.vrillage) }
 }
 
 /** Write the dyer side of a lot's control, as a person would on Suivi lots. Returns what was there. */
@@ -272,6 +274,7 @@ export async function ecrireMesures(idsuivilot: number, m: MesuresSst, sql: Sql 
     UPDATE suivilot SET laize_sst = ${Math.round(m.laize)}, poids_sst = ${Math.round(m.poids)},
       stabh_sst = ${m.stabH == null ? null : Math.round(m.stabH)}, stabl_sst = ${m.stabL == null ? null : Math.round(m.stabL)}, vrillage_sst = ${m.vrillage}
     WHERE idsuivilot = ${idsuivilot}`
+  if (m.laizeUtile !== undefined) await sql`UPDATE suivilot SET laizeutile_sst = ${m.laizeUtile} WHERE idsuivilot = ${idsuivilot}`
   return avant
 }
 

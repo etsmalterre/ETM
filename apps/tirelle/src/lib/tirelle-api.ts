@@ -11,7 +11,10 @@ export interface Appareil {
 }
 
 export interface MesuresTirelle {
+  /** The laize hors tout; 0 = not measured. */
   laize: number
+  /** The laize utile between the glued lisières (#1448); 0 = not measured. Absent on an older API. */
+  laizeutile?: number
   poids: number
   /** null = not measured, 0 is a measure (#1358). */
   stabh: number | null
@@ -25,6 +28,8 @@ export interface MesuresTirelle {
 
 export interface Tolerances {
   laize: { min: number; max: number }
+  /** The fiche's laize utile min · max (#1448); 0 = no bound. Absent on an older API. */
+  laizeutile?: { min: number; max: number }
   poids: { min: number; max: number }
   stabh: number | null
   stabl: number | null
@@ -54,7 +59,7 @@ export interface LotLabo {
   manque: string[]
   mesures: MesuresTirelle
   tolerances: Tolerances
-  hors: Record<'laize' | 'poids' | 'stabh' | 'stabl' | 'vrillage' | 'allongementh' | 'allongementl' | 'coloris', boolean | null>
+  hors: Record<'laize' | 'laizeutile' | 'poids' | 'stabh' | 'stabl' | 'vrillage' | 'allongementh' | 'allongementl' | 'coloris', boolean | null>
   rond0: { lot: string; date: string | null; estCeLot: boolean } | null
   emplacement: string
   /** The lot's observations — the same field as Qualité › Suivi lots in ETM. */
@@ -91,7 +96,7 @@ export const fetchLots = () => apiFetch<LotsLabo>('/tirelle/lots')
 const post = <T = { ok: true }>(path: string, body?: unknown) =>
   apiFetch<T>(path, { method: 'POST', body: JSON.stringify(body ?? {}) })
 
-export const enregistrerAvantLavage = (id: number, b: { laize: string; poids: string; allongementh: string; allongementl: string; coloris: VerdictColoris | null; observations: string }) =>
+export const enregistrerAvantLavage = (id: number, b: { laize: string; laizeutile: string; poids: string; allongementh: string; allongementl: string; coloris: VerdictColoris | null; observations: string }) =>
   post<{ lot: LotLabo | null }>(`/tirelle/lots/${id}/avant-lavage`, b)
 export const terminerApresLavage = (id: number, b: { stabh: string; stabl: string; vrillage: string; casier: string; observations: string }) =>
   post(`/tirelle/lots/${id}/apres-lavage`, b)

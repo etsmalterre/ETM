@@ -89,7 +89,8 @@ export function lireSaisieMesures(saisie: Partial<Record<CleMesure, unknown>>, a
   const m = { ...avant }
   const donnee = (c: CleMesure) => demandees.includes(c) && c in saisie
   try {
-    if (donnee('laize')) m.laize = lireSaisieEntier(saisie.laize, 'La laize', LAIZE_SAISIE_MAX, 'cm')
+    if (donnee('laize')) m.laize = lireSaisieEntier(saisie.laize, demandees.includes('laizeUtile') ? 'La laize hors tout' : 'La laize', LAIZE_SAISIE_MAX, 'cm')
+    if (donnee('laizeUtile')) m.laizeUtile = lireSaisieEntier(saisie.laizeUtile, 'La laize utile', LAIZE_SAISIE_MAX, 'cm')
     if (donnee('poids')) m.poids = lireSaisieEntier(saisie.poids, 'Le poids', POIDS_SAISIE_MAX, 'g/m²')
     if (donnee('stabH')) m.stabH = lireSaisieStab('stabH', saisie.stabH, 'La stabilité en hauteur')
     if (donnee('stabL')) m.stabL = lireSaisieStab('stabL', saisie.stabL, 'La stabilité en largeur')

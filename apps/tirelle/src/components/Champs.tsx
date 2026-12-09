@@ -164,6 +164,7 @@ export function ChampNombre({
 export function aidesTolerance(t: Tolerances) {
   return {
     laize: texteBornes(t.laize, 'cm'),
+    laizeutile: texteBornes(t.laizeutile ?? { min: 0, max: 0 }, 'cm'),
     poids: texteBornes(t.poids, 'g/m²'),
     stabh: t.stabh != null ? `≥ ${fmt(t.stabh)} %` : null,
     stabl: t.stabl != null ? `≥ ${fmt(t.stabl)} %` : null,

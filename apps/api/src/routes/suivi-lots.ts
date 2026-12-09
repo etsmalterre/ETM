@@ -735,6 +735,23 @@ suiviLotsRouter.get('/:id', async (req: Request, res: Response) => {
         }
       })()),
 
+      // Laize utile (LIVA #1448, lib/controles-lot.ts): both sides, 0 = not
+      // measured like the laize (hors tout); the tolerance is the fiche's
+      // laize utile min · max.
+      ...(await (async () => {
+        const [m] = await mpsPg()<{ sst: number; tir: number }[]>`
+          SELECT COALESCE(laizeutile_sst, 0)::float8 AS sst, COALESCE(laizeutile_tirelle, 0)::float8 AS tir
+          FROM suivilot WHERE idsuivilot = ${id}`
+        const [f] = IDref_fini > 0 ? await mpsPg()<{ min: number; max: number }[]>`
+          SELECT COALESCE(laizeutile_min, 0)::float8 AS min, COALESCE(laizeutile_max, 0)::float8 AS max
+          FROM ref_fini WHERE idref_fini = ${IDref_fini}` : []
+        return {
+          laizeUtile_sst: Number(m?.sst ?? 0),
+          laizeUtile_tirelle: Number(m?.tir ?? 0),
+          laize_utile_tolerance: { min: Number(f?.min ?? 0), max: Number(f?.max ?? 0) },
+        }
+      })()),
+
       // Coloris against the rond 0 (LIVA #1332, lib/coloris-lot.ts).
       coloris_tirelle: lireVerdictColoris((await mpsPg()<{ v: string | null }[]>`
         SELECT coloris_tirelle AS v FROM suivilot WHERE idsuivilot = ${id}`)[0]?.v),
@@ -772,6 +789,7 @@ suiviLotsRouter.get('/:id', async (req: Request, res: Response) => {
       //   stab  : val ≥ ref_fini.stab_hauteur / stab_largeur (max shrinkage)
       ...(await cycleDuDetail(id, cmdId, ligneId, lot)),
 
+      // laize = the laize hors tout (laizeHT); the laize utile's bounds are in laize_utile_tolerance.
       ref_bounds: {
         laize_min: n(fixedRef?.laizeHT_Min),
         laize_max: n(fixedRef?.laizeHT_Max),
@@ -1126,6 +1144,21 @@ suiviLotsRouter.put('/:id', async (req: Request, res: Response) => {
       throw e
     }
 
+    // Laize utile (#1448), both sides: 0 / empty = not measured, like the laize.
+    // A field the body leaves out keeps its value.
+    const laizesUtiles: Array<['laizeutile_sst' | 'laizeutile_tirelle', number]> = []
+    for (const [champ, col, libelle] of [['laizeUtile_sst', 'laizeutile_sst', 'ennoblisseur'], ['laizeUtile_tirelle', 'laizeutile_tirelle', 'Malterre']] as const) {
+      if (!(champ in b)) continue
+      const brut = b[champ]
+      const s = brut === null || brut === undefined ? '' : String(brut).trim().replace(',', '.')
+      const v = s === '' ? 0 : Number(s)
+      if (!Number.isFinite(v) || v < 0 || v > 400) {
+        res.status(400).json({ error: 'laize_utile_invalide', champ, message: `Laize utile ${libelle} : un nombre de 0 à 400 cm.` })
+        return
+      }
+      laizesUtiles.push([col, Math.round(v * 10) / 10])
+    }
+
     // The tirelle's location is a box of the lab's shelf (A1 to F8, #1380), picked,
     // never typed: « vider la boîte » finds its lots by that exact name. The form
     // sends every field on « Enregistrer », so what was stored before the boxes
@@ -1161,6 +1194,10 @@ suiviLotsRouter.put('/:id', async (req: Request, res: Response) => {
     for (const [col, v] of allongements) {
       if (col === 'allongementh_tirelle') await mpsPg()`UPDATE suivilot SET allongementh_tirelle = ${v} WHERE idsuivilot = ${id}`
       else await mpsPg()`UPDATE suivilot SET allongementl_tirelle = ${v} WHERE idsuivilot = ${id}`
+    }
+    for (const [col, v] of laizesUtiles) {
+      if (col === 'laizeutile_sst') await mpsPg()`UPDATE suivilot SET laizeutile_sst = ${v} WHERE idsuivilot = ${id}`
+      else await mpsPg()`UPDATE suivilot SET laizeutile_tirelle = ${v} WHERE idsuivilot = ${id}`
     }
     const parLot = req.userId !== undefined ? await auteur(req.userId) : null
     // The coloris verdict (#1332): 'conforme' | 'ecart' | null; left as is when absent.

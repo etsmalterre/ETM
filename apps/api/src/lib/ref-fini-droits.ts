@@ -22,6 +22,7 @@ const BOOLEEN = [
   'controle_ennoblisseur_laize', 'controle_ennoblisseur_poids', 'controle_ennoblisseur_stab',
   'controle_malterre_laize', 'controle_malterre_poids', 'controle_malterre_stab',
   'controle_ennoblisseur_vrillage', 'controle_malterre_vrillage', 'controle_malterre_allongement',
+  'controle_ennoblisseur_laize_utile', 'controle_malterre_laize_utile',
   'expedier_des_reception',
 ] as const
 

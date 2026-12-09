@@ -130,6 +130,8 @@ describe('the partner’s control of a lot', () => {
   it('the tolerances are those of Suivi lots', () => {
     expect(tolerancesRef(bornes)).toEqual({
       laize: { min: 150, max: 160 },
+      // The laize utile's own bounds (#1448): none on this fiche.
+      laizeUtile: { min: null, max: null },
       // A bound of 0 is « not set ».
       poids: { min: null, max: 165 },
       // One figure, a symmetric band; none = no tolerance.
@@ -146,6 +148,16 @@ describe('the partner’s control of a lot', () => {
     const sansStab: ControlesRef = { ...CONTROLES_PAR_DEFAUT, mesures: { ...CONTROLES_PAR_DEFAUT.mesures, ennoblisseur: { ...CONTROLES_PAR_DEFAUT.mesures.ennoblisseur, stabilites: false, vrillage: false } } }
     expect(mesuresDuLot(valeurs, bornes, sansStab).map((m) => m.cle)).toEqual(['laize', 'poids'])
     expect(mesuresDuLot(valeurs, bornes, { ...CONTROLES_PAR_DEFAUT, ennoblisseur: false })).toEqual([])
+  })
+  it('the laize utile only when the reference asks it, judged on its own bounds (#1448)', () => {
+    const valeurs = { laize: 162, laizeUtile: 158, poids: 270, stabH: 0, stabL: 0, vrillage: 1 }
+    const b = { ...bornes, laizeMin: 160, laizeMax: 164, laizeUtileMin: 156, laizeUtileMax: 160 }
+    expect(mesuresDuLot(valeurs, b).map((m) => m.cle)).not.toContain('laizeUtile')
+    const avec: ControlesRef = { ...CONTROLES_PAR_DEFAUT, mesures: { ...CONTROLES_PAR_DEFAUT.mesures, ennoblisseur: { ...CONTROLES_PAR_DEFAUT.mesures.ennoblisseur, laizeUtile: true } } }
+    const m = mesuresDuLot(valeurs, b, avec)
+    expect(m.map((x) => x.cle)).toEqual(['laize', 'laizeUtile', 'poids', 'stabH', 'stabL', 'vrillage'])
+    expect(m[1]).toEqual({ cle: 'laizeUtile', valeur: 158, min: 156, max: 160 })
+    expect(mesuresDuLot({ ...valeurs, laizeUtile: 0 }, b, avec)[1].valeur).toBeNull()
   })
   it('measured once the partner finishes the lot, never before the stenter nor once validated', () => {
     expect([...LOT_MESURABLE].sort()).toEqual(['coloris_valide', 'en_controle', 'en_reprise', 'mesures_a_transmettre'])

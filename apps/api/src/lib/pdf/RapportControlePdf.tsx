@@ -9,7 +9,8 @@
 // Tolerances come from ref_fini (laizeHT/poids min-max, stab_hauteur/largeur)
 // and the "valeur relevée" is the in-house tirelle measurement from suivilot.
 // Legacy prints the same fixed 4 parameters (Laize HT, Poids, Stab H, Stab L)
-// per lot; a lot with no suivilot row keeps its tolerance rows with a blank
+// per lot, now « Laize hors tout », + « Laize utile » on a reference that asks
+// it (#1448); a lot with no suivilot row keeps its tolerance rows with a blank
 // relevé column.
 
 import React from 'react'
@@ -18,7 +19,7 @@ import { MalterreDocument, UserIcon, MessageSquareIcon, TagIcon } from './Malter
 import { colors, sizes } from './theme.js'
 
 export interface RcRow {
-  /** "Laize HT" · "Poids" · "Stab H" · "Stab L" */
+  /** "Laize hors tout" · ("Laize utile") · "Poids" · "Stab H" · "Stab L" */
   parametre: string
   min: number | null
   max: number | null

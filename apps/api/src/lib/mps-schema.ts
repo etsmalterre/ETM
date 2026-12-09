@@ -3180,6 +3180,22 @@ CREATE TABLE expe_sous_traitant (
 ${grantApi('SELECT, INSERT, UPDATE', 'expe_sous_traitant')}
 `,
   },
+  {
+    // Laize utile (LIVA #1448, Vincent 2026-12-09, lib/controles-lot.ts): the
+    // width of usable matter between glued lisières, asked by one client
+    // (Simone Pérèle, EDF85/55) on top of the laize hors tout. A sixth lot
+    // measure on BOTH sides, OFF by default everywhere: Vincent switches it on
+    // by hand on the reference concerned. 0 = not measured, like the laize.
+    name: '0112_laize_utile',
+    sql: `
+ALTER TABLE ref_fini
+  ADD COLUMN controle_ennoblisseur_laize_utile smallint NOT NULL DEFAULT 0 CHECK (controle_ennoblisseur_laize_utile IN (0, 1)),
+  ADD COLUMN controle_malterre_laize_utile smallint NOT NULL DEFAULT 0 CHECK (controle_malterre_laize_utile IN (0, 1));
+ALTER TABLE suivilot
+  ADD COLUMN laizeutile_sst double precision DEFAULT 0,
+  ADD COLUMN laizeutile_tirelle double precision DEFAULT 0;
+`,
+  },
 ]
 
 export interface MigrationStatus {

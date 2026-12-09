@@ -576,6 +576,7 @@ function AvantLavage({ lot, correction = false, onAnnuler, onFait }: {
   onFait: () => void
 }) {
   const [laize, setLaize] = useState(fmt(lot.mesures.laize || null))
+  const [laizeutile, setLaizeutile] = useState(fmt(lot.mesures.laizeutile || null))
   const [poids, setPoids] = useState(fmt(lot.mesures.poids || null))
   const [coloris, setColoris] = useState<VerdictColoris | null>(lot.mesures.coloris)
   // 0 is a real allongement: only null is empty.
@@ -585,18 +586,23 @@ function AvantLavage({ lot, correction = false, onAnnuler, onFait }: {
   const aides = aidesTolerance(lot.tolerances)
   const demande = (m: string) => lot.demandes.rond.includes(m)
   const mut = useMutation({
-    mutationFn: () => enregistrerAvantLavage(lot.idsuivilot, { laize, poids, allongementh, allongementl, coloris, observations }),
+    mutationFn: () => enregistrerAvantLavage(lot.idsuivilot, { laize, laizeutile, poids, allongementh, allongementl, coloris, observations }),
     onSuccess: onFait,
   })
+  // The laize utile (#1448), asked on a few references only: then the laize is
+  // named « hors tout » so the two are never confused.
+  const utile = demande('laize utile')
+  const tolUtile = lot.tolerances.laizeutile ?? { min: 0, max: 0 }
   const allongementFait = !demande('allongement') || (lireNombre(allongementh) != null && lireNombre(allongementl) != null)
   const manque = [
-    demande('laize') && !lireNombre(laize) && 'la laize',
+    demande('laize') && !lireNombre(laize) && (utile ? 'la laize hors tout' : 'la laize'),
+    utile && !lireNombre(laizeutile) && 'la laize utile',
     demande('poids') && !lireNombre(poids) && 'le poids',
     !allongementFait && 'l’allongement',
     demande('coloris') && !coloris && 'le coloris',
   ].filter(Boolean) as string[]
-  const mesuresFaites = (!demande('laize') || !!lireNombre(laize)) && (!demande('poids') || !!lireNombre(poids))
-  const mesureRond = demande('laize') || demande('poids')
+  const mesuresFaites = (!demande('laize') || !!lireNombre(laize)) && (!utile || !!lireNombre(laizeutile)) && (!demande('poids') || !!lireNombre(poids))
+  const mesureRond = demande('laize') || utile || demande('poids')
   const decoupe = <>Découpez le <strong className="text-foreground">rond</strong> et le <strong className="text-foreground">carré de 50 × 50 cm</strong>, lot écrit dessus.</>
   let n = 0
   const action = (
@@ -634,8 +640,12 @@ function AvantLavage({ lot, correction = false, onAnnuler, onFait }: {
           // The laize is measured on the tirelle, its weight from the round: a title only (Vincent 2026-11-09).
           <Tache n={++n} titre="Mesurer la tirelle" fait={mesuresFaites}>
             {demande('laize') && (
-              <ChampNombre grand label="Laize" unite="cm" valeur={laize} onChange={setLaize} jauge={bornes(lot.tolerances.laize)}
+              <ChampNombre grand label={utile ? 'Laize hors tout' : 'Laize'} unite="cm" valeur={laize} onChange={setLaize} jauge={bornes(lot.tolerances.laize)}
                 aide={aides.laize} hors={horsBornes(lireNombre(laize), lot.tolerances.laize)} />
+            )}
+            {utile && (
+              <ChampNombre grand label="Laize utile" unite="cm" valeur={laizeutile} onChange={setLaizeutile} jauge={bornes(tolUtile)}
+                aide={aides.laizeutile} hors={horsBornes(lireNombre(laizeutile), tolUtile)} />
             )}
             {demande('poids') && (
               <ChampNombre grand label="Poids" unite="g/m²" valeur={poids} onChange={setPoids} jauge={bornes(lot.tolerances.poids)}
@@ -794,8 +804,10 @@ function ApresLavage({ lot, onCorriger, onFait }: { lot: LotLabo; onCorriger: ()
 function RecapRond({ lot, onCorriger }: { lot: LotLabo; onCorriger: () => void }) {
   const m = lot.mesures
   const demande = (k: string) => lot.demandes.rond.includes(k)
-  const parts: Array<{ k: 'laize' | 'poids' | 'allongementh' | 'allongementl' | 'coloris'; icone: typeof Scissors; texte: string }> = []
-  if (demande('laize')) parts.push({ k: 'laize', icone: Ruler, texte: `${fmt(m.laize || null) || '—'} cm` })
+  const parts: Array<{ k: 'laize' | 'laizeutile' | 'poids' | 'allongementh' | 'allongementl' | 'coloris'; icone: typeof Scissors; texte: string }> = []
+  const utile = demande('laize utile')
+  if (demande('laize')) parts.push({ k: 'laize', icone: Ruler, texte: `${utile ? 'HT ' : ''}${fmt(m.laize || null) || '—'} cm` })
+  if (utile) parts.push({ k: 'laizeutile', icone: Ruler, texte: `utile ${fmt(m.laizeutile || null) || '—'} cm` })
   if (demande('poids')) parts.push({ k: 'poids', icone: Ruler, texte: `${fmt(m.poids || null) || '—'} g/m²` })
   if (demande('allongement')) {
     parts.push({ k: 'allongementh', icone: Ruler, texte: `H ${fmt(m.allongementh ?? null) || '—'} %` })
