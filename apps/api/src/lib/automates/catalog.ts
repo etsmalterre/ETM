@@ -1,8 +1,15 @@
-// Agents IA › Automates — the catalog. An automate is a DETERMINISTIC script
-// run by the MPS API (no LLM, unlike lib/agents/): code + a stored state
-// (mode, feedback, runs — store.ts). It runs on the agents' engine
+// Console › Automates and Tâches planifiées — the catalog. Every entry is a
+// DETERMINISTIC script run by the MPS API (no LLM, unlike lib/agents/): code + a
+// stored state (mode, feedback, runs — store.ts). It runs on the agents' engine
 // (lib/agents/scheduler.ts, one lock per tâche, production-only tick) through
-// execution.ts. Adding an automate = one entry here + its module.
+// execution.ts. Adding one = one entry here + its module.
+//
+// Two natures (Vincent 2026-12-09), same engine, same store:
+// - an AUTOMATE is a deterministic agent: it runs on tasks, asks users for their
+//   opinion (retours), and improves version after version (essai, then actif);
+// - a TÂCHE PLANIFIÉE is a background job nobody gives feedback on: actif or off,
+//   no essai, no retours (its `versions` stay here to document the changes).
+// A new entry is a tâche unless people will judge what it does.
 
 import type { Declenchement } from '../agents/catalog.js'
 import { declarerEtatInitial, type AutomateMode, type AutomateState, type AutomateStatut } from './store.js'
@@ -24,10 +31,15 @@ export interface Issue {
   empreinte?: string
 }
 
+/** automate = judged by people, essai + retours; tache = background job, actif / off only. */
+export type NatureAutomate = 'automate' | 'tache'
+
 export interface AutomateDef {
   slug: string
-  /** The app whose « Agents IA › Automates » shows it (lib/agents/app-scope.ts). Absent = ETM. */
+  /** The app whose console section shows it (lib/agents/app-scope.ts). Absent = ETM. */
   app?: AppIa
+  /** Absent = « automate ». A « tache » has no essai and no retours (routes/automates.ts). */
+  nature?: NatureAutomate
   nom: string
   description: string
   /** The code version — bump it (and add a `versions` line) with every behaviour change. */
@@ -86,7 +98,8 @@ export const AUTOMATES: readonly AutomateDef[] = [
   },
   {
     slug: rapportsPointage.SLUG_RAPPORT,
-    // TRM's pointage, TRM's subscribers: piloted from TRM's Agents IA (2026-10-01).
+    nature: 'tache',
+    // TRM's pointage, TRM's subscribers: piloted from TRM's tab of the console (2026-10-01).
     app: 'trm',
     nom: 'Rapport de pointage',
     description:
@@ -116,6 +129,7 @@ export const AUTOMATES: readonly AutomateDef[] = [
   },
   {
     slug: rapportsPointage.SLUG_BILAN,
+    nature: 'tache',
     app: 'trm',
     nom: 'Bilan des heures annualisées',
     description:
@@ -145,6 +159,7 @@ export const AUTOMATES: readonly AutomateDef[] = [
   },
   {
     slug: tachesRouges.SLUG,
+    nature: 'tache',
     nom: 'Tâches rouges',
     description:
       'Relève toutes les 10 minutes ce qui est rouge dans les listes d’ETM (commandes clients, ennoblissement, tricotage, suivi des lots, commandes de fil, points du Superviseur, factures sous-traitants) et note depuis quand. C’est ce qui permet d’envoyer une tâche restée rouge plus de 2 jours ouvrés à la personne abonnée aux « Tâches en retard ».',
@@ -173,6 +188,7 @@ export const AUTOMATES: readonly AutomateDef[] = [
   },
   {
     slug: chargeOps.SLUG,
+    nature: 'tache',
     nom: 'Charge opérationnelle',
     description:
       'Relève chaque heure le flux de mails de quatre boîtes (contact@, Isabelle, Laetitia, Nico) et chaque nuit les écritures faites dans les applications, par compte et par écran. C’est ce qui alimente la section « Charge opérationnelle » de la console, pour voir sur le long terme si les agents font bouger les courbes.',
@@ -205,6 +221,7 @@ export const AUTOMATES: readonly AutomateDef[] = [
   },
   {
     slug: notifAFairePartir.SLUG,
+    nature: 'tache',
     app: 'expe',
     nom: 'Notifications À faire partir',
     description:
@@ -242,6 +259,10 @@ export function automateDef(slug: string, app?: AppIa): AutomateDef | undefined 
   return AUTOMATES.find((a) => a.slug === slug && (!app || deLApp(a, app)))
 }
 
-export function automatesDe(app: AppIa): AutomateDef[] {
-  return AUTOMATES.filter((a) => deLApp(a, app))
+export function automatesDe(app: AppIa, nature?: NatureAutomate): AutomateDef[] {
+  return AUTOMATES.filter((a) => deLApp(a, app) && (!nature || natureDe(a) === nature))
+}
+
+export function natureDe(def: AutomateDef): NatureAutomate {
+  return def.nature ?? 'automate'
 }

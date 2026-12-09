@@ -1,4 +1,4 @@
-// Automate « Charge opérationnelle »: the hourly collector behind the console
+// Tâche planifiée « Charge opérationnelle » (an automate entry of nature 'tache', catalog.ts): the hourly collector behind the console
 // section of the same name (lib/charge-ops/, PG `mail_flux` and
 // `activite_jour`, migration 0100).
 //

@@ -1,4 +1,4 @@
-// Agents IA › Automates — JSON-file store, beside the agents' (same plumbing,
+// Console › Automates and Tâches planifiées (catalog.ts) — JSON-file store, beside the agents' (same plumbing,
 // lib/agents/json-store.ts). Layout:
 //   data/automates/state.json          one entry per automate slug
 //   data/automates/runs-<slug>.json    the runs worth keeping, newest last

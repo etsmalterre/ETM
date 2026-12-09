@@ -1,6 +1,13 @@
-// Agents IA › Automates — /api/automates (ETM) and /api/automates-trm (TRM).
-// The screen Automates (Console Administration, admin-malterre pages/Automates.tsx,
-// one per company) reads and pilots the automates of lib/automates/.
+// Console › Automates and Tâches planifiées — /api/automates (ETM),
+// /api/automates-trm (TRM), /api/automates-expe (Expe). The console's two
+// sections (admin-malterre) read and pilot the entries of lib/automates/.
+//
+// Two natures, one route set (Vincent 2026-12-09, lib/automates/catalog.ts):
+// GET / takes `?nature=automate|tache` (absent = both); every view carries
+// `nature`. A tâche planifiée is actif or off (PATCH refuses « essai », a stored
+// essai stays until someone changes it) and has no retours (those routes answer
+// 400); its view leaves out `versions` and `retoursVersion`. Runs, Lancer
+// maintenant, État and Destinataires are the same for both.
 //
 // One route set, mounted once per app (createAutomatesRouter): each mount lists
 // only its app's automates and checks its app's permission store
@@ -19,7 +26,7 @@ import { auteur, pilote, session } from './agents-ia.js'
 import { AGENT_MODES } from '../lib/agents/store.js'
 import { avecScope, scopeDe, type AgentsIaScope } from '../lib/agents/app-scope.js'
 import { etatSondage, lancerSondage, planificateurAgentsActif, prochainQuotidien, SondageEnCoursError, sousVerrou } from '../lib/agents/scheduler.js'
-import { automateDef, automatesDe, type AutomateDef } from '../lib/automates/catalog.js'
+import { automateDef, automatesDe, natureDe, type AutomateDef, type NatureAutomate } from '../lib/automates/catalog.js'
 import { cleTache, executerAutomate } from '../lib/automates/execution.js'
 import { ajouterRetour, changerMode, lireEtat, lireRun, lireRuns, supprimerRetour, type AutomateRun } from '../lib/automates/store.js'
 import { AbonnementRefuse, type AbonnementAutomate } from '../lib/automates/abonnement.js'
@@ -39,6 +46,15 @@ function automateOu404(req: Request, res: Response): AutomateDef | null {
   const def = automateDef(req.params.slug, scopeDe(res).app)
   if (!def) res.status(404).json({ error: 'automate inconnu' })
   return def ?? null
+}
+
+const NATURES: readonly NatureAutomate[] = ['automate', 'tache']
+
+/** A tâche planifiée takes no retours: the console shows no such tab, the API refuses. */
+function refuseTache(def: AutomateDef, res: Response): boolean {
+  if (natureDe(def) !== 'tache') return false
+  res.status(400).json({ error: 'Une tâche planifiée ne prend pas de retours.' })
+  return true
 }
 
 /** A run without its heavy parts (snapshot, planning rows) for lists. */
@@ -61,23 +77,32 @@ async function vueAutomate(def: AutomateDef) {
         : d.type === 'releve'
           ? new Date((sondage.dernierSondage ? Date.parse(sondage.dernierSondage) : Date.now()) + d.intervalleMs).toISOString()
           : null
+  const nature = natureDe(def)
+  const tache = nature === 'tache'
+  // A tâche offers off / actif only; a stored essai keeps its label so the screen can name it.
+  const modes = tache
+    ? Object.fromEntries(Object.entries(def.modes).filter(([m]) => m !== 'essai' || state.mode === 'essai'))
+    : def.modes
   return {
     slug: def.slug,
+    nature,
     nom: def.nom,
     description: def.description,
     version: def.version,
-    versions: def.versions,
+    ...(tache ? {} : { versions: def.versions }),
     declencheur: def.declencheur,
     lit: def.lit,
     ecritures: def.ecritures,
     abstention: def.abstention,
-    modes: def.modes,
+    modes,
     aUnEtat: !!def.etat,
     aDesDestinataires: !!def.abonnement,
     mode: state.mode,
     modeChangedAt: state.modeChangedAt,
     modeChangedBy: state.modeChangedBy,
     dernierControle: state.dernierControle ?? null,
+    /** The last run's status, kept or not: « erreur » = red, someone must fix it. */
+    dernierStatut: state.dernierControle?.statut ?? null,
     planificateurActif: planificateurAgentsActif(),
     prochain,
     sondage,
@@ -87,7 +112,7 @@ async function vueAutomate(def: AutomateDef) {
       derniereEcriture: runs.filter((r) => r.statut === 'applique').at(-1)?.createdAt ?? null,
       derniereErreur: runs.filter((r) => r.statut === 'erreur').at(-1) ?? null,
     },
-    retoursVersion: state.retours.filter((r) => r.version === def.version).length,
+    ...(tache ? {} : { retoursVersion: state.retours.filter((r) => r.version === def.version).length }),
   }
 }
 
@@ -95,8 +120,10 @@ async function vueAutomate(def: AutomateDef) {
 
 routes.get('/', async (req, res) => {
   if (session(req, res) === null) return
+  const q = req.query.nature
+  if (q !== undefined && !NATURES.includes(q as NatureAutomate)) { res.status(400).json({ error: 'nature invalide' }); return }
   try {
-    res.json(await Promise.all(automatesDe(scopeDe(res).app).map(vueAutomate)))
+    res.json(await Promise.all(automatesDe(scopeDe(res).app, q as NatureAutomate | undefined).map(vueAutomate)))
   } catch (err) {
     console.error('[automates] list failed:', err)
     res.status(500).json({ error: 'Internal server error' })
@@ -161,7 +188,7 @@ routes.get('/:slug/etat', async (req, res) => {
 routes.get('/:slug/retours', async (req, res) => {
   if (session(req, res) === null) return
   const def = automateOu404(req, res)
-  if (!def) return
+  if (!def || refuseTache(def, res)) return
   const state = await lireEtat(def.slug)
   // A note on a run carries the run's date (the card names the run it is about).
   const runLe = new Map((await lireRuns(def.slug)).map((r) => [r.id, r.createdAt]))
@@ -284,6 +311,10 @@ routes.patch('/:slug', async (req, res) => {
   if (!def) return
   const parsed = modeBody.safeParse(req.body)
   if (!parsed.success || !def.modes[parsed.data.mode]) { res.status(400).json({ error: 'mode invalide' }); return }
+  if (natureDe(def) === 'tache' && parsed.data.mode === 'essai') {
+    res.status(400).json({ error: 'Une tâche planifiée est active ou arrêtée : pas de mode essai.' })
+    return
+  }
   try {
     const par = await auteur(uid)
     const avant = await lireEtat(def.slug)
@@ -326,6 +357,7 @@ routes.post('/:slug/retours', async (req, res) => {
   if (uid === null) return
   const def = automateOu404(req, res)
   if (!def) return
+  if (refuseTache(def, res)) return
   const parsed = retourBody.safeParse(req.body)
   if (!parsed.success) { res.status(400).json({ error: 'Écrivez le retour.' }); return }
   const version = parsed.data.version ?? def.version
@@ -340,6 +372,7 @@ routes.post('/:slug/runs/:id/retours', async (req, res) => {
   if (uid === null) return
   const def = automateOu404(req, res)
   if (!def) return
+  if (refuseTache(def, res)) return
   const parsed = retourBody.safeParse(req.body)
   if (!parsed.success) { res.status(400).json({ error: 'Écrivez la note.' }); return }
   const run = await lireRun(def.slug, req.params.id)

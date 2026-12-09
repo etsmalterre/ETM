@@ -1,4 +1,5 @@
-// Automate « Notifications À faire partir » (Expe, Vincent 2026-12-09): every
+// Tâche planifiée « Notifications À faire partir » (Expe, Vincent 2026-12-09; an
+// automate entry of nature 'tache', catalog.ts): every
 // minute, what is new in Expe's « À faire partir » (lib/expe-transport.ts
 // listerAFairePartir: the avis, avis divers and bons de transfert ETM made
 // that no transport carries) becomes a Windows notification (lib/web-push.ts)

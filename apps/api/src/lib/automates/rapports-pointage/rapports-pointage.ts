@@ -1,4 +1,5 @@
-// Automates « Rapport de pointage » and « Bilan des heures annualisées » — the
+// Tâches planifiées « Rapport de pointage » and « Bilan des heures annualisées »
+// (automate entries of nature 'tache', catalog.ts, 2026-12-09) — the
 // two TRM pointage report emails (lib/rapports-pointage-envoi.ts builds and
 // sends them; the markup is lib/rapport-pointage-email.ts). They ran on their
 // own in-process timer from 2026-09-22 to 2026-09-30; they now run on the
@@ -7,7 +8,7 @@
 // Who receives them is NOT decided here: the automate's « Destinataires » tab
 // (abonnement.ts, since 2026-10-02; the Pointage menu grant). A run records the
 // subject, the one-line summary (counts, no names), the addresses and the
-// subscribers left out — NEVER the report body: whoever may open Agents IA
+// subscribers left out — NEVER the report body: whoever may open the console
 // need not have the Pointage menu, and the body lists every salarié's hours.
 
 import * as fs from 'node:fs'

@@ -9,6 +9,13 @@ describe('automates per app', () => {
     expect(automatesDe('etm').map((a) => a.slug)).toEqual(['videosurveillance', 'taches-rouges', 'charge-ops'])
   })
 
+  it('only Vidéosurveillance is an automate; the others are tâches planifiées (2026-12-09)', () => {
+    expect(automatesDe('etm', 'automate').map((a) => a.slug)).toEqual(['videosurveillance'])
+    expect(automatesDe('etm', 'tache').map((a) => a.slug)).toEqual(['taches-rouges', 'charge-ops'])
+    expect(automatesDe('trm', 'automate')).toEqual([])
+    expect(automatesDe('trm', 'tache').map((a) => a.slug).sort()).toEqual(['bilan-heures', 'rapport-pointage'])
+  })
+
   it('a slug of the other app is unknown to a mount, known to the engine', () => {
     expect(automateDef('rapport-pointage', 'etm')).toBeUndefined()
     expect(automateDef('rapport-pointage', 'trm')?.slug).toBe('rapport-pointage')

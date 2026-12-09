@@ -1,4 +1,4 @@
-// Who an automate mails — the « Destinataires » tab of Agents IA › Automates.
+// Who an automate or a tâche planifiée mails — the « Destinataires » tab of the console.
 // An automate that sends e-mails to subscribers declares `abonnement` in its
 // catalog entry; the tab then lists the people who may receive it, each with a
 // switch, plus « Aperçu » and « M’envoyer un test ». The subscriptions stay in

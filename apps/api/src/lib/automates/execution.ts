@@ -1,4 +1,4 @@
-// Agents IA › Automates — one run of an automate, and the tâches handed to
+// Console › Automates and Tâches planifiées (both natures, catalog.ts) — one run, and the tâches handed to
 // the agents' scheduler (lib/agents/scheduler.ts, registered from index.ts).
 
 import type { Auteur } from '../agents/store.js'

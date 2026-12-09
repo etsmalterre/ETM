@@ -1,4 +1,4 @@
-// Automate « Tâches rouges »: every 10 minutes, reads what is red on each
+// Tâche planifiée « Tâches rouges » (an automate entry of nature 'tache', catalog.ts): every 10 minutes, reads what is red on each
 // list of the notification centre (lib/taches/sources.ts) and writes the
 // register (lib/taches/registre.ts, PG `tache_rouge`): one row per red item,
 // with the day it turned red.
