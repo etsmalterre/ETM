@@ -10,6 +10,7 @@ import * as videosurveillance from './videosurveillance/videosurveillance.js'
 import * as rapportsPointage from './rapports-pointage/rapports-pointage.js'
 import * as tachesRouges from './taches-rouges/taches-rouges.js'
 import * as chargeOps from './charge-ops/charge-ops.js'
+import * as notifAFairePartir from './notif-a-faire-partir/notif-a-faire-partir.js'
 import { deLApp, type AppIa } from '../agents/app-scope.js'
 import { abonnementRapport } from '../rapports-pointage-envoi.js'
 import type { AbonnementAutomate } from './abonnement.js'
@@ -201,6 +202,36 @@ export const AUTOMATES: readonly AutomateDef[] = [
     // Writes only its own tables: live in production from the deploy; never on a dev or worktree
     // API (its scheduler is off, and a dev API has no access to the mailboxes).
     etatInitial: () => ({ mode: process.env.NODE_ENV === 'production' ? 'actif' : 'essai' }),
+  },
+  {
+    slug: notifAFairePartir.SLUG,
+    app: 'expe',
+    nom: 'Notifications À faire partir',
+    description:
+      'Envoie une notification Windows aux membres d’Expéditions qui l’ont activée (menu du compte › Notifications Windows) quand un avis, un avis divers ou un bon de transfert arrive dans « À faire partir ». Les documents d’un même destinataire arrivés le même jour font une seule notification, qui se met à jour.',
+    version: notifAFairePartir.VERSION,
+    versions: notifAFairePartir.VERSIONS,
+    declenchement: { type: 'releve', intervalleMs: 60_000 },
+    declencheur: 'Toutes les minutes : relit « À faire partir » et notifie ce qui n’a jamais été notifié.',
+    lit: [
+      'La liste « À faire partir » d’Expe (les avis, avis divers et bons de transfert faits dans ETM qu’aucun transport ne porte).',
+      'Les navigateurs où chaque personne a activé les notifications, et ses droits sur les onglets Expéditions et Transferts.',
+    ],
+    ecritures: [
+      'Son propre registre : une ligne datée par document notifié, pour ne jamais le notifier deux fois. Jamais un avis, un bon ni un transport.',
+      'Retire un navigateur que le service de notification ne connaît plus (notifications désactivées dans le navigateur, profil effacé).',
+    ],
+    abstention:
+      'Au premier passage, les documents déjà là sont notés sans notification. Un document notifié une fois ne l’est plus jamais, même s’il revient dans la liste après « Défaire ». Un document arrivé quand personne n’avait activé les notifications est noté sans notification.',
+    modes: {
+      off: 'N’envoie rien. Les documents arrivés pendant l’arrêt seront notifiés à la reprise.',
+      essai: 'Calcule les notifications qu’il enverrait, n’envoie rien et ne note rien.',
+      actif: 'Notifie chaque nouveau document.',
+    },
+    executer: notifAFairePartir.executer,
+    // Live from the deploy. A dev or worktree API has no tick: « Lancer maintenant » (or
+    // Expe's dev item « Vérifier maintenant ») sends to the dev database's subscriptions only.
+    etatInitial: () => ({ mode: 'actif' }),
   },
 ]
 

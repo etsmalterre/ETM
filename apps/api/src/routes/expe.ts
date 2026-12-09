@@ -23,6 +23,12 @@
 //                             a transport, named by its avis. Key
 //                             `edit_transports` of Expe's own store
 //                             (lib/expe-envoi.ts)
+//   /push/…                   Windows notifications: this browser's opt-in and
+//                             its test (routes/push.ts, lib/web-push.ts)
+//   POST /push/veiller        run the automate « Notifications À faire partir »
+//                             now (lib/automates/notif-a-faire-partir): a dev or
+//                             worktree API has no tick. An admin, or any member
+//                             outside production.
 //
 // ⚠️ GET /transports and PUT /transports serve Expe 0.3.x only (the computed
 // grouping of the avis). Since 2026-11-30 a transport is MADE by a person, for
@@ -42,12 +48,42 @@ import { loadEnlevementAdresse, loadPiecesAvis } from './expeditions.js'
 import { expeTransportRouter } from './expe-transport.js'
 import { expeCotationRouter } from './expe-cotation.js'
 import { expeTransporteursRouter } from './expe-transporteurs.js'
+import { createPushRouter } from './push.js'
+import { SondageEnCoursError, sonder } from '../lib/agents/scheduler.js'
+import { cleTache } from '../lib/automates/execution.js'
+import { SLUG as SLUG_NOTIF_A_FAIRE_PARTIR } from '../lib/automates/notif-a-faire-partir/notif-a-faire-partir.js'
 
 export const expeRouter: RouterType = Router()
 
 expeRouter.use('/', expeTransportRouter)
 expeRouter.use('/', expeCotationRouter)
 expeRouter.use('/transporteurs', expeTransporteursRouter)
+
+expeRouter.post('/push/veiller', async (req: Request, res: Response) => {
+  try {
+    if (process.env.NODE_ENV === 'production' && !isEffectiveAdmin(req)) {
+      res.status(403).json({ error: 'forbidden', message: 'Réservé à l’administrateur.' })
+      return
+    }
+    const userId = req.userId as number
+    const runs = await sonder(cleTache(SLUG_NOTIF_A_FAIRE_PARTIR), { id: userId, nom: await nomUtilisateur(userId) })
+    res.json({ runs })
+  } catch (err) {
+    if (err instanceof SondageEnCoursError) { res.status(409).json({ error: 'en_cours', message: 'Une vérification est déjà en cours.' }); return }
+    console.error('Error running the Expe notifications:', err)
+    res.status(500).json({ error: 'Internal server error', message: err instanceof Error ? err.message : String(err) })
+  }
+})
+
+expeRouter.use('/push', createPushRouter('expe', {
+  test: {
+    titre: 'Notifications Expéditions activées',
+    corps: 'Une notification comme celle-ci arrivera quand un document entrera dans À faire partir.',
+    tag: 'test',
+    url: '/a-faire-partir',
+    icone: '/icons/expe-192.png',
+  },
+}))
 
 expeRouter.get('/transports', async (req: Request, res: Response) => {
   try {

@@ -116,8 +116,33 @@ Console Administration › Utilisateurs › EXPE. Seeded for the admins and Laet
   store `lib/permissions-expe.ts`, routes `/api/permissions-expe` (mirror of `-trm`). Expe's
   bundle reads `/permissions-expe/me` (`PermissionsProvider path`).
 - **Agents IA and Automates**: a third scope `AGENTS_IA_EXPE` (`lib/agents/app-scope.ts`),
-  mounts `/api/agents-ia-expe` and `/api/automates-expe` behind the console's gate. No agent
-  nor automate yet: `app: 'expe'` on a catalog entry puts it in the console's EXPE tab.
+  mounts `/api/agents-ia-expe` and `/api/automates-expe` behind the console's gate.
+  `app: 'expe'` on a catalog entry puts it in the console's EXPE tab. First one (2026-12-09):
+  the automate « Notifications À faire partir » (below).
+- **Windows notifications (Web Push, Vincent 2026-12-09)**: a brick of the API for every app,
+  Expe its first client. `lib/web-push.ts` (npm `web-push`, VAPID): table `push_abonnement`
+  (migration `0109_web_push`, one browser a person opted in, per app; whoever opts a browser
+  in last receives it; an endpoint answered 404 / 410 is deleted at the send) and
+  `push_notifie` (the dated fact « this subject was notified », one row per subject, never two
+  notifications). Routes: one factory `routes/push.ts` mounted by each app behind its gate
+  (Expe: `/api/expe/push`: state, opt-in, opt-out, test), plus Expe's `POST /api/expe/push/veiller`
+  (runs the automate now: admin, or anyone outside production, since a dev API has no tick).
+  **The automate `notif-a-faire-partir`** (`lib/automates/notif-a-faire-partir`, every
+  minute on the agents' tick, so production only; `actif` from its first state): what is new
+  in `listerAFairePartir` becomes a notification; the first run records the stock silently
+  (`amorce:a-faire-partir`); the documents of one destinataire notified the same day and
+  still waiting make one notification whose tag the next replaces (« 3 nouveaux avis pour
+  Gant Maille »), one tag per tab; recipients = the opted-in browsers of the members of Expe
+  who may open the tab (`screen_a_faire_partir`, its tab not hidden; an admin always), no key
+  of its own. A document arriving with nobody to receive it is recorded as not sent. No red
+  nor amber anywhere: an arrival is no action due.
+  **Keys, a deploy requirement**: `WEB_PUSH_PUBLIC_KEY` and `WEB_PUSH_PRIVATE_KEY`
+  (`npx web-push generate-vapid-keys`, once), optional `WEB_PUSH_SUBJECT` (a `mailto:` or
+  `https:` URL, default `https://www.etsmalterre.com`), in the host `.env` AND
+  `.env.production` (deploy-api refuses when they differ), never committed. Without them the
+  routes say « non configuré » and the automate records arrivals without sending. Changing
+  the keys strands every subscription (each person opts in again). Each dev or worktree API
+  generates its own keys in its `.env.development`.
 - **Tickets**: `/api/tickets-expe`, product `expe` of the LIVA tracker
   (`ISSUE_TRACKER_PRODUCT_SLUG_EXPE=expe`, in the host `.env` and `.env.production`).
 
