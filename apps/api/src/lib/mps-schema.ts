@@ -3237,7 +3237,7 @@ ALTER TABLE client ADD COLUMN facture_net_bonification integer NOT NULL DEFAULT 
     // a count + a bonification, kept beside the piece it pre-fills so the
     // réception dialog offers them. NULL = not read (a version before v6):
     // the reception then reads the observation text.
-    name: '0114_bl_tricotbot_defauts',
+    name: '0115_bl_tricotbot_defauts',
     sql: `
 ALTER TABLE data_bl_tricotbot
   ADD COLUMN nb_defauts integer CHECK (nb_defauts >= 0),
