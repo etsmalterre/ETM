@@ -39,7 +39,7 @@ import {
   Monitor, MonitorSmartphone, Smartphone, Copy, Plus, type LucideIcon,
 } from 'lucide-react'
 import { apiFetch, API_URL } from '@/lib/api'
-import { useAppCode, useUser } from '@/contexts/UserContext'
+import { useAppCode, useUser, type AppCode } from '@/contexts/UserContext'
 import { usePermissions } from '@/contexts/PermissionsContext'
 import { MasterDetailLayout } from '@/components/layout/MasterDetailLayout'
 import { useAutoSelectFirst } from '@/hooks/useAutoSelectFirst'
@@ -152,6 +152,20 @@ export interface SettingsUtilisateursProps {
    *  tree read from the API manifest (GET /permissions[-trm]/screens), since
    *  it cannot import TRM's navigation. */
   ecrans?: EcransArbre
+  /** Console Administration (Vincent 2026-12-09): ONE screen for every app,
+   *  outside the entity selector. The list is every account of an app (or of
+   *  a device); Écrans and Permissions show the rights of one of the person's
+   *  apps, picked in a sub-tab row above them. `permissionsPath` stays the
+   *  base: the identities and ETM's Notifications. */
+  droitsParApp?: readonly DroitsApp[]
+}
+
+/** One app whose rights the console's single screen edits. */
+export interface DroitsApp {
+  code: AppCode
+  nom: string
+  permissionsPath: string
+  ecrans: EcransArbre
 }
 
 /** The Écrans tab's tree and the menus « Tout » never grants (given person by
@@ -213,9 +227,13 @@ export function SettingsUtilisateurs({
   NotificationsTab = EtmNotificationsTab,
   extraTabs = [],
   ecrans = ECRANS_PAR_DEFAUT,
+  droitsParApp,
 }: SettingsUtilisateursProps = {}) {
   const { user } = useUser()
-  const app = useAppCode()
+  const appHote = useAppCode()
+  // The console's single screen: the app whose rights are shown, among the
+  // selected person's (kept from a person to the next when they have it).
+  const [appChoisie, setAppChoisie] = useState<AppCode | null>(null)
   // Only EFFECTIVE admins (admin acting as themselves) can access this page.
   // When an admin impersonates another user, this drops to false and the
   // route guard below redirects to /. The admin must switch back to
@@ -248,17 +266,38 @@ export function SettingsUtilisateurs({
   // screen. Appareils accounts belong to no app: each is listed under the
   // company of its devices (phones / pointeuses → TRM, lab tablet → ETM), and
   // in both while it has none — so it stays visible where it was created.
+  // The console's single screen lists every account that belongs to an app,
+  // and every appareils account.
   const users = useMemo(
     () => (allUsers ?? []).filter((u) => {
       const c = compteById.get(u.IDutilisateur)
-      return !!c && (c.apps.includes(app) || (c.typeCompte === 'appareils' && listeAppareils(c, app)))
+      if (!c) return false
+      if (droitsParApp) return c.typeCompte === 'appareils' || droitsParApp.some((d) => c.apps.includes(d.code))
+      return c.apps.includes(appHote) || (c.typeCompte === 'appareils' && listeAppareils(c, appHote))
     }),
-    [allUsers, compteById, app],
+    [allUsers, compteById, appHote, droitsParApp],
   )
 
+  // Whose rights are shown: the host app's, or on the console's screen the
+  // app picked among the selected person's.
+  const compteChoisi = selectedId !== null ? compteById.get(selectedId) ?? null : null
+  const appsDuCompte = useMemo(
+    () => (droitsParApp ?? []).filter((d) => compteChoisi?.apps.includes(d.code)),
+    [droitsParApp, compteChoisi],
+  )
+  const droits = appsDuCompte.find((d) => d.code === appChoisie) ?? appsDuCompte[0] ?? null
+  const app: AppCode = droits?.code ?? appHote
+  const droitsPath = droits?.permissionsPath ?? permissionsPath
+  const droitsEcrans = droits?.ecrans ?? ecrans
+  const { data: droitsUsers } = useQuery<PermissionUser[]>({
+    queryKey: ['perm-users', droitsPath],
+    queryFn: () => apiFetch<PermissionUser[]>(`${droitsPath}/users`),
+    enabled: viewerIsAdmin,
+  })
+
   const { data: keys } = useQuery<PermissionKeyDef[]>({
-    queryKey: ['perm-keys', permissionsPath],
-    queryFn: () => apiFetch<PermissionKeyDef[]>(`${permissionsPath}/keys`),
+    queryKey: ['perm-keys', droitsPath],
+    queryFn: () => apiFetch<PermissionKeyDef[]>(`${droitsPath}/keys`),
     staleTime: Infinity,
   })
 
@@ -321,18 +360,21 @@ export function SettingsUtilisateurs({
   const updateMut = useMutation({
     mutationFn: ({ id, granted }: { id: number; granted: string[] }) =>
       apiFetch<{ IDutilisateur: number; granted: string[] }>(
-        `${permissionsPath}/users/${id}`,
+        `${droitsPath}/users/${id}`,
         { method: 'PUT', body: JSON.stringify({ granted }) },
       ),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['perm-users', permissionsPath] })
+      queryClient.invalidateQueries({ queryKey: ['perm-users', droitsPath] })
     },
   })
 
+  // The selected person, with their grants in the app whose rights are shown.
+  const droitsById = useMemo(() => new Map((droitsUsers ?? []).map((u) => [u.IDutilisateur, u.granted])), [droitsUsers])
   const selected = useMemo(() => {
     if (selectedId === null) return null
-    return users.find((u) => u.IDutilisateur === selectedId) ?? null
-  }, [users, selectedId])
+    const u = users.find((x) => x.IDutilisateur === selectedId)
+    return u ? { ...u, granted: droitsById.get(u.IDutilisateur) ?? [] } : null
+  }, [users, selectedId, droitsById])
 
   // Screen access needs to add/remove several keys at once (granting a menu
   // also clears its screens' hide keys), so it edits the whole set rather than
@@ -399,7 +441,12 @@ export function SettingsUtilisateurs({
           keys={keys ?? []}
           NotificationsTab={NotificationsTab}
           extraTabs={extraTabs}
-          ecrans={ecrans}
+          ecrans={droitsEcrans}
+          appsDroits={droitsParApp && droits ? {
+            items: appsDuCompte.map((d) => ({ cle: d.code, nom: d.nom })),
+            actif: droits.code,
+            onChange: (c) => setAppChoisie(c as AppCode),
+          } : undefined}
           isUpdating={updateMut.isPending}
           onToggle={(key, nextValue) => {
             if (!selected) return
@@ -434,7 +481,7 @@ export function SettingsUtilisateurs({
       onClose={() => setNouveauOpen(false)}
       onCreated={(c) => {
         setNouveauOpen(false)
-        queryClient.invalidateQueries({ queryKey: ['perm-users', permissionsPath] })
+        queryClient.invalidateQueries({ queryKey: ['perm-users', droitsPath] })
         queryClient.invalidateQueries({ queryKey: COMPTES_KEY })
         setSelectedId(c.IDutilisateur)
       }}
@@ -444,7 +491,9 @@ export function SettingsUtilisateurs({
       open={copyOpen}
       onClose={() => setCopyOpen(false)}
       target={selected}
-      users={users.filter((u) => compteById.get(u.IDutilisateur)?.typeCompte !== 'appareils')}
+      users={users
+        .filter((u) => { const c = compteById.get(u.IDutilisateur); return !!c && c.typeCompte !== 'appareils' && c.apps.includes(app) })
+        .map((u) => ({ ...u, granted: droitsById.get(u.IDutilisateur) ?? [] }))}
       isSaving={updateMut.isPending}
       onConfirm={(source) => {
         if (!selected) return
@@ -676,7 +725,7 @@ function tabsDuCompte(compte: Compte | null, avecNotifications = true): string[]
 function DetailBody({
   user, compte, profile, currentEmail, onSaveEmail, isSavingEmail, emailSaveError,
   keys, isUpdating, onToggle,
-  NotificationsTab, extraTabs, ecrans,
+  NotificationsTab, extraTabs, ecrans, appsDroits,
   onGrantedChange, onCopyRights,
 }: {
   user: PermissionUser | null
@@ -692,6 +741,9 @@ function DetailBody({
   NotificationsTab: ComponentType<NotificationsTabProps> | null
   extraTabs: ExtraTab[]
   ecrans: EcransArbre
+  /** The console's single screen: the person's apps, whose rights Écrans and
+   *  Permissions show one at a time. */
+  appsDroits?: { items: ReadonlyArray<{ cle: string; nom: string }>; actif: string; onChange: (cle: string) => void }
   onGrantedChange: (mutateSet: (s: Set<string>) => void) => void
   onCopyRights: () => void
 }) {
@@ -799,6 +851,10 @@ function DetailBody({
           </>
         )}
 
+        {appsDroits && (activeTab === 'ecrans' || activeTab === 'permissions') && (
+          <SousOngletsApps {...appsDroits} />
+        )}
+
         {activeTab === 'ecrans' && (
           <EcransTab
             ecrans={ecrans}
@@ -865,6 +921,25 @@ function DetailBody({
           <div key={t.key}>{t.render({ IDutilisateur: user.IDutilisateur, name: displayName(user) })}</div>
         ))}
       </div>
+    </div>
+  )
+}
+
+/** Which app's rights Écrans and Permissions show (the console's single
+ *  screen): the sub-tabs of a card, as Agents IA's prompt card shows one per
+ *  dyer. Shown even for one app, so the rights always say whose they are. */
+function SousOngletsApps({ items, actif, onChange }: {
+  items: ReadonlyArray<{ cle: string; nom: string }>; actif: string; onChange: (cle: string) => void
+}) {
+  return (
+    <div role="tablist" className="inline-flex items-center gap-0.5 rounded-lg bg-zinc-200/70 p-0.5">
+      {items.map((it) => (
+        <button key={it.cle} type="button" role="tab" aria-selected={it.cle === actif} onClick={() => onChange(it.cle)}
+          className={cn('rounded-md px-3 py-1 text-xs font-medium transition-colors',
+            it.cle === actif ? 'bg-white text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground')}>
+          {it.nom}
+        </button>
+      ))}
     </div>
   )
 }
