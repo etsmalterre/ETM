@@ -139,8 +139,8 @@ export function seulPossible(controles: readonly Controle[], resolution: Partial
  *  line each in the réception's own words (« 3505/14 poids 21,4 → 24,1 kg »).
  *  A field left out or given its current value is no change. Pure. */
 export function correctionsRouleau(
-  avant: { numero: string | null; lot: string | null; poids: number | null; metrage: number | null },
-  apres: { numero?: string; lot?: string; poids?: number; metrage?: number },
+  avant: { numero: string | null; lot: string | null; poids: number | null; metrage: number | null; nb_defauts?: number | null; bonification_ml?: number | null },
+  apres: { numero?: string; lot?: string; poids?: number; metrage?: number; nb_defauts?: number; bonification_ml?: number },
 ): string[] {
   const piece = String(avant.numero ?? '').trim() || '?'
   const fr = (v: number | null | undefined) => String(Math.round((Number(v) || 0) * 100) / 100).replace('.', ',')
@@ -150,6 +150,10 @@ export function correctionsRouleau(
   if (apres.lot !== undefined && lotNormalise(apres.lot) !== lotNormalise(String(avant.lot ?? ''))) out.push(`${piece} lot ${String(avant.lot ?? '').trim() || '(vide)'} → ${apres.lot.trim() || '(vide)'}`)
   if (autre(avant.poids, apres.poids)) out.push(`${piece} poids ${fr(avant.poids)} → ${fr(apres.poids)} kg`)
   if (autre(avant.metrage, apres.metrage)) out.push(`${piece} métrage ${fr(avant.metrage)} → ${fr(apres.metrage)} Ml`)
+  // The roll's defects (BL v6, #1449): Tricobot read them, a change corrects him.
+  if (autre(avant.nb_defauts ?? 0, apres.nb_defauts) || autre(avant.bonification_ml ?? 0, apres.bonification_ml)) {
+    out.push(`${piece} défauts ${fr(avant.nb_defauts)} (${fr(avant.bonification_ml)} Ml) → ${fr(apres.nb_defauts ?? avant.nb_defauts)} (${fr(apres.bonification_ml ?? avant.bonification_ml)} Ml)`)
+  }
   return out
 }
 

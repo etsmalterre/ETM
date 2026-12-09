@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bonificationReception, lireDefauts, metrageNet, poidsNet, validerBonification, bonificationDesDefauts, defautsDuModele } from './bonification.js'
+import { analyserDefauts, bonificationReception, lireDefauts, metrageNet, poidsNet, validerBonification, bonificationDesDefauts, defautsDuModele } from './bonification.js'
 
 // Real BL observations of MATEL and the tare / net MATEL wrote by hand on
 // Simone Pérèle's tableau de métrage (prod, 2026-12-09).
@@ -30,6 +30,25 @@ describe('lireDefauts — the charter as MATEL applies it', () => {
   it('reads a length in cm, a « sur N m », semicolons', () => {
     expect(lireDefauts('barre/30cm; 2 trous')).toEqual({ nbDefauts: 3, bonificationMl: 0.5 })
     expect(lireDefauts('1 barrure sur 3 m')).toEqual({ nbDefauts: 1, bonificationMl: 3 })
+  })
+
+  it('« N*Lm » is N long defects of L m each (MATEL, BL v5 corpus)', () => {
+    expect(lireDefauts('3*2m mal uni')).toEqual({ nbDefauts: 3, bonificationMl: 6 })
+    expect(lireDefauts('1 salissures, 5 TB, 2*3m mal uni')).toEqual({ nbDefauts: 8, bonificationMl: 6.6 })
+    expect(lireDefauts('2 x 1,5 m barré')).toEqual({ nbDefauts: 2, bonificationMl: 3 })
+    // The count anywhere in the part, before or after the length.
+    expect(lireDefauts('2 taches, cassure 3*2m')).toEqual({ nbDefauts: 5, bonificationMl: 6.2 })
+    expect(lireDefauts('2 taches, barrures blanches/2m*2')).toEqual({ nbDefauts: 4, bonificationMl: 4.2 })
+  })
+
+  it('« 1m50 » is 1,50 m', () => {
+    expect(lireDefauts('2 aig sur 1m50')).toEqual({ nbDefauts: 2, bonificationMl: 3 })
+  })
+
+  it('« /10 premiers m »: the roll\'s first or last metres are one long defect', () => {
+    expect(lireDefauts('cassure/10 premiers m')).toEqual({ nbDefauts: 1, bonificationMl: 10 })
+    expect(lireDefauts('2 taches, salissure/3 derniers m')).toEqual({ nbDefauts: 3, bonificationMl: 3.2 })
+    expect(lireDefauts('Salissures/2m')).toEqual({ nbDefauts: 1, bonificationMl: 2 })
   })
 
   it('a « long » defect of 10 cm or less is a ponctual one', () => {
@@ -102,5 +121,17 @@ describe('bonificationReception', () => {
   })
   it('a reading longer than the roll keeps the count, no length', () => {
     expect(bonificationReception({}, 'aiguille/50m', 30)).toEqual({ ok: true, nbDefauts: 1, bonificationMl: 0 })
+  })
+})
+
+describe('analyserDefauts: what the rule understands whole', () => {
+  it('counts, lengths, TAD codes and « Tirelles » are understood', () => {
+    for (const o of ['2 trous, 1aiguille/2m, 4 taches', '2J 4V 5R', 'Tirelles, 3 taches', '2e choix, 16V *', '3*2m mal uni', ''])
+      expect(analyserDefauts(o).complet).toBe(true)
+    expect(analyserDefauts('2 trous, 1aiguille/2m, 4 taches').defauts).toEqual({ ponctuels: 6, longs: [{ nombre: 1, longueurM: 2 }] })
+  })
+  it('plain words, a part opening on a word, a figure after the count are not', () => {
+    for (const o of ['Traces noires début de pièce', 'Marbrures', 'tirelles 1 tache', '5J 1B 6V 11', '1TB, aiguille', '74,9', '?'])
+      expect(analyserDefauts(o).complet).toBe(false)
   })
 })

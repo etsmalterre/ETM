@@ -43,6 +43,10 @@ const NOTES_COURTES: readonly NoteCourte[] = [
     note: 'Un numéro de commande inutilisable : la commande est retrouvée par les pièces et proposée. Le commentaire de l’ennoblisseur est signalé. Un BL sans aucun doute peut être réceptionné seul (mode autonome). Prompt inchangé.',
   },
   {
+    slug: 'bl-ennoblisseur', version: 6, debut: 'Les défauts de chaque rouleau',
+    note: 'Les défauts de chaque rouleau sont lus pour sa bonification ; ceux écrits sans leur nombre sont signalés, à compter à la réception. Un rouleau combiné par TAD est recoupé avec sa mise à disposition.',
+  },
+  {
     slug: 'superviseur', version: 3, debut: 'Version 3 — un mail archivé',
     note: 'Un mail archivé compte comme traité. Une commande reçue par mail est comparée ligne à ligne. Un client qui « reviendra vers nous » n’attend rien.',
   },

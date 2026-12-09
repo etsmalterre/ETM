@@ -15,8 +15,14 @@ export interface DefautsLus {
 
 const r2 = (n: number) => Math.round(n * 100) / 100
 
-/** A length written after a defect: « /5m », « /2,5 m », « /30cm », « sur 3 m ». */
-const LONGUEUR = /(?:\/|\bsur\s+)\s*(\d+(?:[.,]\d+)?)\s*(cm|m)\b/i
+/** A length written after a defect: « /5m », « /2,5 m », « /30cm », « sur 3 m »,
+ *  « /10 premiers m » (the roll's first or last metres: that length). */
+const LONGUEUR = /(?:\/|\bsur\s+)\s*(\d+(?:[.,]\d+)?)\s*(?:(?:premiers?|derniers?)\s+)?(cm|m)\b/i
+
+/** Several long defects of one length, the count first or last: « 3*2m mal
+ *  uni », « cassure 2 x 3 m », « barrures/2m*2 ». */
+const MULTIPLE = /(\d+)\s*[*x×]\s*(\d+(?:[.,]\d+)?)\s*(cm|m)\b/i
+const MULTIPLE_APRES = /(\d+(?:[.,]\d+)?)\s*(cm|m)\s*[*x×]\s*(\d+)\b/i
 
 /** TAD's codes, its BL's legend: B tache, V trou, J tricotage / tissage,
  *  R aiguille / chaîne, FC couture. « 2J 4V 5R » = 11 ponctual defects. */
@@ -27,27 +33,32 @@ const CODES_TAD = /^(?:\d+\s*[A-Za-z]{1,2}\b\s*)+\*?$/
  *  « 1FC » = 1, « Tirelles » = 0: no number, not a counted defect); a run of
  *  TAD codes counts every number (« 2J 4V 5R » = 11). A part that carries a
  *  length (« aiguille/5m ») is a long defect: its count (1 when none is
- *  written) and that length each. A leading « 2e choix » is not a count. Pure. */
+ *  written) and that length each; « 3*2m » is 3 long defects of 2 m each. A
+ *  leading « 2e choix » is not a count. Pure. */
 export function lireDefauts(observation: string | null | undefined): DefautsLus {
   let nb = 0
   let longueur = 0
   let ponctuels = 0
   // A comma between two digits is a decimal one (« /2,5m »), not a separator.
   for (const brut of (observation ?? '').split(/(?<!\d),|,(?!\d)|[;+\n]/)) {
-    const part = brut.trim().replace(/^2\s*(?:e|è|ème|eme)\s+choix\b\s*/i, '')
+    // « 1m50 » is 1,50 m.
+    const part = brut.trim().replace(/^2\s*(?:e|è|ème|eme)\s+choix\b\s*/i, '').replace(/(\d+)\s*m\s*(\d{2})\b/gi, '$1,$2 m')
     if (!part) continue
     if (CODES_TAD.test(part)) {
       for (const c of part.matchAll(/(\d+)\s*[A-Za-z]/g)) { nb += Number(c[1]); ponctuels += Number(c[1]) }
       continue
     }
-    const lg = LONGUEUR.exec(part)
+    const xa = MULTIPLE_APRES.exec(part)
+    const x = xa ? [xa[0], xa[3], xa[1], xa[2]] : MULTIPLE.exec(part)
+    const lg = x ? null : LONGUEUR.exec(part)
     const avant = lg ? part.slice(0, lg.index) : part
     // A count is a number followed by a word: a bare « 74,9 » (a length typed
     // in the wrong field) is not 74 defects.
     const m = /^\s*(\d+)\s*(?=[^\d\s.,])/.exec(avant)
-    if (lg) {
-      const n = m ? Number(m[1]) : 1
-      const l = Number(lg[1].replace(',', '.')) / (lg[2].toLowerCase() === 'cm' ? 100 : 1)
+    const long = x ? { n: Number(x[1]), l: x[2], u: x[3] } : lg ? { n: m ? Number(m[1]) : 1, l: lg[1], u: lg[2] } : null
+    if (long) {
+      const n = long.n
+      const l = Number(long.l.replace(',', '.')) / (long.u.toLowerCase() === 'cm' ? 100 : 1)
       nb += n
       // A « long » defect of 10 cm or less is a ponctual one for the charter.
       if (l > BONIFICATION_PAR_DEFAUT_ML) longueur += n * l

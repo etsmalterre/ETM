@@ -14,6 +14,12 @@ describe('lireDefauts (mirror of the API)', () => {
     ['Défauts de tricotage, +20trous', 20, 2],
     ['2J 4V 5R', 11, 1.1],
     ['2e choix 3V 4R', 7, 0.7],
+    ['3*2m mal uni', 3, 6],
+    ['1 salissures, 5 TB, 2*3m mal uni', 8, 6.6],
+    ['cassure/10 premiers m', 1, 10],
+    ['2 taches, cassure 3*2m', 5, 6.2],
+    ['2 taches, barrures blanches/2m*2', 4, 4.2],
+    ['2 aig sur 1m50', 2, 3],
     ['', 0, 0],
   ])('« %s »', (obs, nb, ml) => {
     expect(lireDefauts(obs)).toEqual({ nbDefauts: nb, bonificationMl: ml })

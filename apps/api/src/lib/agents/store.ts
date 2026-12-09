@@ -283,6 +283,8 @@ export interface VersionInitiale {
   model: string
   prompt: string
   note: string
+  /** A shipped version's specialised prompts (the BL's per dyer, from v6): published with it. */
+  promptsProfils?: Record<string, string>
 }
 
 /** A stored state, its versions read with their short note (notes-courtes.ts): a version

@@ -5490,6 +5490,8 @@ function BatchReceptionDialog(props: BatchReceptionProps) {
   // (PUT /tricobot/bl-reception). Only the values he actually filled.
   const [tricobotFill, setTricobotFill] = useState<Record<number, {
     piece: string; lot: string; poids?: string; metrage?: string; observation_sst?: string
+    /** The roll's defects he read (BL v6, #1449): count and bonification, as pre-filled. */
+    defauts?: string; bonif?: string
   }>>({})
   const [tricobotPourquoi, setTricobotPourquoi] = useState('')
   const tricobotCorrections = useMemo(() => {
@@ -5506,6 +5508,13 @@ function BatchReceptionDialog(props: BatchReceptionProps) {
       if (!coupeParLaPersonne && nombre(f.poids, row.poids)) out.push({ lot: f.lot, texte: `${f.piece} poids ${f.poids} → ${row.poids || '(vide)'} kg` })
       if (!coupeParLaPersonne && nombre(f.metrage, row.metrage)) out.push({ lot: f.lot, texte: `${f.piece} métrage ${f.metrage} → ${row.metrage || '(vide)'} Ml` })
       if (f.observation_sst !== undefined && f.observation_sst !== row.observation_sst.trim()) out.push({ lot: f.lot, texte: `${f.piece} observation « ${f.observation_sst} » → « ${row.observation_sst.trim()} »` })
+      // His reading of the defects (v6): what the reception records against what he pre-filled.
+      if (f.defauts !== undefined && f.bonif !== undefined) {
+        const recu = bonificationAffichee(row)
+        if (Math.abs(recu.nb - Number(f.defauts)) > 0 || Math.abs(recu.ml - Number(f.bonif.replace(',', '.'))) > 0.005) {
+          out.push({ lot: f.lot, texte: `${f.piece} défauts ${f.defauts} (${f.bonif} Ml) → ${recu.nb} (${String(recu.ml).replace('.', ',')} Ml)` })
+        }
+      }
     }
     return out
   }, [tricobotFill, rows, cuts])
@@ -5918,6 +5927,9 @@ function BatchReceptionDialog(props: BatchReceptionProps) {
           ...(poidsNum > 0 ? { poids: poidsNum.toFixed(1) } : {}),
           ...(metrageNum > 0 ? { metrage: metrageNum.toFixed(1) } : {}),
           ...((hit.observation ?? '').trim() ? { observation_sst: (hit.observation ?? '').trim() } : {}),
+          ...(hit.nb_defauts != null && hit.bonification_ml != null
+            ? { defauts: String(hit.nb_defauts), bonif: String(Number(hit.bonification_ml)).replace('.', ',') }
+            : {}),
         }
       }
       setTricobotFill(fill)

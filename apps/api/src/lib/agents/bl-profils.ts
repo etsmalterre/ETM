@@ -17,7 +17,7 @@
 //   - Weight: Malterre weighs the rolls itself (decision Vincent 2026-09-28);
 //     only MATEL keeps the dyer's weight, as n8n did.
 
-import { BL_SCHEMA, type BlExtraction, type ReglesControle } from './bl-extraction.js'
+import { BL_SCHEMA, SEPARATEUR_DEFAUTS, consigneDefauts, type BlExtraction, type ReglesControle } from './bl-extraction.js'
 import type { AgentMode, AgentVersion } from './store.js'
 
 export type ProfilCle = 'matel' | 'bontemps' | 'tad'
@@ -107,6 +107,36 @@ Champs :
 - destinataire : la première ligne du bloc "DESTINATAIRE" (nom de l'entreprise), "" s'il n'y en a pas.
 
 Ne calcule rien, ne devine rien : recopie ce qui est imprimé. Réponds uniquement avec le JSON.`
+
+// v6 (2026-12-09): each dyer's reading, then how to count its defects (after
+// bl-extraction.ts SEPARATEUR_DEFAUTS). TAD reads as in v5, word for word;
+// Bontemps now copies the remark it prints on a piece's row, where it writes
+// its defects (« Traces noires début de pièce », « Marbrures »). Stored in the
+// v6 version itself (`promptsProfils`): the prompts above stay the ones a
+// version that stores none reads with, so v2 to v5 read exactly as they did.
+
+export const PROMPT_BONTEMPS_V6 = `Tu extrais les données d'un bon de livraison de l'ennoblisseur BONTEMPS (Villers-Outreaux) adressé à Tricotage Malterre.
+
+Champs :
+- numero_commande : le numéro après "Commande N°" (4 chiffres, sans la date "du 15/07").
+- numero_bordereau : le numéro après "Référence" (4 chiffres).
+- ligne : toujours null.
+- pieces : une entrée par ligne du tableau, dans l'ordre.
+  - numero_piece : colonne "N° de pièce", exactement tel qu'imprimé (ex. "3533/1").
+  - poids : colonne "Poids" en kg, nombre décimal (sans "Kgs").
+  - metrage : colonne "Métrage" en mètres, nombre décimal (sans "m").
+  - observations : la remarque que Bontemps écrit sur la ligne de la pièce, dans la première colonne (ex. "Traces noires début de pièce", "Marbrures"), texte tel quel. "" s'il n'y en a pas. N'y mets JAMAIS "Commande N°…" ni le texte des traitements ("Déroulage + Teinture + Roulage"), même imprimés sur la ligne de la première pièce.
+- nombre_pieces : toujours null ("Nombre de colis" n'est pas un nombre de pièces).
+- poids_total : "Poids total" de l'en-tête ; metrage_total : "Métrage total" de l'en-tête. null s'ils sont absents.
+- numero_of : toujours "".
+- destinataire : toujours "".
+
+Ne calcule rien, ne devine rien : recopie ce qui est imprimé. Réponds uniquement avec le JSON.${SEPARATEUR_DEFAUTS}${consigneDefauts('BONTEMPS',
+  'Bontemps écrit ses défauts en phrases : "Coupure à 19 mètres" = 1 défaut ponctuel (une coupe, à 19 m du début : pas une longueur) ; "Traces noires début de pièce" = 1 défaut ponctuel ; "Marbrures" sur la pièce = defauts_a_compter.')}`
+
+/** v6 for TAD: v5's reading, word for word, and its defects (its BL's legend). */
+export const PROMPT_TAD_V6 = `${PROMPT_TAD}${SEPARATEUR_DEFAUTS}${consigneDefauts('T.A.D',
+  'TAD écrit ses défauts en codes, avec leur légende en bas du document : B = tache, V = trou, J = tricotage / tissage, R = aiguille / chaîne, FC (ou F) = couture. Chaque nombre devant un code compte autant de défauts ponctuels, ni plus ni moins : "2J 4V 5R" = 11, "1V 3B" = 4, "2e choix, 16V *" = 16. TAD n\'écrit pas de longueur : tout est ponctuel.')}`
 
 // ── Profiles ────────────────────────────────────────────
 
@@ -262,6 +292,9 @@ export const PROMPTS_PAR_ENNOBLISSEUR: ReadonlyArray<{ cle: string; nom: string;
   [...PROFILS].sort((a, b) => Number(a.prompt !== null) - Number(b.prompt !== null)).map((p) => ({ cle: p.cle, nom: p.nom, defaut: p.prompt }))
 
 /** The per-dyer rules controlerExtraction() applies. */
-export function reglesDe(profil: ProfilEnnoblisseur): ReglesControle {
-  return { bordereauRe: profil.bordereauRe, ofRequis: profil.cle === 'tad', poidsUtile: profil.ecritPoids }
+export function reglesDe(profil: ProfilEnnoblisseur, type: TypeDocument = 'bl'): ReglesControle {
+  return { bordereauRe: profil.bordereauRe, ofRequis: profil.cle === 'tad', poidsUtile: profil.ecritPoids, roulesCombinees: profil.cle === 'tad' && type === 'bl' }
 }
+
+/** The prompts of v6 for the dyers whose prompt ships with the code (MATEL's is the version's own). */
+export const PROMPTS_PROFILS_V6: Record<string, string> = { tad: PROMPT_TAD_V6, bontemps: PROMPT_BONTEMPS_V6 }

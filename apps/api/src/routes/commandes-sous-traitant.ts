@@ -7828,7 +7828,8 @@ commandesSousTraitantRouter.patch(
       // reprise (état 2) is another gesture: its new figures are no error of his.
       if (etatAvant !== 2) {
         const corrections = correctionsRouleau(
-          { numero: verify[0].numero, lot: verify[0].lot, poids: verify[0].poids, metrage: verify[0].metrage }, d,
+          { numero: verify[0].numero, lot: verify[0].lot, poids: verify[0].poids, metrage: verify[0].metrage, nb_defauts: verify[0].nb_defauts, bonification_ml: verify[0].bonification_ml },
+          { ...d, ...(bonif ? { nb_defauts: bonif.nbDefauts, bonification_ml: bonif.bonificationMl } : { nb_defauts: undefined, bonification_ml: undefined }) },
         )
         if (corrections.length) {
           const par = req.userId !== undefined ? { id: req.userId, nom: await nomUtilisateur(req.userId) } : null

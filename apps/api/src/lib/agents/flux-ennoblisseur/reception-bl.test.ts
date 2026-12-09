@@ -134,6 +134,9 @@ describe('v5, a roll corrected after a réception', () => {
   const avant = { numero: '3618/1', lot: 'MA109884', poids: 21, metrage: 75.8 }
   it('says what changed, in the réception’s own words', () => {
     expect(correctionsRouleau(avant, { metrage: 70 })).toEqual(['3618/1 métrage 75,8 → 70 Ml'])
+    // v6: the roll's defects Tricobot read, changed by a person.
+    expect(correctionsRouleau({ ...avant, nb_defauts: 3, bonification_ml: 0.3 }, { nb_defauts: 4, bonification_ml: 0.4 })).toEqual(['3618/1 défauts 3 (0,3 Ml) → 4 (0,4 Ml)'])
+    expect(correctionsRouleau({ ...avant, nb_defauts: 3, bonification_ml: 0.3 }, { nb_defauts: 3, bonification_ml: 0.3 })).toEqual([])
     expect(correctionsRouleau(avant, { poids: 21.4, lot: 'MA109885' })).toEqual(['3618/1 lot MA109884 → MA109885', '3618/1 poids 21 → 21,4 kg'])
     expect(correctionsRouleau(avant, { numero: '3618/11' })).toEqual(['3618/1 numéro 3618/1 → 3618/11'])
   })

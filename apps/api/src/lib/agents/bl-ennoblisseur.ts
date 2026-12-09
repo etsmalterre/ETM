@@ -31,6 +31,11 @@ import { TRICOBOT } from './flux-ennoblisseur/saisies.js'
 import { relaisTriage, triesParTriage } from './triage/relais.js'
 import {
   BL_PROMPT_V1,
+  BL_PROMPT_V6,
+  DEFAUTS_SCHEMA,
+  avecDefautsLus,
+  partiesDuPrompt,
+  piecesACompter,
   controlerExtraction,
   estBloquant,
   fusionnerPages,
@@ -46,6 +51,7 @@ import {
   modeEffectif,
   profilDe,
   profilDuSousTraitant,
+  PROMPTS_PROFILS_V6,
   promptDe,
   reglesDe,
   requeteExpediteurs,
@@ -55,7 +61,7 @@ import {
   type ProfilEnnoblisseur,
   type TypeDocument,
 } from './bl-profils.js'
-import { classerPdf, cleDeLigne, contactsEnnoblisseurs, ecrireBl, poidsEcrit, resoudreBl, retirerPieces, type Ecriture, type Resolution } from './bl-ennoblisseur-db.js'
+import { classerPdf, cleDeLigne, contactsEnnoblisseurs, ecrireBl, piecesComparees, poidsEcrit, resoudreBl, retirerPieces, type Ecriture, type Resolution } from './bl-ennoblisseur-db.js'
 import {
   ajouterRun,
   enregistrerFichier as enregistrerFichierRun,
@@ -97,12 +103,22 @@ export const BL_ENNOBLISSEUR_VERSION_INITIALE: VersionInitiale = {
  *  by the pieces (bl-diagnostics.ts), the dyer's header comment is read
  *  (bl-profils.ts), and the skill may go autonomous (reception-bl.ts
  *  `seulPossible`). Replayed on every stored run before shipping
- *  (scripts/backtest-bl-v5.ts). Never a version number in the note: the store
- *  numbers versions in publication order. */
+ *  (scripts/backtest-bl-v5.ts).
+ *  v6 (2026-12-09, LIVA #1449 and the v5 feedback): the first prompt change
+ *  since v1. Each roll's defects are read (bl-extraction.ts CONSIGNE_DEFAUTS)
+ *  for its bonification, in every dyer's prompt, stored in the version itself
+ *  (`promptsProfils`) so v2 to v5 keep the prompts they read with; the
+ *  schema follows the prompt (`schemaDe`). Defects named without their
+ *  number warn, the code's reading of the observation cross-checks the
+ *  model's, and a TAD BL's combined rolls are checked against its mise à
+ *  dispo (bl-ennoblisseur-db.ts). Replayed on every stored run before
+ *  shipping (scripts/backtest-bl-v6.ts). Never a version number in the note:
+ *  the store numbers versions in publication order. */
 export const BL_ENNOBLISSEUR_PROMPT_LIVRE: VersionInitiale = {
   model: 'mistral-small-latest',
-  prompt: BL_PROMPT_V1,
-  note: noteCourteDe('bl-ennoblisseur', 5),
+  prompt: BL_PROMPT_V6,
+  promptsProfils: PROMPTS_PROFILS_V6,
+  note: noteCourteDe('bl-ennoblisseur', 6),
 }
 
 /** The warning of a BL whose dyer wrote a comment about the lot. Pure. */
@@ -144,6 +160,22 @@ export interface ResultatBl {
 const jourParisYmd = () =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date()).replace(/-/g, '')
 
+/** The defects of a document's rolls (v6, bl-extraction.ts SEPARATEUR_DEFAUTS):
+ *  one small call on the observations alone, never on the BL. No observation,
+ *  no call. Exported for the backtest. */
+export async function lireDefautsDesPieces(e: BlExtraction, consigne: string, model: string): Promise<{ extraction: BlExtraction; usd: number }> {
+  const pieces = piecesACompter(e)
+  if (pieces.length === 0) return { extraction: avecDefautsLus(e, { pieces: [] }), usd: 0 }
+  const r = await chatJson({
+    model,
+    system: consigne,
+    user: `Pièces et observations :\n\n${JSON.stringify(pieces, null, 1)}`,
+    schemaName: 'defauts_pieces',
+    schema: DEFAUTS_SCHEMA,
+  })
+  return { extraction: avecDefautsLus(e, r.data), usd: r.usd }
+}
+
 /** OCR, recognise, extract. A PDF that is no dyer's delivery document costs
  *  the OCR page only — no model call. */
 async function lire(pdf: { nom: string; contenu: Buffer }, v: AgentVersion): Promise<Lecture> {
@@ -156,15 +188,27 @@ async function lire(pdf: { nom: string; contenu: Buffer }, v: AgentVersion): Pro
     if (!d) return l
     l.profil = d.profil
     l.type = d.type
+    const { lecture, defauts } = partiesDuPrompt(promptDe(d.profil, v))
     const r = await chatJson({
       model: v.model,
-      system: promptDe(d.profil, v),
+      system: lecture,
       user: `Texte OCR du ${d.type === 'mise_a_dispo' ? 'document' : 'BL'} :\n\n${o.text}`,
       schemaName: 'bordereau_livraison',
       schema: d.profil.schema,
     })
     l.coutUsd += r.usd
     l.extraction = normaliserExtraction(r.data)
+    // v6 onwards: the defects, counted apart on the observations just read.
+    // A failed count loses the defects, never the BL: the réception reads the observation.
+    if (defauts != null) {
+      try {
+        const c = await lireDefautsDesPieces(l.extraction, defauts, v.model)
+        l.coutUsd += c.usd
+        l.extraction = c.extraction
+      } catch (err) {
+        console.error('[bl-ennoblisseur] defects not counted, the réception reads the observations:', err instanceof Error ? err.message : err)
+      }
+    }
   } catch (err) {
     l.erreur = err instanceof Error ? err.message : String(err)
   }
@@ -266,7 +310,7 @@ export async function traiterPdfs(pdfs: Array<{ nom: string; contenu: Buffer }>,
     const mode = modeEffectif(ctx.mode, profil)
     const e = fusions[g]
     const b = base(mode)
-    const controles = controlerExtraction(e, reglesDe(profil))
+    const controles = controlerExtraction(e, reglesDe(profil, type))
     const texte = pages.map((p) => p.ocr ?? '').join('\n')
     for (const c of profil.controlesTexte?.(texte) ?? []) controles.push({ ...c, gravite: 'bloquant' })
     // What the dyer wrote about the whole lot (v5): said to the person who
@@ -286,7 +330,8 @@ export async function traiterPdfs(pdfs: Array<{ nom: string; contenu: Buffer }>,
       controles.push(...resolution.controles)
       const deja = new Set(resolution?.dejaImportees ?? [])
       if (estBloquant(controles)) statut = 'a_verifier'
-      else if (e.pieces.every((p) => deja.has(cleDeLigne(p.numero_piece, poidsEcrit(profil, p.poids), p.metrage)))) {
+      // A TAD combined roll is compared piece by piece (v6, resolution.roules).
+      else if (piecesComparees(e.pieces, resolution.roules).every((p) => deja.has(cleDeLigne(p.numero_piece, poidsEcrit(profil, p.poids), p.metrage)))) {
         statut = 'deja_importe'
         // Nothing to import, but the document itself goes on the order when it
         // is not there yet: TAD's BL after its mise à dispo is the shipment to

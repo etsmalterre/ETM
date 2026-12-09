@@ -16,8 +16,8 @@ import { query } from '../hfsql-auto.js'
 import { esc } from '../sst-shared.js'
 import { sqlText } from '../clients-common.js'
 import { insertGedSst } from '../ged-sst.js'
-import type { BlExtraction, Controle } from './bl-extraction.js'
-import { nomGed, PROFILS, type ProfilEnnoblisseur, type TypeDocument } from './bl-profils.js'
+import { roulesCombinees, type BlExtraction, type BlPiece, type Controle } from './bl-extraction.js'
+import { nomGed, PROFILS, reglesDe, type ProfilEnnoblisseur, type TypeDocument } from './bl-profils.js'
 import { mpsPg } from '../mps-pg.js'
 import { consumedEcruIds } from '../fini-sources.js'
 import { bonificationReception } from '../bonification.js'
@@ -64,7 +64,31 @@ export interface Resolution {
   /** The printed order number could not be used and every piece is on this
    *  order of the dyer (v5): the BL is resolved on it, and stays blocked. */
   commandeProbable?: number
+  /** TAD's combined rolls (v6, bl-extraction.ts `roulesCombinees`) whose pieces'
+   *  lengths, as already imported or received, add up to the roll's: each piece
+   *  is compared with its own length. Absent before 2026-12-09. */
+  roules?: RouleCombine[]
 }
+
+export interface RouleCombine {
+  /** The pieces of the roll, in the BL's order, the last carrying its length. */
+  pieces: string[]
+  /** The roll's length printed on the BL. */
+  metrage: number
+  /** Each piece's own length, as the mise à dispo gave it. */
+  parPiece: number[]
+}
+
+/** The BL's pieces as they are compared with what is imported and received: a
+ *  confirmed combined roll gives each of its pieces its own length. Pure. */
+export function piecesComparees<P extends Pick<BlPiece, 'numero_piece' | 'metrage'>>(pieces: readonly P[], roules: readonly RouleCombine[] | null | undefined): P[] {
+  if (!roules?.length) return [...pieces]
+  const propre = new Map<string, number>()
+  for (const r of roules) r.pieces.forEach((n, i) => propre.set(n, r.parPiece[i]))
+  return pieces.map((p) => (propre.has(p.numero_piece) ? { ...p, metrage: propre.get(p.numero_piece)! } : p))
+}
+
+const frM = (n: number) => String(Math.round(n * 100) / 100).replace('.', ',')
 
 /** Identity of a data_bl_tricotbot row: same piece, same poids, same métrage
  *  (the columns are single-precision floats, hence the rounding). A corrected
@@ -402,13 +426,46 @@ async function resoudre(e: BlExtraction, profil: ProfilEnnoblisseur, type: TypeD
     res.dejaImportees = [...new Set(deja.map((d) => cleDeLigne(String(d.num_piece ?? ''), d.poids, d.metrage)))]
     for (const d of deja) avant.set(String(d.num_piece ?? '').trim(), { poids: d.poids, metrage: d.metrage })
   }
+  // TAD's combined rolls (v6, Vincent 2026-12-07): its BL prints 0 m on every
+  // piece of a roll but the last, which carries the whole roll. Its mise à
+  // dispo gave each piece its length: when they add up, every piece is
+  // compared with its own (BL 346472: 13 + 28 = 41 m), so a conform BL is
+  // filed as any other. Otherwise nobody can tell each piece's length: blocked.
+  let pieces: BlPiece[] = e.pieces
+  const groupes = reglesDe(profil, type).roulesCombinees ? roulesCombinees(e.pieces) : []
+  if (groupes.length) {
+    const confirmes: RouleCombine[] = []
+    for (const g of groupes) {
+      const ps = g.map((i) => e.pieces[i])
+      const noms = ps.map((p) => p.numero_piece)
+      const total = ps[ps.length - 1].metrage ?? 0
+      const importe = noms.map((n) => avant.get(n)?.metrage ?? null)
+      const recu = noms.map((n) => valeursRecues.get(n)?.metrage ?? null)
+      // What the mise à dispo pre-filled is exact; a received roll may have
+      // been measured again (TOLERANCE_RECU of bl-diagnostics.ts, 2 %).
+      const [parPiece, tolerance] = importe.every((m) => m != null && m > 0)
+        ? [importe as number[], 0.051]
+        : [recu.map((m) => (m != null && m > 0 ? m : null)), Math.max(0.051, total * 0.02)] as const
+      const somme = parPiece.every((m) => m != null) ? Math.round((parPiece as number[]).reduce((s, m) => s + m, 0) * 100) / 100 : null
+      const roule = `${noms.join(' + ')} (${frM(total)} m sur ce BL)`
+      if (somme == null) {
+        bloque('roule_combinee', `Rouleau combiné par TAD : ${roule}. Le métrage de chacune de ces pièces n’est connu que par la mise à disposition, qui n’est pas encore réceptionnée : réceptionnez à partir d’elle (demandez-la à TAD si elle manque).`)
+      } else if (Math.abs(somme - total) > tolerance) {
+        bloque('roule_combinee', `Rouleau combiné par TAD : ${roule}, mais la mise à disposition donne ${(parPiece as number[]).map(frM).join(' + ')} = ${frM(somme)} m. Demandez à TAD le bon métrage avant de réceptionner.`)
+      } else confirmes.push({ pieces: noms, metrage: total, parPiece: parPiece as number[] })
+    }
+    if (confirmes.length) {
+      res.roules = confirmes
+      pieces = piecesComparees(e.pieces, confirmes)
+    }
+  }
   // Rolls already received, no open reprise, and every figure already
   // imported: the same document again, not a reprise — a resent BL, or TAD's
   // BL after its mise à dispo (the shipment to the client, sent once the rolls
   // are received; v3, 2026-10-12). Filed under its own name, no warning.
   if (res.reprise && res.reprise.idreprise == null) {
     const deja = new Set(res.dejaImportees)
-    if (e.pieces.every((p) => deja.has(cleDeLigne(p.numero_piece, poidsEcrit(profil, p.poids), p.metrage)))) {
+    if (pieces.every((p) => deja.has(cleDeLigne(p.numero_piece, poidsEcrit(profil, p.poids), p.metrage)))) {
       res.reprise = null
       sansReprise = null
     }
@@ -419,7 +476,7 @@ async function resoudre(e: BlExtraction, profil: ProfilEnnoblisseur, type: TypeD
   // is named with the gesture for either case.
   if (sansReprise && res.reprise) {
     const recus = new Map([...valeursRecues].filter(([n]) => horsReprise.includes(n)))
-    const ecarts = ecartsRecus(e.pieces, recus, avant, profil.ecritPoids)
+    const ecarts = ecartsRecus(pieces, recus, avant, profil.ecritPoids)
     if (ecarts.length) {
       res.ecartsRecus = ecarts
       sansReprise = { code: 'recu_autres_valeurs', gravite: 'avertissement', message: messageEcartsRecus(ecarts) }
@@ -432,7 +489,7 @@ async function resoudre(e: BlExtraction, profil: ProfilEnnoblisseur, type: TypeD
   if (res.reprise && res.nomGed) res.nomGed = `${res.nomGed}-reprise${res.reprise.rang ?? ''}`
   // A rectified BL (a figure changed since the lot's previous BL) is another
   // paper: filed beside the first one, never folded into its ged (v4).
-  else if (res.nomGed && e.pieces.some((p) => {
+  else if (res.nomGed && pieces.some((p) => {
     const a = avant.get(p.numero_piece)
     return a && cleDeLigne(p.numero_piece, a.poids, a.metrage) !== cleDeLigne(p.numero_piece, poidsEcrit(profil, p.poids), p.metrage)
   })) res.nomGed = `${res.nomGed}-rectifie`

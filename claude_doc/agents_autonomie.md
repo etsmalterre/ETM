@@ -394,6 +394,60 @@ runs, libellés Gmail, notification `notif_agent_bl`) ; seul le nom change.
       partie (commentaire, métrage suspect, poids incohérent).
       `scripts/essai-bl-v5-dev.ts` rejoue de vrais BL en dev par tout le
       pipeline.
+  - **La v6 (2026-12-09, LIVA #1449 et retours de la v5) : les défauts de
+    chaque rouleau.** Tricobot relève, rouleau par rouleau, les défauts que
+    l'ennoblisseur écrit sur son BL : les ponctuels, et les longs avec leur
+    longueur. ETM en tire la bonification par la charte
+    (`bonificationDesDefauts`, `lib/bonification.ts`), jamais le modèle.
+    - **La lecture du BL ne bouge pas.** Demander les défauts dans le même
+      appel que le BL déplaçait ce que la v5 lisait juste (un métrage 28,6 lu
+      25,5, un poids lu 0, « Tirelles » sorti d'une observation, à chaque
+      essai). Le prompt de MATEL et celui de TAD lisent donc mot pour mot comme
+      en v5, et un second appel, petit, compte les défauts des observations
+      lues (`lireDefautsDesPieces`). Chaque prompt d'ennoblisseur porte ses deux
+      parties, séparées par `=== DÉFAUTS ===` (`SEPARATEUR_DEFAUTS`,
+      `bl-extraction.ts`) : sa lecture, puis comment cet ennoblisseur écrit ses
+      défauts (MATEL « 1FC, aiguille/5m, 6 taches », « 2df », « 3ta » ; TAD ses
+      codes et leur légende ; Bontemps en phrases). Une version sans cette
+      partie ne compte rien (v2 à v5 lisent toujours exactement comme avant).
+      Bontemps lit en plus la remarque qu'il imprime sur la ligne d'une pièce
+      (« Traces noires début de pièce », « Marbrures »), jamais lue jusque-là.
+    - **Qui lit quoi.** Le code lit chaque observation qu'il comprend en
+      entier (un nombre et un défaut, une longueur, les codes TAD, « Tirelles » :
+      `analyserDefauts`), soit 97 % des observations du rejeu ; le modèle ne reçoit que
+      le reste (des mots, une partie qui commence par un mot, une forme
+      inconnue). Interrogé sur tout, le modèle se trompait de temps en temps
+      dans ses sommes (« 3V 2R » = 9) et chaque retouche du prompt déplaçait
+      ses erreurs sans les réduire ; la règle ne se trompe pas sur ces formes.
+      Là où le code lit une partie de ce que le modèle a compté, les deux
+      doivent concorder, sinon un avertissement (`defauts_relus`) le dit à la
+      réception. Des défauts signalés sans leur nombre (« Marbrures »,
+      « Cassures ») : avertissement `defauts_a_compter`, une personne les compte.
+      Jamais bloquant : la bonification se corrige à la réception, et une
+      correction des défauts compte contre Tricobot (`correctionsRouleau`,
+      `receptionFaite`).
+    - **Les rouleaux combinés de TAD.** Sur son BL, TAD imprime les pièces d'un
+      rouleau combiné à 0 m avec leur poids, la dernière portant la longueur du
+      tout ; sa mise à disposition les détaille. Le code les reconnaît
+      (`roulesCombinees`), les recoupe avec la mise à disposition et compare les
+      pièces telles qu'elles y sont (`piecesComparees`) ; une longueur inconnue
+      ou qui ne concorde pas bloque (`roule_combinee`). Le BL 346472, bloqué en
+      v5 pour un « métrage suspect », est reconnu comme déjà importé.
+    - **Le bordereau de livraison de TAD** reste rangé sans un mot dans la
+      commande quand il concorde avec la mise à disposition (décision Vincent
+      2026-12-09) : pas un point, il ne compte pas pour l'autonomie.
+    - Rejoué avant livraison (`scripts/backtest-bl-v6.ts` : l'ancien et le
+      nouveau code, la lecture stockée et la lecture v6, rien n'est écrit), sur
+      les 174 BL gardés en production. Lecture : 171 identiques à la v5, les 3
+      autres ne diffèrent que par l'observation (les remarques de Bontemps, une
+      observation MATEL désormais lue comme l'OCR). Décisions : une seule
+      change, le 346472. Défauts : sur 1 146 rouleaux à observation, le modèle
+      et la règle ne divergent que sur 5, et le modèle a raison sur 4 (« tirelles
+      1 tache », « 1TB, aiguille », la phrase de Bontemps). Face aux 18 rouleaux
+      que MATEL a mesurés à la main et dont le BL est dans les exécutions,
+      Tricobot est juste sur 17 ; le dernier est une incohérence de MATEL
+      (« 4 taches, 2 salissures », tare 6, 0,4 m retenus). Coût des défauts :
+      0,004 $ pour les 174 BL.
 - **Délais** (**retirée le 2026-11-27**, histoire) : les réponses des teinturiers au « Point du JJ/MM ». Depuis la
   v2 (2026-11-05), le modèle lit la réponse entière avec son prompt
   (`flux-ennoblisseur/lecture.ts`) et la liste des commandes que le Point

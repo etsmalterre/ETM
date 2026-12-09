@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { AGENTS } from './catalog.js'
 import { NOTE_MAX, noteCourte, noteCourteDe, toutesLesNotesCourtes } from './notes-courtes.js'
 import { estPublie } from './store.js'
+import { BL_PROMPT_V1 } from './bl-extraction.js'
 
 describe('the short note of a stored version', () => {
   it('replaces the long note the version was published with', () => {
@@ -16,13 +17,14 @@ describe('the short note of a stored version', () => {
   })
   it('keeps a shipped version published: its stored copy is read with the same note', () => {
     const livre = AGENTS.find((a) => a.slug === 'bl-ennoblisseur')!.promptLivre!
-    const stockee = { prompt: livre.prompt, note: noteCourte('bl-ennoblisseur', 5, noteCourteDe('bl-ennoblisseur', 5)) }
+    const stockee = { prompt: livre.prompt, note: noteCourte('bl-ennoblisseur', 6, noteCourteDe('bl-ennoblisseur', 6)) }
     expect(estPublie(livre, [stockee])).toBe(true)
   })
-  it('offers the BL v5 to a state that stops at v4: same prompt, another note', () => {
+  it('offers the BL v6 to a state that stops at v5: another prompt, another note', () => {
     const livre = AGENTS.find((a) => a.slug === 'bl-ennoblisseur')!.promptLivre!
-    const v4 = { prompt: livre.prompt, note: noteCourte('bl-ennoblisseur', 4, 'Retours de la v3, prompt inchangé : un métrage sans rapport…') }
-    expect(estPublie(livre, [v4])).toBe(false)
+    const v5 = { prompt: BL_PROMPT_V1, note: noteCourteDe('bl-ennoblisseur', 5) }
+    expect(estPublie(livre, [v5])).toBe(false)
+    expect(livre.promptsProfils && Object.keys(livre.promptsProfils).sort()).toEqual(['bontemps', 'tad'])
   })
 })
 
