@@ -2,23 +2,21 @@
 // labels (LIVA #1200). Shown only for clients whose labels are switched on in
 // Clients › Gestion.
 //
-// Flow: the lot's « tableau de métrage » goes to MATEL from Qualité › Suivi
-// lots (LIVA #1303, every roll of the lot) — it can still be printed from here
-// for the line's rolls → MATEL returns it filled by hand → type its numbers
-// (here or on the lot: same measures, saved as you type) → print or send MATEL
-// the labels. Rules and storage: apps/api/src/lib/etiquettes-sp.ts; shared
-// grid + auto-save: ./mesures-sp.tsx.
+// Flow (LIVA #1449): the rolls arrive with their defects and bonification
+// (read from the dyer's BL at the reception) → type the laize → print or
+// send MATEL the labels. No more tableau de métrage. Rules and storage:
+// apps/api/src/lib/etiquettes-sp.ts; grid + auto-save: ./mesures-sp.tsx.
 
 import { useEffect, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertCircle, AtSign, Barcode, Printer } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { AlertCircle, AtSign, Barcode, Loader2, Printer } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { SendEmailDialog } from '@/components/email/SendEmailDialog'
 import { apiFetch, API_URL } from '@/lib/api'
-import { invalidateStockCaches } from '@/lib/cache-sync'
 import { postEmail } from '@/lib/email'
 import {
-  BatchFields, DocMenu, LoadState, MesuresTable, SaveStatus, useEtiquettesDraft, useRollSelection,
-  type Doc, type EtiquettesPayload, type SaveResponse,
+  BatchFields, LoadState, MesuresTable, SaveStatus, useEtiquettesDraft, useRollSelection,
+  type EtiquettesPayload,
 } from './mesures-sp'
 
 interface LinePayload extends EtiquettesPayload { ligneId: number }
@@ -27,35 +25,14 @@ export function EtiquettesSpTab({ ligneId }: { ligneId: number }) {
   const { data, isLoading, isError, isFetching } = useQuery<LinePayload>({
     queryKey: ['etiquettes-sp-ligne', ligneId],
     queryFn: () => apiFetch(`/etiquettes-sp/lignes/${ligneId}`),
-    // Always reload on opening: the lot's tableau (Suivi lots) writes the same
-    // measures. The local draft is the source of truth once hydrated.
+    // Always reload on opening: a reception may have corrected a roll's
+    // defects. The local draft is the source of truth once hydrated.
     staleTime: 0,
     refetchOnMount: 'always',
     refetchOnWindowFocus: false,
   })
 
-  const queryClient = useQueryClient()
-  /** Rolls whose net could not become their billed length: already invoiced. */
-  const [netFactures, setNetFactures] = useState<string[]>([])
-  /** Rolls whose net is shorter than their « Ml non facturés »: left at the gross length. */
-  const [netSousNf, setNetSousNf] = useState<string[]>([])
-  /** A complete roll's net replaces its length in stock (LIVA #1246) — the
-   *  BL and the invoice bill it. Refresh what shows that length. */
-  const afterSave = (res: SaveResponse | undefined) => {
-    const net = res?.net
-    if (!net) return
-    setNetFactures((prev) => [...new Set([...prev, ...net.factures])])
-    setNetSousNf((prev) => [...new Set([...prev, ...(net.sousNonFactures ?? [])])])
-    if (net.appliques.length === 0) return
-    invalidateStockCaches(queryClient)
-    queryClient.invalidateQueries({ queryKey: ['commande-client'] })
-    queryClient.invalidateQueries({ queryKey: ['commande-client-supply'] })
-    queryClient.invalidateQueries({ queryKey: ['commande-client-line-expeditions'] })
-    queryClient.invalidateQueries({ queryKey: ['etiquettes-sp-ligne', ligneId] })
-    queryClient.invalidateQueries({ queryKey: ['suivi-lot'] })
-  }
-
-  const draft = useEtiquettesDraft({ data, ready: !isFetching, putUrl: `/etiquettes-sp/lignes/${ligneId}`, onSaved: afterSave })
+  const draft = useEtiquettesDraft({ data, ready: !isFetching, putUrl: `/etiquettes-sp/lignes/${ligneId}` })
   const rolls = data?.rolls ?? []
   const selection = useRollSelection(rolls)
   useEffect(() => {
@@ -65,19 +42,19 @@ export function EtiquettesSpTab({ ligneId }: { ligneId: number }) {
 
   // ── Documents ────────────────────────────────────────────
   const [docError, setDocError] = useState<string | null>(null)
-  const [busyDoc, setBusyDoc] = useState<Doc | null>(null)
-  const [emailDoc, setEmailDoc] = useState<Doc | null>(null)
-  const pdfPath = (doc: Doc) => `/etiquettes-sp/lignes/${ligneId}/${doc}/pdf?rolls=${selection.selectedIds.join(',')}`
+  const [busy, setBusy] = useState(false)
+  const [emailOpen, setEmailOpen] = useState(false)
+  const pdfPath = `/etiquettes-sp/lignes/${ligneId}/etiquettes/pdf?rolls=${selection.selectedIds.join(',')}`
 
   /** Saves, then asks the API for the document so a refusal (missing measure,
    *  bad EAN) shows here in words instead of as JSON in a new tab. */
-  const fetchDoc = async (doc: Doc): Promise<Blob | null> => {
+  const fetchDoc = async (): Promise<Blob | null> => {
     setDocError(null)
     if (selection.selectedIds.length === 0) { setDocError('Cochez au moins un rouleau.'); return null }
-    setBusyDoc(doc)
+    setBusy(true)
     try {
       await draft.flush()
-      const res = await fetch(`${API_URL}${pdfPath(doc)}`, { credentials: 'include' })
+      const res = await fetch(`${API_URL}${pdfPath}`, { credentials: 'include' })
       if (!res.ok) {
         let msg = `Erreur HTTP ${res.status}`
         try { const j = await res.json(); if (typeof j?.message === 'string') msg = j.message } catch { /* keep */ }
@@ -89,16 +66,16 @@ export function EtiquettesSpTab({ ligneId }: { ligneId: number }) {
       setDocError("L'enregistrement a échoué — réessayez.")
       return null
     } finally {
-      setBusyDoc(null)
+      setBusy(false)
     }
   }
-  const printDoc = async (doc: Doc) => {
-    const blob = await fetchDoc(doc)
+  const printDoc = async () => {
+    const blob = await fetchDoc()
     if (blob) window.open(URL.createObjectURL(blob), '_blank')
   }
-  const sendDoc = async (doc: Doc) => {
-    const blob = await fetchDoc(doc)
-    if (blob) setEmailDoc(doc)
+  const sendDoc = async () => {
+    const blob = await fetchDoc()
+    if (blob) setEmailOpen(true)
   }
 
   // ── Render ───────────────────────────────────────────────
@@ -124,7 +101,7 @@ export function EtiquettesSpTab({ ligneId }: { ligneId: number }) {
             <p className="text-xs mt-1">Les étiquettes se préparent une fois le BL de l'ennoblisseur réceptionné.</p>
           </div>
         ) : (
-          <MesuresTable rolls={rolls} drafts={draft.drafts} setField={draft.setField} selection={selection} />
+          <MesuresTable rolls={rolls} drafts={draft.drafts} setLaize={draft.setLaize} selection={selection} />
         )}
       </div>
 
@@ -134,22 +111,28 @@ export function EtiquettesSpTab({ ligneId }: { ligneId: number }) {
           {docError ? (
             <span className="flex items-center gap-1.5 text-destructive"><AlertCircle className="h-3.5 w-3.5 flex-shrink-0" /><span className="truncate" title={docError}>{docError}</span></span>
           ) : (
-            <SaveStatus count={selection.selectedIds.length} saveState={draft.saveState} netFactures={netFactures} netSousNf={netSousNf} />
+            <SaveStatus count={selection.selectedIds.length} saveState={draft.saveState} />
           )}
         </div>
-        <DocMenu icon={Printer} title="Imprimer" busy={busyDoc !== null} docs={['tableau', 'etiquettes']} onSelect={printDoc} />
-        <DocMenu icon={AtSign} title={`Envoyer à ${data.sousTraitant?.nom || 'MATEL'}`} busy={busyDoc !== null} docs={['tableau', 'etiquettes']} onSelect={sendDoc} />
+        <Button variant="outline" size="sm" className="h-8 bg-white flex-shrink-0" title="Imprimer les étiquettes" disabled={busy} onClick={printDoc}>
+          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin sm:mr-1.5" /> : <Printer className="h-3.5 w-3.5 sm:mr-1.5" />}
+          <span className="hidden sm:inline">Imprimer</span>
+        </Button>
+        <Button variant="outline" size="sm" className="h-8 bg-white flex-shrink-0" title={`Envoyer les étiquettes à ${data.sousTraitant?.nom || 'MATEL'}`} disabled={busy} onClick={sendDoc}>
+          <AtSign className="h-3.5 w-3.5 sm:mr-1.5" />
+          <span className="hidden sm:inline">Envoyer à {data.sousTraitant?.nom || 'MATEL'}</span>
+        </Button>
       </div>
 
       <SendEmailDialog
-        open={emailDoc !== null}
-        onClose={() => setEmailDoc(null)}
+        open={emailOpen}
+        onClose={() => setEmailOpen(false)}
         contextLabel={data.sousTraitant?.nom ?? undefined}
-        queryKey={['etiquettes-sp-email', ligneId, emailDoc]}
-        loadDefaults={() => apiFetch(`/etiquettes-sp/lignes/${ligneId}/${emailDoc}/email-defaults`)}
-        pdfUrl={emailDoc ? `${API_URL}${pdfPath(emailDoc)}` : undefined}
-        pdfAttachmentLabel={emailDoc === 'tableau' ? 'tableau-metrage.pdf' : 'etiquettes.pdf'}
-        onSend={(p) => postEmail(`${API_URL}/etiquettes-sp/lignes/${ligneId}/${emailDoc}/email`, p, {
+        queryKey={['etiquettes-sp-email', ligneId]}
+        loadDefaults={() => apiFetch(`/etiquettes-sp/lignes/${ligneId}/etiquettes/email-defaults`)}
+        pdfUrl={`${API_URL}${pdfPath}`}
+        pdfAttachmentLabel="etiquettes.pdf"
+        onSend={(p) => postEmail(`${API_URL}/etiquettes-sp/lignes/${ligneId}/etiquettes/email`, p, {
           includeAttachPdf: true,
           extraBody: { rolls: selection.selectedIds },
         })}

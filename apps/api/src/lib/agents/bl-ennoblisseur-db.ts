@@ -20,6 +20,7 @@ import type { BlExtraction, Controle } from './bl-extraction.js'
 import { nomGed, PROFILS, type ProfilEnnoblisseur, type TypeDocument } from './bl-profils.js'
 import { mpsPg } from '../mps-pg.js'
 import { consumedEcruIds } from '../fini-sources.js'
+import { bonificationReception } from '../bonification.js'
 import {
   candidatProbable, commandeDesPieces, commandesImprimees, controlesAilleurs, ecartsRecus, listeCommandes, messageCommandeProbable,
   messageEcartsRecus, messageIntrouvables, messageMalNumerote, messagePiecesSansCommande, messagePlusieursCommandes,
@@ -504,9 +505,14 @@ export async function ecrireBl(
   for (const p of ordre) {
     const poids = poidsEcrit(profil, p.poids)
     if (deja.has(cleDeLigne(p.numero_piece, poids, p.metrage))) continue
+    // The roll's defects as Tricobot read them, through the charter (#1449);
+    // NULL when it read none (before v6): the dialog reads the observation.
+    const b = p.defauts ? bonificationReception({}, p.observations, p.metrage ?? 0, p.defauts) : null
+    const nb = b?.ok ? String(b.nbDefauts) : 'NULL'
+    const bonif = b?.ok ? String(b.bonificationMl) : 'NULL'
     await query(
-      `INSERT INTO data_bl_tricotbot (IDligne_commande_sous_traitant, lot, poids, metrage, observation, num_piece, DATE)
-       VALUES (${r.ligneId}, '${esc(r.lot)}', ${poids}, ${p.metrage ?? 0}, ${sqlText(p.observations)}, '${esc(p.numero_piece)}', '${jourYmd}')`,
+      `INSERT INTO data_bl_tricotbot (IDligne_commande_sous_traitant, lot, poids, metrage, observation, num_piece, DATE, nb_defauts, bonification_ml)
+       VALUES (${r.ligneId}, '${esc(r.lot)}', ${poids}, ${p.metrage ?? 0}, ${sqlText(p.observations)}, '${esc(p.numero_piece)}', '${jourYmd}', ${nb}, ${bonif})`,
     )
     n++
     // No RETURNING on HFSQL: the row just written is the newest of its piece

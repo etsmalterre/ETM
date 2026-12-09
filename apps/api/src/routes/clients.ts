@@ -89,6 +89,7 @@ const CLIENT_DETAIL_COLS = [
   'IDtransporteur', 'compte', 'siren', 'IDcode_comptable', 'pct_ajeol', 'pct_remise', 'est_visible',
   'IDsociete', 'date_creation', 'client_interne', 'dernier_contact', 'journal_commercial',
   'IDsecteur_activite', 'IDactivite', 'inclureRapportQualite', 'commentaire', 'relance_sur_appel', 'facturation_douaniere',
+  'facture_net_bonification',
 ].join(', ')
 
 const CLIENT_TEXT_FIELDS = ['nom', 'tel', 'fax', 'num_tva', 'compte', 'commentaire', 'journal_commercial']
@@ -119,6 +120,8 @@ function shapeClient(r: Record<string, unknown>) {
     relance_sur_appel: numOf(r.relance_sur_appel),
     // Customs blocks on the invoices (LIVA #1311, lib/facture-douane.ts).
     facturation_douaniere: numOf(r.facturation_douaniere),
+    // Billed metrage − the rolls' bonification (LIVA #1449, lib/bonification.ts).
+    facture_net_bonification: numOf(r.facture_net_bonification),
     dernier_contact: strOf(pick(r, 'dernier_contact')),
     date_creation: strOf(pick(r, 'date_creation')),
     est_visible: numOf(r.est_visible),
@@ -364,6 +367,7 @@ const clientBody = z.object({
   inclureRapportQualite: z.union([z.boolean(), z.number()]).optional(),
   relance_sur_appel: z.number().int().min(0).max(3650).optional(),
   facturation_douaniere: z.union([z.boolean(), z.number()]).optional(),
+  facture_net_bonification: z.union([z.boolean(), z.number()]).optional(),
   dernier_contact: z.string().optional(),
 })
 
@@ -523,6 +527,7 @@ clientsRouter.put('/:id', async (req: Request, res: Response) => {
       // Only when sent: a client without the field (an older tab) keeps the stored delay.
       if (b.relance_sur_appel !== undefined) sets.push(`relance_sur_appel = ${intOf(b.relance_sur_appel)}`)
       if (b.facturation_douaniere !== undefined) sets.push(`facturation_douaniere = ${flag(b.facturation_douaniere)}`)
+      if (b.facture_net_bonification !== undefined) sets.push(`facture_net_bonification = ${flag(b.facture_net_bonification)}`)
     }
     if (canRapportQualite) sets.push(`inclureRapportQualite = ${flag(b.inclureRapportQualite)}`)
     if (canCommercial) {

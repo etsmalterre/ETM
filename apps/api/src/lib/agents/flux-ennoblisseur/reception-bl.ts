@@ -27,6 +27,7 @@ import { composantsDe, type BlExtraction, type Controle } from '../bl-extraction
 import { profilDe, type ProfilEnnoblisseur } from '../bl-profils.js'
 import type { Resolution } from '../bl-ennoblisseur-db.js'
 import { enregistrerSaisie, GesteRefuse, type Auteur, type NouvelleSaisie } from './saisies.js'
+import { bonificationReception, defautsDuModele, type DefautsBl } from '../../bonification.js'
 
 /** `saisie_agent.champ` of a BL point. */
 export const CHAMP_RECEPTION = 'reception'
@@ -39,6 +40,8 @@ export interface PieceProposee {
   /** m — null when unreadable (an aide). */
   metrage: number | null
   observations: string
+  /** The roll's defects as Tricobot read them (#1449, from v6), else absent. */
+  defauts?: DefautsBl | null
 }
 
 export interface PropositionReception {
@@ -56,7 +59,10 @@ export const texteReception = (p: PropositionReception): string =>
     bordereau: p.bordereau,
     lot: p.lot,
     ennoblisseur: p.ennoblisseur,
-    pieces: p.pieces.map((x) => ({ numero: x.numero, poids: nombre(x.poids), metrage: nombre(x.metrage), observations: x.observations })),
+    pieces: p.pieces.map((x) => ({
+      numero: x.numero, poids: nombre(x.poids), metrage: nombre(x.metrage), observations: x.observations,
+      ...(x.defauts ? { defauts_ponctuels: x.defauts.ponctuels, defauts_longs: x.defauts.longs.map((l) => ({ nombre: l.nombre, longueur_m: l.longueurM })) } : {}),
+    })),
   })
 
 export function lireReception(v: string | null): PropositionReception | null {
@@ -73,6 +79,11 @@ export function lireReception(v: string | null): PropositionReception | null {
         poids: nombre(x?.poids),
         metrage: nombre(x?.metrage),
         observations: String(x?.observations ?? '').trim(),
+        ...(() => {
+          const r = x as unknown as Record<string, unknown> | undefined
+          const d = defautsDuModele(r?.defauts_ponctuels, r?.defauts_longs)
+          return d ? { defauts: d } : {}
+        })(),
       })),
     }
   } catch {
@@ -104,6 +115,7 @@ export function piecesProposees(e: BlExtraction, ecritPoids: boolean): PieceProp
       poids: ecritPoids && (p.poids ?? 0) > 0 ? p.poids : null,
       metrage: p.metrage,
       observations: (p.observations ?? '').trim(),
+      ...(p.defauts ? { defauts: p.defauts } : {}),
     })
   }
   return [...parNumero.values()]
@@ -250,6 +262,12 @@ export async function receptionnerProposition(idcommande: number, idligne: numbe
       IDmagasin: 0,
       observations: '',
       observation_sst: x.observations,
+      // What Tricobot read, through the charter; else the route reads the text.
+      ...(() => {
+        if (!x.defauts) return {}
+        const b = bonificationReception({}, x.observations, x.metrage ?? 0, x.defauts)
+        return b.ok ? { nb_defauts: b.nbDefauts, bonification_ml: b.bonificationMl } : {}
+      })(),
     })
   }
   if (pieces.length === 0) return 0

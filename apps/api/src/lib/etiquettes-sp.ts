@@ -1,30 +1,30 @@
 // Simone Pérèle roll labels (LIVA #1200) — the per-line state and the pure
 // rules behind the « Étiquettes » tab of Clients › Commandes.
 //
-// The workflow (Vincent, 2026-09-24): the rolls come back dyed from MATEL;
-// Pierrot sends MATEL a « tableau de métrage » listing them; MATEL writes by
-// hand the gross length, net length (gross minus defects), laize, tare (count
-// of defects) and net weight of each roll and sends the scan back; Pierrot
-// enters those numbers and sends MATEL the label PDF, which MATEL prints, cuts
-// and sticks on the rolls before shipping to Simone Pérèle.
+// Since LIVA #1449 (Vincent, 2026-12-09) the labels fill themselves: no more
+// « tableau de métrage » sent to MATEL and typed back. Each roll carries, from
+// its reception, its number of defects and its bonification (lib/bonification.ts,
+// read from the dyer's BL observations by the France Tissu Maille charter):
+//   brut  = the roll's métrage (the dyer's BL), never changed;
+//   tare  = its number of defects;
+//   net   = brut − bonification;
+//   poids = rule of three, poids × net ÷ brut.
+// Only the laize is still typed here (until the laize utile of the lot,
+// LIVA #1448, feeds it). Pierrot sends MATEL the label PDF, which MATEL
+// prints and sticks on the rolls before shipping to Simone Pérèle.
 //
-// The tableau is asked per dyer LOT from Qualité › Suivi lots (LIVA #1303):
-// Pierrot dyes more pieces than an order needs and affects only what it
-// needs, so a tableau built from the order line left the rest of the lot
-// unmeasured. The measures are per roll either way — the lot and the line
-// read the same ones; only the labels stay on the line (they print the SP
-// order number, known once a roll is affected).
+// Rolls measured by MATEL before #1449 keep MATEL's figures (the JSON store
+// holds them, and their métrage was lowered to the net by #1246): the label
+// reprints them identically (`mesuresEtiquette`).
 //
 // The legacy (FEN_Etiquettes_SP) had every field typed by hand and kept
 // nothing. Here the order line gives the order number, the coloris (hence the
-// EAN from `code_sp`) and the rolls; only MATEL's measures are typed, and they
-// are KEPT per roll so a label can be reprinted identically.
+// EAN from `code_sp`) and the rolls.
 //
-// ⚠️ Storage is a JSON file, not HFSQL: a new table would have to be shipped
-// as a .fic/.ndx pair (CLAUDE.md § HFSQL), and the PostgreSQL migration is
-// under way. Swap the internals of this module when PG lands; the API is
-// storage-agnostic. `code_sp` itself stays in HFSQL (WinDev still reads it).
+// Storage is a JSON file (data/etiquettes-sp.json): the batch fields per
+// line and the typed laize per roll.
 
+import { metrageNet, poidsNet } from './bonification.js'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -34,7 +34,10 @@ const __dirname = path.dirname(__filename)
 const DATA_DIR = path.resolve(__dirname, '../../data')
 const FILE_PATH = path.join(DATA_DIR, 'etiquettes-sp.json')
 
-/** MATEL's measures for one roll. */
+const r2 = (n: number) => Math.round(n * 100) / 100
+
+/** The measures typed for one roll. Since LIVA #1449 only `laizeCm`; the
+ *  others are MATEL's, kept on the rolls it measured before. */
 export interface RollMesure {
   /** Métrage brut, metres. */
   brut: number | null
@@ -62,7 +65,8 @@ interface StoreFile {
   clients: number[]
   /** Keyed by IDligne_commande_client. */
   lignes: Record<string, LigneEtiquettes>
-  /** Keyed by IDsuivilot — the lot's tableau de métrage (LIVA #1303). */
+  /** Keyed by IDsuivilot — the lots' tableau de métrage (LIVA #1303),
+   *  retired by #1449; kept as written. */
   lots: Record<string, LigneEtiquettes>
   /** Keyed by IDstock_fini. */
   rolls: Record<string, RollMesure>
@@ -125,17 +129,12 @@ export async function getRollMesures(rollIds: number[]): Promise<Map<number, Rol
   return out
 }
 
-export async function getLotEtiquettes(suivilotId: number): Promise<LigneEtiquettes | null> {
-  return (await load()).lots[String(suivilotId)] ?? null
-}
-
-/** Only the rolls sent are written: the screens send the rolls whose
- *  measures changed, so the lot and the line never overwrite each other's
- *  typing with what they loaded earlier. */
+/** Only the rolls sent are written, and only their laize: MATEL's figures of
+ *  a roll measured before #1449 stay as they were. */
 export async function saveLigneEtiquettes(
   ligneId: number,
   ligne: LigneEtiquettes,
-  rolls: Array<{ id: number } & RollMesure>,
+  rolls: Array<{ id: number; laizeCm: number | null }>,
 ): Promise<void> {
   await update((f) => {
     f.lignes[String(ligneId)] = ligne
@@ -143,20 +142,10 @@ export async function saveLigneEtiquettes(
   })
 }
 
-export async function saveLotEtiquettes(
-  suivilotId: number,
-  lot: LigneEtiquettes,
-  rolls: Array<{ id: number } & RollMesure>,
-): Promise<void> {
-  await update((f) => {
-    f.lots[String(suivilotId)] = lot
-    writeRolls(f, rolls)
-  })
-}
-
-function writeRolls(f: StoreFile, rolls: Array<{ id: number } & RollMesure>): void {
+function writeRolls(f: StoreFile, rolls: Array<{ id: number; laizeCm: number | null }>): void {
   for (const r of rolls) {
-    f.rolls[String(r.id)] = { brut: r.brut, net: r.net, laizeCm: r.laizeCm, tare: r.tare, poids: r.poids }
+    const prev = f.rolls[String(r.id)] ?? { brut: null, net: null, laizeCm: null, tare: null, poids: null }
+    f.rolls[String(r.id)] = { ...prev, laizeCm: r.laizeCm }
   }
 }
 
@@ -192,34 +181,52 @@ export function lotDigits(lot: string | null | undefined): string {
   return (lot ?? '').replace(/\D/g, '')
 }
 
+/** What a label prints for one roll. */
+export interface MesuresEtiquette {
+  brut: number
+  net: number
+  /** Number of defects. */
+  tare: number
+  bonificationMl: number
+  laizeCm: number | null
+  poids: number
+  /** MATEL's hand measures (a roll measured before #1449). */
+  matel: boolean
+}
+
+/** A roll's label figures: from the roll itself (métrage, défauts,
+ *  bonification, rule of three on the weight) and the typed laize; MATEL's
+ *  figures when it measured the roll before #1449 (its métrage in stock is
+ *  then already the net). Pure. */
+export function mesuresEtiquette(
+  roll: { metrage: number; poids: number; nb_defauts: number; bonification_ml: number },
+  saisie: RollMesure | null | undefined,
+): MesuresEtiquette {
+  const laize = Number(saisie?.laizeCm) > 0 ? Number(saisie!.laizeCm) : null
+  if (saisie && Number(saisie.brut) > 0 && Number(saisie.net) > 0) {
+    const brut = r2(Number(saisie.brut))
+    const net = r2(Number(saisie.net))
+    return {
+      brut, net, tare: Number(saisie.tare) || 0, bonificationMl: r2(Math.max(brut - net, 0)), laizeCm: laize,
+      poids: Number(saisie.poids) > 0 ? r2(Number(saisie.poids)) : poidsNet(roll.poids, brut, net),
+      matel: true,
+    }
+  }
+  const brut = r2(Number(roll.metrage) || 0)
+  const net = metrageNet(brut, roll.bonification_ml)
+  return {
+    brut, net, tare: Number(roll.nb_defauts) || 0, bonificationMl: r2(brut - net), laizeCm: laize,
+    poids: poidsNet(roll.poids, brut, net), matel: false,
+  }
+}
+
 /** What a roll still lacks before its label can print (French, for the UI). */
-export function missingMesures(m: RollMesure | undefined | null): string[] {
+export function missingMesures(m: MesuresEtiquette): string[] {
   const out: string[] = []
-  if (!m || !(Number(m.brut) > 0)) out.push('métrage brut')
-  if (!m || !(Number(m.net) > 0)) out.push('métrage net')
-  if (!m || !(Number(m.laizeCm) > 0)) out.push('laize')
-  if (!m || !(Number(m.poids) > 0)) out.push('poids')
-  if (m && Number(m.net) > Number(m.brut)) out.push('net supérieur au brut')
+  if (!(m.brut > 0)) out.push('métrage')
+  if (!(Number(m.laizeCm) > 0)) out.push('laize')
+  if (!(m.poids > 0)) out.push('poids')
   return out
-}
-
-/** The length a roll must carry in stock once MATEL's measures are in (LIVA
- *  #1246): Simone Pérèle is billed the NET length, and the BL, the avis and
- *  the invoice all sum `stock_fini.metrage` (the gross one from MATEL's BL
- *  until then). Only a COMPLETE roll counts — the tab saves as you type, and
- *  the net is typed before laize and poids, so a half-typed net never reaches
- *  the stock. Returns the net to write, or null when there is nothing to do. */
-export function netAAppliquer(m: RollMesure | undefined | null, metrageStock: number): number | null {
-  if (!m || missingMesures(m).length > 0) return null
-  const net = Math.round(Number(m.net) * 100) / 100
-  return net === Math.round((Number(metrageStock) || 0) * 100) / 100 ? null : net
-}
-
-/** The SP order number(s) a lot's tableau prints: those of the SP order
- *  lines its rolls are affected to, distinct, in order. Empty when no roll
- *  is affected yet — MATEL measures the pieces, the number is only a header. */
-export function commandeClientDuLot(numeros: string[]): string {
-  return [...new Set(numeros.map((n) => n.trim()).filter(Boolean))].join(' / ')
 }
 
 /** The order number as the label prints it, from `commande_client.ref_client`

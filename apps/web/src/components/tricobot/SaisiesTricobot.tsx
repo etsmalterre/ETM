@@ -43,7 +43,8 @@ export interface CompteurTricobot { aValider: number; aide: number; autonome: nu
 
 // ── A delivery note (BL) ─────────────────────────────────
 
-export interface PieceProposee { numero: string; poids: number | null; metrage: number | null; observations: string }
+/** `defauts_ponctuels` / `defauts_longs`: the roll's defects as Tricobot read them (#1449, from v6). */
+export interface PieceProposee { numero: string; poids: number | null; metrage: number | null; observations: string; defauts_ponctuels?: number; defauts_longs?: unknown }
 export interface PropositionReception { bordereau: string; lot: string; ennoblisseur: string | null; pieces: PieceProposee[] }
 
 export function lireReception(v: string | null): PropositionReception | null {

@@ -149,6 +149,12 @@ describe('the proposal as text', () => {
     expect(lireReception(t)).toEqual({ bordereau: '109731A', lot: 'MA109731', ennoblisseur: 'MATEL', pieces: [{ numero: '3182/25', poids: 18.8, metrage: 61.7, observations: '1 tache' }] })
   })
 
+  it('carries the defects Tricobot read (#1449)', () => {
+    const defauts = { ponctuels: 11, longs: [{ nombre: 1, longueurM: 5 }] }
+    const t = texteReception({ bordereau: '346472', lot: 'TA532111', ennoblisseur: 'TAD', pieces: [{ numero: '3578/49', poids: null, metrage: 52, observations: '2J 4V 5R', defauts }] })
+    expect(lireReception(t)?.pieces[0].defauts).toEqual(defauts)
+  })
+
   it('reads nothing from a délai or a broken text', () => {
     expect(lireReception('2026-12-02')).toBeNull()
     expect(lireReception('{oops')).toBeNull()

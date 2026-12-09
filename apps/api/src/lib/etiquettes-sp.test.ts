@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { matchCodeSp, defaultCommandeClient, commandeClientDuLot, missingMesures, netAAppliquer, lotDigits, nextCodeEan, spColorisFromLibelle, hasCodeForColoris, bainFromLibelle, articleClientFor } from './etiquettes-sp.js'
+import { matchCodeSp, defaultCommandeClient, mesuresEtiquette, missingMesures, lotDigits, nextCodeEan, spColorisFromLibelle, hasCodeForColoris, bainFromLibelle, articleClientFor } from './etiquettes-sp.js'
 
 // A slice of the real code_sp list (dev base, 2026-09-24).
 const CODES = [
@@ -34,35 +34,27 @@ describe('defaultCommandeClient', () => {
   })
 })
 
-describe('missingMesures', () => {
-  it('lists what a roll still lacks', () => {
-    expect(missingMesures(null)).toEqual(['métrage brut', 'métrage net', 'laize', 'poids'])
-    expect(missingMesures({ brut: 108.7, net: 108.3, laizeCm: 162, tare: 4, poids: 20.51 })).toEqual([])
-    // Tare 0 is a valid answer (no defect).
-    expect(missingMesures({ brut: 106.3, net: 106.3, laizeCm: 161, tare: 0, poids: 19 })).toEqual([])
+describe('mesuresEtiquette (LIVA #1449)', () => {
+  // 3546/11 of order 3946: 109,8 Ml on MATEL's BL, 11 défauts, 6 Ml de bonification.
+  const roll = { metrage: 109.8, poids: 21.6, nb_defauts: 11, bonification_ml: 6 }
+  it('fills the label from the roll: brut, tare, net, poids by rule of three', () => {
+    expect(mesuresEtiquette(roll, { brut: null, net: null, laizeCm: 160, tare: null, poids: null })).toEqual({
+      brut: 109.8, net: 103.8, tare: 11, bonificationMl: 6, laizeCm: 160, poids: 20.42, matel: false,
+    })
+    expect(mesuresEtiquette(roll, null).laizeCm).toBeNull()
   })
-  it('refuses a net length above the gross one', () => {
-    expect(missingMesures({ brut: 100, net: 101, laizeCm: 160, tare: 0, poids: 19 })).toEqual(['net supérieur au brut'])
+  it('keeps MATEL figures on a roll it measured before (its métrage is already the net)', () => {
+    const m = mesuresEtiquette({ ...roll, metrage: 104.2, nb_defauts: 0, bonification_ml: 0 }, { brut: 106.5, net: 104.2, laizeCm: 160, tare: 5, poids: 21.7 })
+    expect(m).toEqual({ brut: 106.5, net: 104.2, tare: 5, bonificationMl: 2.3, laizeCm: 160, poids: 21.7, matel: true })
   })
 })
 
-describe('netAAppliquer (LIVA #1246)', () => {
-  // Roll 3505/22 of the ticket: 106,5 Ml on MATEL's BL, billed gross.
-  const complet = { brut: 106.5, net: 104.2, laizeCm: 160, tare: 5, poids: 21.7 }
-  it('gives the net once the roll is complete and the stock still holds another length', () => {
-    expect(netAAppliquer(complet, 106.5)).toBe(104.2)
-  })
-  it('does nothing while a measure is missing — the net is typed before laize and poids', () => {
-    expect(netAAppliquer({ ...complet, laizeCm: null, poids: null }, 106.5)).toBeNull()
-    expect(netAAppliquer({ ...complet, net: 10, poids: null }, 106.5)).toBeNull()
-    expect(netAAppliquer(null, 106.5)).toBeNull()
-  })
-  it('never writes a net above the gross one', () => {
-    expect(netAAppliquer({ ...complet, net: 1042 }, 106.5)).toBeNull()
-  })
-  it('does nothing when the stock already holds the net (to the centimetre)', () => {
-    expect(netAAppliquer(complet, 104.2)).toBeNull()
-    expect(netAAppliquer(complet, 104.2000001)).toBeNull()
+describe('missingMesures', () => {
+  it('only the laize is typed', () => {
+    const m = mesuresEtiquette({ metrage: 108.7, poids: 20.5, nb_defauts: 0, bonification_ml: 0 }, null)
+    expect(missingMesures(m)).toEqual(['laize'])
+    expect(missingMesures({ ...m, laizeCm: 162 })).toEqual([])
+    expect(missingMesures({ ...m, brut: 0, poids: 0, laizeCm: 162 })).toEqual(['métrage', 'poids'])
   })
 })
 
@@ -121,15 +113,5 @@ describe('bainFromLibelle / articleClientFor', () => {
     expect(articleClientFor({ coloris: '544 NUIT', article_client: 'LF 043 - 544 NUIT' }, '440 ROSE DESIR')).toBe('LF 043 - 440 ROSE DESIR')
     expect(articleClientFor({ coloris: '556 SAPHIR', article_client: 'LF 043 - ' }, '440 ROSE DESIR')).toBe('LF 043 - 440 ROSE DESIR')
     expect(articleClientFor(undefined, 'X')).toBe('')
-  })
-})
-
-describe('commandeClientDuLot (LIVA #1303)', () => {
-  it('prints each SP order of the lot once, in order', () => {
-    expect(commandeClientDuLot(['A3-59180 DU 15/09/2026', 'A3-59180 DU 15/09/2026', ' A3-59301 DU 01/10/2026 '])).toBe('A3-59180 DU 15/09/2026 / A3-59301 DU 01/10/2026')
-  })
-  it('is empty when no roll is affected yet', () => {
-    expect(commandeClientDuLot([])).toBe('')
-    expect(commandeClientDuLot(['', ' '])).toBe('')
   })
 })

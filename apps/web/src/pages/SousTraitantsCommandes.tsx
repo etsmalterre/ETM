@@ -111,6 +111,7 @@ import { DelaiField } from '@/components/commandes/DelaiField'
 import { formatHfsqlDate, hfsqlDateToInput, inputDateToHfsql } from '@/lib/dates'
 import { mergedNumero, splitMergedNumero } from '@/lib/roll-merge'
 import { childNumero, cutBase, nextCutIndex } from '@/lib/roll-cut'
+import { bonificationDesDefauts, lireDefauts } from '@/lib/bonification'
 import { fmtNum } from '@/lib/format'
 import { apiFetch, API_URL } from '@/lib/api'
 import { invalidateCommandeClientCaches, invalidateLotQualityCaches, invalidateSstCommandeCaches, invalidateStockCaches, STOCK_QUERY_FRESHNESS } from '@/lib/cache-sync'
@@ -495,6 +496,9 @@ interface StockFiniLite {
   /** The knitter's notes on the source écru piece(s) (#1424), read by the API. */
   observations_tricoteur?: string | null
   defauts_tricoteur?: string | null
+  /** Défauts + bonification (LIVA #1449, API lib/bonification.ts). */
+  nb_defauts?: number
+  bonification_ml?: number
   /** « Ml non facturés » + motif (components/shared/MlNonFactures). */
   ml_non_factures?: number | string | null
   ml_non_factures_motif?: string | null
@@ -5050,6 +5054,31 @@ function ReceptionBlTricobot({ commande, saisie, onClose, onDone }: {
   )
 }
 
+/** The two figures under the dyer's defect note: placeholders = what the
+ *  note reads, a typed value replaces it. */
+function BonificationInputs({ row, onChange }: {
+  row: BatchReceptionRow
+  onChange: (patch: Partial<BatchReceptionRow>) => void
+}) {
+  const lu = lireDefauts(row.observation_sst)
+  const cls = 'h-6 w-14 px-1.5 text-xs text-right tabular-nums rounded-md border border-red-200 bg-white focus:outline-none focus:ring-2 focus:ring-red-400 placeholder:text-muted-foreground'
+  const title = '10 cm par défaut ou coupe, la longueur d\'un défaut long (charte France Tissu Maille). Lu sur le défaut signalé ; saisissez pour corriger.'
+  return (
+    <div className="flex items-center gap-2 text-[10px] text-red-700" title={title}>
+      <label className="flex items-center gap-1">
+        Défauts
+        <input value={row.defauts} inputMode="numeric" placeholder={String(lu.nbDefauts)}
+          onChange={(e) => onChange({ defauts: e.target.value })} className={cls} />
+      </label>
+      <label className="flex items-center gap-1">
+        Bonif. (Ml)
+        <input value={row.bonif} inputMode="decimal" placeholder={fmtNum(lu.bonificationMl, 2)}
+          onChange={(e) => onChange({ bonif: e.target.value })} className={cls} />
+      </label>
+    </div>
+  )
+}
+
 interface BatchReceptionRow {
   lot: string
   poids: string
@@ -5060,6 +5089,21 @@ interface BatchReceptionRow {
    *  dyer's figure, this part is not billed to the client. */
   mlNf: string
   mlNfMotif: string
+  /** Défauts / bonification typed (LIVA #1449). Both empty = read from
+   *  `observation_sst` by the API (shown here as placeholders). */
+  defauts: string
+  bonif: string
+}
+
+/** What the reception sends for the défauts / bonification: nothing when
+ *  neither is typed (the API reads the dyer's observation), both otherwise. */
+function bonificationBody(row: BatchReceptionRow): Record<string, number> {
+  const d = row.defauts.trim(); const b = row.bonif.trim()
+  if (d === '' && b === '') return {}
+  const lu = lireDefauts(row.observation_sst)
+  const n = d === '' ? lu.nbDefauts : Number(d)
+  const ml = b === '' ? lu.bonificationMl : Number(b.replace(',', '.'))
+  return { nb_defauts: Number.isFinite(n) ? Math.max(0, Math.round(n)) : lu.nbDefauts, bonification_ml: Number.isFinite(ml) ? Math.max(0, ml) : lu.bonificationMl }
 }
 
 type BatchReceptionProps = {
@@ -5075,7 +5119,7 @@ type BatchReceptionProps = {
   ouvrirEnEdition?: boolean
   /** A BL Tricobot asked about (nothing pre-filled in the database): what he
    *  read, filled into the rolls like a pre-fill so the person corrects it. */
-  propositionTricobot?: { lot: string; pieces: Array<{ numero: string; poids: number | null; metrage: number | null; observations: string }> } | null
+  propositionTricobot?: { lot: string; pieces: Array<{ numero: string; poids: number | null; metrage: number | null; observations: string; defauts_ponctuels?: number; defauts_longs?: unknown }> } | null
 } & (
   | { mode?: 'create'; ecruRolls: StockEcruLite[]; finiRolls?: undefined; numerosExistants?: undefined }
   | {
@@ -5257,6 +5301,13 @@ function BatchReceptionDialog(props: BatchReceptionProps) {
           observation_sst: r.observation_sst ?? '',
           mlNf: Number(r.ml_non_factures) > 0 ? String(Number(r.ml_non_factures)) : '',
           mlNfMotif: r.ml_non_factures_motif ?? '',
+          ...(() => {
+            const lu = lireDefauts(r.observation_sst)
+            const nb = Number(r.nb_defauts) || 0; const ml = Number(r.bonification_ml) || 0
+            return nb === lu.nbDefauts && ml === lu.bonificationMl
+              ? { defauts: '', bonif: '' }
+              : { defauts: String(nb), bonif: String(ml).replace('.', ',') }
+          })(),
         }
       }
     } else {
@@ -5274,6 +5325,8 @@ function BatchReceptionDialog(props: BatchReceptionProps) {
           observation_sst: '',
           mlNf: '',
           mlNfMotif: '',
+          defauts: '',
+          bonif: '',
         }
       }
     }
@@ -5419,7 +5472,7 @@ function BatchReceptionDialog(props: BatchReceptionProps) {
       ...prev,
       [id]: {
         lot: prev[rollId]?.lot ?? '', poids: '', metrage: '',
-        observations: '', observation_sst: '', mlNf: '', mlNfMotif: '',
+        observations: '', observation_sst: '', mlNf: '', mlNfMotif: '', defauts: '', bonif: '',
       },
     }))
     setVisited((prev) => new Set(prev).add(id))
@@ -5643,6 +5696,9 @@ function BatchReceptionDialog(props: BatchReceptionProps) {
         metrage: number | null
         observation: string | null
         num_piece: string | null
+        /** The roll's defects as Tricobot read them (#1449, from v6), null before. */
+        nb_defauts?: number | null
+        bonification_ml?: number | string | null
       }>>(
         `/commandes-sous-traitant/${commandeId}/lignes/${ligne.IDligne_commande_sous_traitant}/tricobot`,
       )
@@ -5656,7 +5712,11 @@ function BatchReceptionDialog(props: BatchReceptionProps) {
       for (const p of props.propositionTricobot?.pieces ?? []) {
         const np = p.numero.trim()
         if (np && !byNumero.has(np)) {
-          byNumero.set(np, { IDdata_bl_tricotbot: 0, lot: props.propositionTricobot!.lot, poids: p.poids, metrage: p.metrage, observation: p.observations, num_piece: np })
+          const d = bonificationDesDefauts(p.defauts_ponctuels, p.defauts_longs)
+          byNumero.set(np, {
+            IDdata_bl_tricotbot: 0, lot: props.propositionTricobot!.lot, poids: p.poids, metrage: p.metrage, observation: p.observations, num_piece: np,
+            nb_defauts: d?.nbDefauts ?? null, bonification_ml: d?.bonificationMl ?? null,
+          })
         }
       }
       // Grouped rolls on the BL (`3510/11+3510/2`, LIVA #1149): when every
@@ -5773,7 +5833,7 @@ function BatchReceptionDialog(props: BatchReceptionProps) {
         setRows((prev) => {
           const next = { ...prev }
           for (const id of newPieces) {
-            next[id] = { lot: '', poids: '', metrage: '', observations: '', observation_sst: '', mlNf: '', mlNfMotif: '' }
+            next[id] = { lot: '', poids: '', metrage: '', observations: '', observation_sst: '', mlNf: '', mlNfMotif: '', defauts: '', bonif: '' }
           }
           for (const { rollId, hit } of matches) {
             const poidsNum = Number(hit.poids)
@@ -5786,6 +5846,10 @@ function BatchReceptionDialog(props: BatchReceptionProps) {
               poids: poidsNum > 0 ? poidsNum.toFixed(1) : next[rollId].poids,
               metrage: metrageNum > 0 ? metrageNum.toFixed(1) : next[rollId].metrage,
               observation_sst: obsVal || next[rollId].observation_sst,
+              // What Tricobot read (#1449): shown as typed, correctable.
+              ...(hit.nb_defauts != null && hit.bonification_ml != null
+                ? { defauts: String(hit.nb_defauts), bonif: String(Number(hit.bonification_ml)).replace('.', ',') }
+                : {}),
             }
           }
           return next
@@ -5880,6 +5944,7 @@ function BatchReceptionDialog(props: BatchReceptionProps) {
                   metrage: num(row.metrage),
                   observations: row.observations,
                   observation_sst: row.observation_sst,
+                  ...bonificationBody(row),
                   // Reset to En contrôle for re-validation.
                   IDetat_stock_fini: 1,
                 }),
@@ -5905,6 +5970,7 @@ function BatchReceptionDialog(props: BatchReceptionProps) {
               observations: row.observations,
               observation_sst: row.observation_sst,
               ...mlNfBody(row),
+              ...bonificationBody(row),
             })
           }
           setDoneCount((n) => n + 1)
@@ -5926,6 +5992,7 @@ function BatchReceptionDialog(props: BatchReceptionProps) {
             poids: num(row.poids),
             metrage: num(row.metrage),
             ...mlNfBody(row),
+            ...bonificationBody(row),
           }
           // Fusionner: several écru → ONE fini roll numbered as the dyer
           // prints it; the server records every component in
@@ -6382,6 +6449,9 @@ function BatchReceptionDialog(props: BatchReceptionProps) {
                   rows={2}
                   className="w-full rounded-md border border-red-300 bg-white ring-1 ring-red-100 px-2 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-red-400 resize-none"
                 />
+                {/* Défauts + bonification (LIVA #1449): read from the note above
+                    (charte France Tissu Maille), typed only to correct it. */}
+                <BonificationInputs row={currentRow} onChange={updateCurrent} />
               </div>
             </div>
           </div>

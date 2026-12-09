@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  mentionBonification,
   mentionNonFactures,
   metrageCompatible,
   mlNonFacturesModifiable,
@@ -51,6 +52,33 @@ describe('mentionNonFactures', () => {
 
   it('is empty when nothing is withheld', () => {
     expect(mentionNonFactures([sain], 'metrage')).toEqual([])
+  })
+})
+
+describe('bonification (LIVA #1449)', () => {
+  // 3546/11: 109,8 Ml, « 1FC, aiguille/5m, 6 taches, 3 salissures » → 11 défauts, 6 Ml.
+  const sp = { numero: '3546/11', poids: 21.6, metrage: 109.8, ml_non_factures: 0, bonification_ml: 6, nb_defauts: 11 }
+  const sp2 = { numero: '3546/1', poids: 21.5, metrage: 108.1, ml_non_factures: 0, bonification_ml: 0.2, nb_defauts: 2 }
+
+  it('is billed only for a client billed net of bonification', () => {
+    expect(quantiteFacturee([sp, sp2], 'metrage')).toBe(217.9)
+    expect(quantiteFacturee([sp, sp2], 'metrage', true)).toBe(211.7)
+  })
+
+  it('adds to the Ml non facturés, never beyond the roll', () => {
+    expect(partFacturee({ ...sp, ml_non_factures: 10 }, 'metrage', true)).toBe(93.8)
+    expect(partFacturee({ poids: 5, metrage: 10, ml_non_factures: 8, bonification_ml: 4 }, 'metrage', true)).toBe(0)
+  })
+
+  it('deducts the same share of the weight on a Kg line', () => {
+    // 21,6 × 6 / 109,8 = 1,18 Kg
+    expect(partFacturee(sp, 'poids', true)).toBe(20.42)
+  })
+
+  it('one mention for the whole invoice line', () => {
+    expect(mentionBonification([sp, sp2, sain], 'metrage')).toBe('dont 6,2 Ml de bonification (13 défauts)')
+    expect(mentionBonification([sp], 'poids')).toBe('dont 6 Ml (≈ 1,18 Kg) de bonification (11 défauts)')
+    expect(mentionBonification([sain], 'metrage')).toBeNull()
   })
 })
 

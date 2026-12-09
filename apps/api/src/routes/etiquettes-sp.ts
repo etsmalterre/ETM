@@ -6,17 +6,14 @@
 //   GET    /codes/next                      the code a new coloris would take (LIVA #1209)
 //   POST   /codes | PUT /codes/:id | DELETE /codes/:id      (edit_client_info or gestion_codes_sp)
 //   GET    /lignes/:ligneId                 everything the order-line tab shows
-//   PUT    /lignes/:ligneId                 save the batch fields + MATEL's measures
-//   GET    /lignes/:ligneId/:doc/pdf        doc = etiquettes | tableau, ?rolls=1,2
-//   GET    /lignes/:ligneId/:doc/email-defaults
-//   POST   /lignes/:ligneId/:doc/email      to MATEL (the sous-traitant holding the rolls)
+//   PUT    /lignes/:ligneId                 save the batch fields + the typed laize
+//   GET    /lignes/:ligneId/etiquettes/pdf  ?rolls=1,2
+//   GET    /lignes/:ligneId/etiquettes/email-defaults
+//   POST   /lignes/:ligneId/etiquettes/email   to MATEL (the sous-traitant holding the rolls)
 //
-//   Per dyer lot (Qualité › Suivi lots, LIVA #1303) — the tableau only:
-//   GET    /lots/:suivilotId                every roll of the lot, affected or not
-//   PUT    /lots/:suivilotId                save the batch fields + MATEL's measures
-//   GET    /lots/:suivilotId/tableau/pdf    ?rolls=1,2
-//   GET    /lots/:suivilotId/tableau/email-defaults
-//   POST   /lots/:suivilotId/tableau/email
+// The « tableau de métrage » MATEL filled by hand (per line, then per lot
+// from Suivi lots, #1303) is gone since LIVA #1449: the measures come from
+// the roll itself (lib/etiquettes-sp.ts `mesuresEtiquette`).
 //
 // Workflow and storage: lib/etiquettes-sp.ts. Barcodes: lib/gs1-barcode.ts.
 
@@ -35,12 +32,9 @@ import { ean13FromStored, spLabelCodes } from '../lib/gs1-barcode.js'
 import { createCodeSp, updateCodeSp, peekNextCode, CodeEanPrisError } from '../lib/codes-sp.js'
 import {
   listEtiquetteClients, setEtiquetteClient, getLigneEtiquettes, getRollMesures, saveLigneEtiquettes,
-  getLotEtiquettes, saveLotEtiquettes, commandeClientDuLot,
-  matchCodeSp, lotDigits, missingMesures, defaultCommandeClient, netAAppliquer, type RollMesure,
+  matchCodeSp, lotDigits, missingMesures, defaultCommandeClient, mesuresEtiquette, type MesuresEtiquette,
 } from '../lib/etiquettes-sp.js'
-import { appliquerNetEtiquette, nomUtilisateur } from '../lib/stock-fini-mesures.js'
 import { EtiquettesSpPdf, type SpLabelData } from '../lib/pdf/EtiquettesSpPdf.js'
-import { TableauMetragePdf, type TableauMetrageData } from '../lib/pdf/TableauMetragePdf.js'
 
 export const etiquettesSpRouter: RouterType = Router()
 
@@ -224,7 +218,8 @@ interface LineRoll {
   poids: number
   expedie: boolean
   IDmagasin: number
-  mesure: RollMesure | null
+  /** What its label prints (computed; the laize typed). */
+  mesures: MesuresEtiquette
 }
 
 interface LineContext {
@@ -288,8 +283,10 @@ async function loadLine(ligneId: number, res: Response): Promise<LineContext | n
   const rollRows = await query<{
     IDstock_fini: number; numero: string | null; lot: string | null; metrage: number | null; poids: number | null
     IDmagasin: number | null; IDligne_expedition: number | null; IDetat_stock_fini: number | null
+    nb_defauts: number | null; bonification_ml: number | null
   }>(
-    `SELECT IDstock_fini, numero, lot, metrage, poids, IDmagasin, IDligne_expedition, IDetat_stock_fini
+    `SELECT IDstock_fini, numero, lot, metrage, poids, IDmagasin, IDligne_expedition, IDetat_stock_fini,
+            nb_defauts, bonification_ml
      FROM stock_fini WHERE IDligne_commande_client = ${ligneId}`,
   )
   const mesures = await getRollMesures(rollRows.map((r) => Number(r.IDstock_fini)))
@@ -304,7 +301,10 @@ async function loadLine(ligneId: number, res: Response): Promise<LineContext | n
       // the roll from a new label batch by default.
       expedie: (Number(r.IDligne_expedition) || 0) > 0 || Number(r.IDetat_stock_fini) === 4,
       IDmagasin: Number(r.IDmagasin) || 0,
-      mesure: mesures.get(Number(r.IDstock_fini)) ?? null,
+      mesures: mesuresEtiquette({
+        metrage: Number(r.metrage) || 0, poids: Number(r.poids) || 0,
+        nb_defauts: Number(r.nb_defauts) || 0, bonification_ml: Number(r.bonification_ml) || 0,
+      }, mesures.get(Number(r.IDstock_fini))),
     }))
     .sort((a, b) => a.numero.localeCompare(b.numero, 'fr', { numeric: true }))
 
@@ -327,35 +327,6 @@ async function loadLine(ligneId: number, res: Response): Promise<LineContext | n
     refClient: (c.ref_client ?? '').toString().trim(),
     coloris, rolls, sousTraitant,
   }
-}
-
-/** A complete roll now carries its NET length in stock, so the BL and the
- *  invoice bill the net (LIVA #1246, lib/stock-fini-mesures.ts). Same rule
- *  whether the measures were typed on the order line or on the lot. */
-async function appliquerNets(
-  userId: number,
-  rolls: Array<{ id: number; numero: string; metrage: number }>,
-  sent: Array<{ id: number } & RollMesure>,
-): Promise<{ appliques: string[]; factures: string[]; sousNonFactures: string[] }> {
-  const stock = new Map(rolls.map((r) => [r.id, r]))
-  const todo = sent
-    .map((r) => ({ r, net: netAAppliquer(r, stock.get(r.id)?.metrage ?? 0) }))
-    .filter((x): x is { r: typeof x.r; net: number } => x.net !== null)
-  const appliques: string[] = []
-  const factures: string[] = []
-  // Net below the roll's « Ml non facturés »: not applied (lib/ml-non-factures.ts).
-  const sousNonFactures: string[] = []
-  if (todo.length > 0) {
-    const auteur = { idutilisateur: userId, nom: await nomUtilisateur(userId) }
-    for (const { r, net } of todo) {
-      const verdict = await appliquerNetEtiquette(r.id, net, auteur)
-      const numero = stock.get(r.id)?.numero ?? String(r.id)
-      if (verdict === 'applique') appliques.push(numero)
-      else if (verdict === 'facture') factures.push(numero)
-      else if (verdict === 'sous_non_factures') sousNonFactures.push(numero)
-    }
-  }
-  return { appliques, factures, sousNonFactures }
 }
 
 etiquettesSpRouter.get('/lignes/:ligneId', async (req: Request, res: Response) => {
@@ -383,14 +354,13 @@ etiquettesSpRouter.get('/lignes/:ligneId', async (req: Request, res: Response) =
   }
 })
 
-const num = z.number().finite().nonnegative().nullable()
 const saveBody = z.object({
   commandeClient: z.string().trim().max(60),
   bain: z.string().trim().max(20),
   IDcode_sp: z.number().int().nonnegative(),
   rolls: z.array(z.object({
     id: z.number().int().positive(),
-    brut: num, net: num, laizeCm: num, tare: num, poids: num,
+    laizeCm: z.number().finite().nonnegative().nullable(),
   })).max(500),
 })
 
@@ -399,8 +369,7 @@ etiquettesSpRouter.put('/lignes/:ligneId', async (req: Request, res: Response) =
     const ligneId = parseInt(req.params.ligneId, 10)
     if (isNaN(ligneId)) { res.status(400).json({ error: 'Invalid ID' }); return }
     if (req.userId === undefined) { res.status(401).json({ error: 'not authenticated' }); return }
-    // The save now writes the roll's length in stock (#1246): whoever cannot
-    // open Clients › Commandes cannot reach this tab, so cannot save either.
+    // Whoever cannot open Clients › Commandes cannot reach this tab.
     if (!(await userCanOpenScreen(req.userId, isEffectiveAdmin(req), '/clients', '/clients/commandes'))) {
       res.status(403).json({ error: 'permission denied: /clients/commandes' }); return
     }
@@ -420,7 +389,7 @@ etiquettesSpRouter.put('/lignes/:ligneId', async (req: Request, res: Response) =
     if (p.data.IDcode_sp > 0 && p.data.bain) {
       await query(`UPDATE code_sp SET num_bain = ${sqlText(p.data.bain)} WHERE IDcode_sp = ${p.data.IDcode_sp}`)
     }
-    res.json({ ok: true, net: await appliquerNets(req.userId, ctx.rolls, p.data.rolls) })
+    res.json({ ok: true })
   } catch (err) {
     console.error('Error saving etiquettes line:', err)
     res.status(500).json({ error: 'Internal server error' })
@@ -429,8 +398,8 @@ etiquettesSpRouter.put('/lignes/:ligneId', async (req: Request, res: Response) =
 
 // ── Documents ──────────────────────────────────────────────────────────────
 
-type Doc = 'etiquettes' | 'tableau'
-const isDoc = (s: string): s is Doc => s === 'etiquettes' || s === 'tableau'
+type Doc = 'etiquettes'
+const isDoc = (s: string): s is Doc => s === 'etiquettes'
 
 function parseRollIds(raw: unknown): number[] | null {
   if (typeof raw !== 'string' || raw.trim() === '') return null
@@ -443,7 +412,7 @@ class DocError extends Error {
 
 /** Builds the requested document from the SAVED state (the tab saves before
  *  opening or sending). Throws DocError with a user-facing message. */
-async function buildDoc(ligneId: number, doc: Doc, rollIds: number[] | null, res: Response) {
+async function buildDoc(ligneId: number, rollIds: number[] | null, res: Response) {
   const ctx = await loadLine(ligneId, res)
   if (!ctx) return null
   const saved = await getLigneEtiquettes(ligneId)
@@ -458,48 +427,32 @@ async function buildDoc(ligneId: number, doc: Doc, rollIds: number[] | null, res
   const lots = [...new Set(rolls.map((r) => lotDigits(r.lot)).filter(Boolean))]
   const ref = commandeClient || String(ctx.numero ?? ctx.commandeId)
 
-  if (doc === 'tableau') return { ctx, ...(await renderTableau(code, commandeClient, bain, rolls, ref)) }
-
   if (!code.ean13) {
     throw new DocError(409, 'ean_invalide', `Le code EAN du coloris « ${code.coloris} » est incomplet (${code.code_ean_13 || 'vide'}) — corrigez-le dans Clients › Gestion › Étiquettes.`)
   }
   if (!commandeClient) throw new DocError(409, 'commande_client', 'Renseignez le N° de commande Simone Pérèle.')
   if (!bain) throw new DocError(409, 'bain', 'Renseignez le N° de bain de teinture.')
   const incomplete = rolls
-    .map((r) => ({ r, missing: missingMesures(r.mesure) }))
+    .map((r) => ({ r, missing: missingMesures(r.mesures) }))
     .filter((x) => x.missing.length > 0)
   if (incomplete.length > 0) {
     const first = incomplete[0]
     throw new DocError(409, 'mesures', `Rouleau ${first.r.numero} : ${first.missing.join(', ')}${incomplete.length > 1 ? ` (et ${incomplete.length - 1} autre${incomplete.length > 2 ? 's' : ''})` : ''}.`)
   }
   const labels: SpLabelData[] = rolls.map((r) => {
-    const m = r.mesure!
+    const m = r.mesures
     return {
       articleClient: code.article_client, commandeClient, articleFournisseur: code.article_fournisseur,
       ean13: code.ean13!, libelleArticle: code.libelle_article, coloris: code.coloris,
-      tare: Number(m.tare) || 0, poids: Number(m.poids) || 0,
+      tare: m.tare, poids: m.poids, bonificationMl: m.bonificationMl,
       codes: spLabelCodes({
         numero: r.numero, commandeClient, ean13: code.ean13!, bain, lot: r.lot,
-        brut: Number(m.brut), net: Number(m.net), laizeCm: Number(m.laizeCm),
+        brut: m.brut, net: m.net, laizeCm: Number(m.laizeCm),
       }),
     }
   })
   const buffer = await renderToBuffer(React.createElement(EtiquettesSpPdf, { labels }) as unknown as React.ReactElement<DocumentProps>)
   return { ctx, buffer, filename: `etiquettes-${lots[0] ?? ref}.pdf`.replace(/[^\w.-]+/g, '-') }
-}
-
-/** The « tableau de métrage » MATEL fills in by hand: one row per roll. */
-async function renderTableau(
-  code: CodeSp, commandeClient: string, bain: string,
-  rolls: Array<{ numero: string; lot: string }>, fallbackName: string,
-): Promise<{ buffer: Buffer; filename: string }> {
-  const lots = [...new Set(rolls.map((r) => lotDigits(r.lot)).filter(Boolean))]
-  const data: TableauMetrageData = {
-    commandeClient, articleClient: code.article_client, libelle: code.libelle_article || code.article_fournisseur,
-    lot: lots.join(' / '), bain, coloris: code.coloris, rolls: rolls.map((r) => r.numero),
-  }
-  const buffer = await renderToBuffer(React.createElement(TableauMetragePdf, { data }) as unknown as React.ReactElement<DocumentProps>)
-  return { buffer, filename: `tableau-metrage-${lots[0] ?? fallbackName}.pdf`.replace(/[^\w.-]+/g, '-') }
 }
 
 function sendDocError(res: Response, err: unknown): boolean {
@@ -516,7 +469,7 @@ etiquettesSpRouter.get('/lignes/:ligneId/:doc/pdf', async (req: Request, res: Re
     const ligneId = parseInt(req.params.ligneId, 10)
     const doc = req.params.doc
     if (isNaN(ligneId) || !isDoc(doc)) { res.status(400).json({ error: 'Invalid request' }); return }
-    const built = await buildDoc(ligneId, doc, parseRollIds(req.query.rolls), res)
+    const built = await buildDoc(ligneId, parseRollIds(req.query.rolls), res)
     if (!built) return
     res.setHeader('Content-Type', 'application/pdf')
     res.setHeader('Content-Disposition', `inline; filename="${built.filename}"`)
@@ -557,18 +510,8 @@ async function sstRecipients(sstId: number): Promise<{ selected: Recipient[]; su
   return { selected, suggestions }
 }
 
-function emailText(doc: Doc, commandeClient: string, coloris: string) {
+function emailText(commandeClient: string, coloris: string) {
   const what = [commandeClient && `commande ${commandeClient}`, coloris].filter(Boolean).join(' – ')
-  if (doc === 'tableau') {
-    return {
-      subject: `Tableau de métrage Simone Pérèle${what ? ` - ${what}` : ''} - ETS Malterre`,
-      body:
-        `Bonjour,\n\n` +
-        `Veuillez trouver ci-joint le tableau de métrage des pièces Simone Pérèle${what ? ` (${what})` : ''}.\n\n` +
-        `Merci de nous le retourner complété (métrage brut, métrage net, laize, tare et poids de chaque pièce).\n\n` +
-        `Cordialement,`,
-    }
-  }
   return {
     subject: `Étiquettes Simone Pérèle${what ? ` - ${what}` : ''} - ETS Malterre`,
     body:
@@ -588,7 +531,7 @@ etiquettesSpRouter.get('/lignes/:ligneId/:doc/email-defaults', async (req: Reque
     const saved = await getLigneEtiquettes(ligneId)
     const code = saved?.IDcode_sp ? (await loadCodes(`WHERE IDcode_sp = ${saved.IDcode_sp}`))[0] : undefined
     const recipients = await sstRecipients(ctx.sousTraitant?.id ?? 0)
-    res.json({ recipients, ...emailText(doc, saved?.commandeClient ?? defaultCommandeClient(ctx.refClient), code?.coloris ?? ctx.coloris), sousTraitantNom: ctx.sousTraitant?.nom ?? '' })
+    res.json({ recipients, ...emailText(saved?.commandeClient ?? defaultCommandeClient(ctx.refClient), code?.coloris ?? ctx.coloris), sousTraitantNom: ctx.sousTraitant?.nom ?? '' })
   } catch (err) {
     console.error('Error building etiquettes email defaults:', err)
     res.status(500).json({ error: 'Internal server error' })
@@ -615,7 +558,7 @@ etiquettesSpRouter.post('/lignes/:ligneId/:doc/email', async (req: Request, res:
     const doc = req.params.doc
     if (isNaN(ligneId) || !isDoc(doc)) { res.status(400).json({ error: 'Invalid request' }); return }
     await sendDocMail(req, res, async (rolls) => {
-      const built = await buildDoc(ligneId, doc, rolls, res)
+      const built = await buildDoc(ligneId, rolls, res)
       return built ? { filename: built.filename, buffer: built.buffer } : null
     })
   } catch (err) {
@@ -671,301 +614,3 @@ async function sendDocMail(
   })
   res.json({ ok: true, messageId })
 }
-
-// ── One dyer lot (Qualité › Suivi lots, LIVA #1303) ────────────────────────
-
-interface LotRoll extends LineRoll {
-  /** The client order line the roll is affected to, 0 when it is free. */
-  IDligne_commande_client: number
-  /** « 3875 · SIMONE PERELE » — empty when the roll is free. */
-  affectation: string
-}
-
-interface LotContext {
-  suivilotId: number
-  lot: string
-  coloris: string
-  rolls: LotRoll[]
-  sousTraitant: { id: number; nom: string } | null
-  /** SP order numbers of the lines the rolls are affected to (labels' form). */
-  commandesSp: string[]
-}
-
-/** Whether a fini (ref + coloris) has ever been ordered by a client with
- *  labels switched on — the lots that get the tableau (LIVA #1303, decision
- *  Vincent 2026-10-21). A lot dyed for stock ahead of the next SP order has no
- *  affected roll, so « a roll is affected to SP » would miss it; the coloris
- *  alone cannot tell (code_sp has no FK to a coloris). `coloriId` is read as
- *  an order line stores `IDcolori`: ref_fini_colori on a dyed fini,
- *  colori_ecru on a wash-only one (#1158). */
-export async function finiCommandeParClientEtiquettes(refFiniId: number, coloriId: number): Promise<boolean> {
-  if (refFiniId <= 0 || coloriId <= 0) return false
-  const clients = await listEtiquetteClients()
-  if (clients.length === 0) return false
-  const lines = await query<{ IDcommande_client: number }>(
-    `SELECT IDcommande_client FROM ligne_commande_client
-     WHERE TYPE = 2 AND IDreference = ${refFiniId} AND IDcolori = ${coloriId}`,
-  )
-  const cmdIds = [...new Set(lines.map((l) => Number(l.IDcommande_client)).filter((x) => x > 0))]
-  for (let i = 0; i < cmdIds.length; i += 200) {
-    const rows = await query<{ IDcommande_client: number }>(
-      `SELECT IDcommande_client FROM commande_client
-       WHERE IDcommande_client IN (${cmdIds.slice(i, i + 200).join(',')}) AND IDclient IN (${clients.join(',')})`,
-    )
-    if (rows.length > 0) return true
-  }
-  return false
-}
-
-/** The coloris id of a suivilot as an order line stores it (#1158 branch). */
-export function lotColoriId(avecTeinture: number, IDref_fini_colori: number, IDColoris: number): number {
-  return avecTeinture > 0 ? IDref_fini_colori : IDColoris
-}
-
-/** Loads a lot whose fini an SP client orders. Responds itself (404 / 409)
- *  and returns null when the caller must stop. */
-async function loadLot(suivilotId: number, res: Response): Promise<LotContext | null> {
-  const base = await query<{
-    IDsuivilot: number; IDligne_commande_sous_traitant: number | null; IDsous_traitant: number | null
-    IDref_fini: number | null; IDref_fini_colori: number | null; IDColoris: number | null; lot: string | null
-  }>(
-    `SELECT IDsuivilot, IDligne_commande_sous_traitant, IDsous_traitant, IDref_fini, IDref_fini_colori, IDColoris, lot
-     FROM suivilot WHERE IDsuivilot = ${suivilotId}`,
-  )
-  const b = base[0]
-  if (!b) { res.status(404).json({ error: 'Lot introuvable' }); return null }
-  const refFiniId = Number(b.IDref_fini) || 0
-  const rf = refFiniId > 0
-    ? await query<{ avec_teinture: number | null }>(`SELECT avec_teinture FROM ref_fini WHERE IDref_fini = ${refFiniId}`)
-    : []
-  const avecTeinture = Number(rf[0]?.avec_teinture) || 0
-  const coloriId = lotColoriId(avecTeinture, Number(b.IDref_fini_colori) || 0, Number(b.IDColoris) || 0)
-  if (!(await finiCommandeParClientEtiquettes(refFiniId, coloriId))) {
-    res.status(409).json({ error: 'lot_sans_etiquettes', message: "Ce coloris n'a jamais été commandé par un client avec étiquettes (Clients › Gestion)." })
-    return null
-  }
-
-  let coloris = ''
-  if (avecTeinture > 0) {
-    const r = await query<{ IDref_fini_colori: number; reference: string | null }>(
-      `SELECT IDref_fini_colori, reference FROM ref_fini_colori WHERE IDref_fini_colori = ${coloriId}`,
-    )
-    coloris = ((await fixEncoding(r, 'ref_fini_colori', 'IDref_fini_colori', ['reference']))[0]?.reference ?? '').toString().trim()
-  } else {
-    const r = await query<{ IDcolori_ecru: number; reference: string | null }>(
-      `SELECT IDcolori_ecru, reference FROM colori_ecru WHERE IDcolori_ecru = ${coloriId}`,
-    )
-    coloris = ((await fixEncoding(r, 'colori_ecru', 'IDcolori_ecru', ['reference']))[0]?.reference ?? '').toString().trim()
-  }
-
-  // The lot's rolls, as Suivi lots lists them: (sst line, lot).
-  const lot = (b.lot ?? '').toString()
-  const ligneSst = Number(b.IDligne_commande_sous_traitant) || 0
-  const rollRows = ligneSst > 0
-    ? await query<{
-        IDstock_fini: number; numero: string | null; lot: string | null; metrage: number | null; poids: number | null
-        IDmagasin: number | null; IDligne_expedition: number | null; IDetat_stock_fini: number | null; IDligne_commande_client: number | null
-      }>(
-        `SELECT IDstock_fini, numero, lot, metrage, poids, IDmagasin, IDligne_expedition, IDetat_stock_fini, IDligne_commande_client
-         FROM stock_fini WHERE IDref_commande_source = ${ligneSst} AND lot = ${sqlText(lot)}`,
-      )
-    : []
-
-  // Which client order each affected roll serves, and whether it is an SP one.
-  const lccIds = [...new Set(rollRows.map((r) => Number(r.IDligne_commande_client) || 0).filter((x) => x > 0))]
-  const affectation = new Map<number, string>()
-  const commandesSp: string[] = []
-  if (lccIds.length > 0) {
-    const lcc = await query<{ IDligne_commande_client: number; IDcommande_client: number }>(
-      `SELECT IDligne_commande_client, IDcommande_client FROM ligne_commande_client WHERE IDligne_commande_client IN (${lccIds.join(',')})`,
-    )
-    const cmdIds = [...new Set(lcc.map((l) => Number(l.IDcommande_client)).filter((x) => x > 0))]
-    const cmds = cmdIds.length > 0
-      ? await fixEncoding(await query<{ IDcommande_client: number; IDclient: number; numero: number | null; ref_client: string | null }>(
-          `SELECT IDcommande_client, IDclient, numero, ref_client FROM commande_client WHERE IDcommande_client IN (${cmdIds.join(',')})`,
-        ), 'commande_client', 'IDcommande_client', ['ref_client'])
-      : []
-    const cmdById = new Map(cmds.map((c) => [Number(c.IDcommande_client), c]))
-    const noms = await resolveClientNames([...new Set(cmds.map((c) => Number(c.IDclient)))])
-    const clientsSp = new Set(await listEtiquetteClients())
-    for (const l of [...lcc].sort((x, y) => Number(x.IDligne_commande_client) - Number(y.IDligne_commande_client))) {
-      const c = cmdById.get(Number(l.IDcommande_client))
-      if (!c) continue
-      const lid = Number(l.IDligne_commande_client)
-      // numero is an integer on PostgreSQL (#1264): String() it.
-      affectation.set(lid, [c.numero != null ? String(c.numero) : '', noms.get(Number(c.IDclient)) ?? ''].filter(Boolean).join(' · '))
-      if (clientsSp.has(Number(c.IDclient))) {
-        const saved = await getLigneEtiquettes(lid)
-        commandesSp.push(saved?.commandeClient ?? defaultCommandeClient((c.ref_client ?? '').toString()))
-      }
-    }
-  }
-
-  const mesures = await getRollMesures(rollRows.map((r) => Number(r.IDstock_fini)))
-  const rolls: LotRoll[] = rollRows
-    .map((r) => {
-      const lcc = Number(r.IDligne_commande_client) || 0
-      return {
-        id: Number(r.IDstock_fini),
-        numero: (r.numero ?? '').toString().trim(),
-        lot: (r.lot ?? '').toString().trim(),
-        metrage: Math.round((Number(r.metrage) || 0) * 100) / 100,
-        poids: Math.round((Number(r.poids) || 0) * 100) / 100,
-        expedie: (Number(r.IDligne_expedition) || 0) > 0 || Number(r.IDetat_stock_fini) === 4,
-        IDmagasin: Number(r.IDmagasin) || 0,
-        mesure: mesures.get(Number(r.IDstock_fini)) ?? null,
-        IDligne_commande_client: lcc,
-        affectation: lcc > 0 ? affectation.get(lcc) ?? '' : '',
-      }
-    })
-    .sort((a, c) => a.numero.localeCompare(c.numero, 'fr', { numeric: true }))
-
-  // The dyer is the lot's sous-traitant (the rolls may already sit elsewhere).
-  const sstId = Number(b.IDsous_traitant) || 0
-  let sousTraitant: LotContext['sousTraitant'] = null
-  if (sstId > 0) {
-    const st = await query<{ IDsous_traitant: number; nom: string | null }>(
-      `SELECT IDsous_traitant, nom FROM sous_traitant WHERE IDsous_traitant = ${sstId}`,
-    )
-    sousTraitant = { id: sstId, nom: ((await fixEncoding(st, 'sous_traitant', 'IDsous_traitant', ['nom']))[0]?.nom ?? '').toString().trim() }
-  }
-
-  return { suivilotId, lot, coloris, rolls, sousTraitant, commandesSp }
-}
-
-/** The batch fields of a lot: saved, else derived (code from the coloris,
- *  bain remembered on the code, order numbers from the affected rolls). */
-async function lotBatch(ctx: LotContext, codes: CodeSp[]) {
-  const saved = await getLotEtiquettes(ctx.suivilotId)
-  const suggested = matchCodeSp(ctx.coloris, codes)
-  const codeId = saved?.IDcode_sp && codes.some((c) => c.IDcode_sp === saved.IDcode_sp) ? saved.IDcode_sp : suggested
-  return {
-    suggestedCodeId: suggested,
-    IDcode_sp: codeId,
-    commandeClient: saved?.commandeClient ?? commandeClientDuLot(ctx.commandesSp),
-    bain: saved?.bain ?? codes.find((c) => c.IDcode_sp === codeId)?.num_bain ?? '',
-  }
-}
-
-function parseLotId(req: Request, res: Response): number | null {
-  const id = parseInt(req.params.suivilotId, 10)
-  if (isNaN(id) || id <= 0) { res.status(400).json({ error: 'Invalid ID' }); return null }
-  return id
-}
-
-etiquettesSpRouter.get('/lots/:suivilotId', async (req: Request, res: Response) => {
-  try {
-    const id = parseLotId(req, res)
-    if (id === null) return
-    const ctx = await loadLot(id, res)
-    if (!ctx) return
-    const codes = await loadCodes()
-    res.json({ ...ctx, codes, ...(await lotBatch(ctx, codes)) })
-  } catch (err) {
-    console.error('Error loading etiquettes lot:', err)
-    res.status(500).json({ error: 'Internal server error' })
-  }
-})
-
-etiquettesSpRouter.put('/lots/:suivilotId', async (req: Request, res: Response) => {
-  try {
-    const id = parseLotId(req, res)
-    if (id === null) return
-    if (req.userId === undefined) { res.status(401).json({ error: 'not authenticated' }); return }
-    // The save writes the roll's length in stock (#1246): the dialog lives on
-    // Qualité › Suivi lots, so whoever cannot open it cannot save.
-    if (!(await userCanOpenScreen(req.userId, isEffectiveAdmin(req), '/qualite', '/qualite/suivi-lots'))) {
-      res.status(403).json({ error: 'permission denied: /qualite/suivi-lots' }); return
-    }
-    const p = saveBody.safeParse(req.body)
-    if (!p.success) { res.status(400).json({ error: 'Validation failed', details: p.error.issues }); return }
-    const ctx = await loadLot(id, res)
-    if (!ctx) return
-    const own = new Set(ctx.rolls.map((r) => r.id))
-    if (p.data.rolls.some((r) => !own.has(r.id))) {
-      res.status(409).json({ error: 'roll_hors_lot', message: "Un rouleau n'appartient plus à ce lot. Rechargez." }); return
-    }
-    await saveLotEtiquettes(id, {
-      commandeClient: p.data.commandeClient, bain: p.data.bain, IDcode_sp: p.data.IDcode_sp,
-    }, p.data.rolls)
-    if (p.data.IDcode_sp > 0 && p.data.bain) {
-      await query(`UPDATE code_sp SET num_bain = ${sqlText(p.data.bain)} WHERE IDcode_sp = ${p.data.IDcode_sp}`)
-    }
-    res.json({ ok: true, net: await appliquerNets(req.userId, ctx.rolls, p.data.rolls) })
-  } catch (err) {
-    console.error('Error saving etiquettes lot:', err)
-    res.status(500).json({ error: 'Internal server error' })
-  }
-})
-
-/** The lot's tableau, from the SAVED state (the dialog saves first). Every
- *  roll still in stock by default — the point of asking per lot. */
-async function buildLotTableau(id: number, rollIds: number[] | null, res: Response) {
-  const ctx = await loadLot(id, res)
-  if (!ctx) return null
-  const codes = await loadCodes()
-  const batch = await lotBatch(ctx, codes)
-  const code = codes.find((c) => c.IDcode_sp === batch.IDcode_sp) ?? null
-  const rolls = rollIds ? ctx.rolls.filter((r) => rollIds.includes(r.id)) : ctx.rolls.filter((r) => !r.expedie)
-  if (rolls.length === 0) throw new DocError(409, 'aucun_rouleau', 'Aucun rouleau sélectionné.')
-  if (!code) throw new DocError(409, 'code_sp', 'Choisissez le code Simone Pérèle du coloris.')
-  return renderTableau(code, batch.commandeClient, batch.bain, rolls, ctx.lot || String(id))
-}
-
-etiquettesSpRouter.get('/lots/:suivilotId/tableau/pdf', async (req: Request, res: Response) => {
-  try {
-    const id = parseLotId(req, res)
-    if (id === null) return
-    const built = await buildLotTableau(id, parseRollIds(req.query.rolls), res)
-    if (!built) return
-    res.setHeader('Content-Type', 'application/pdf')
-    res.setHeader('Content-Disposition', `inline; filename="${built.filename}"`)
-    res.removeHeader('X-Frame-Options')
-    res.removeHeader('Content-Security-Policy')
-    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin')
-    res.send(built.buffer)
-  } catch (err) {
-    if (sendDocError(res, err)) return
-    console.error('Error rendering lot tableau:', err)
-    res.status(500).json({ error: 'Internal server error' })
-  }
-})
-
-etiquettesSpRouter.get('/lots/:suivilotId/tableau/email-defaults', async (req: Request, res: Response) => {
-  try {
-    const id = parseLotId(req, res)
-    if (id === null) return
-    const ctx = await loadLot(id, res)
-    if (!ctx) return
-    const codes = await loadCodes()
-    const batch = await lotBatch(ctx, codes)
-    const code = codes.find((c) => c.IDcode_sp === batch.IDcode_sp)
-    const recipients = await sstRecipients(ctx.sousTraitant?.id ?? 0)
-    const what = [ctx.lot && `lot ${ctx.lot.toUpperCase()}`, code?.coloris ?? ctx.coloris].filter(Boolean).join(' – ')
-    res.json({
-      recipients,
-      subject: `Tableau de métrage Simone Pérèle${what ? ` - ${what}` : ''} - ETS Malterre`,
-      body:
-        `Bonjour,\n\n` +
-        `Veuillez trouver ci-joint le tableau de métrage des pièces Simone Pérèle${what ? ` (${what})` : ''}.\n\n` +
-        `Merci de nous le retourner complété (métrage brut, métrage net, laize, tare et poids de chaque pièce).\n\n` +
-        `Cordialement,`,
-      sousTraitantNom: ctx.sousTraitant?.nom ?? '',
-    })
-  } catch (err) {
-    console.error('Error building lot tableau email defaults:', err)
-    res.status(500).json({ error: 'Internal server error' })
-  }
-})
-
-etiquettesSpRouter.post('/lots/:suivilotId/tableau/email', async (req: Request, res: Response) => {
-  try {
-    const id = parseLotId(req, res)
-    if (id === null) return
-    await sendDocMail(req, res, (rolls) => buildLotTableau(id, rolls, res))
-  } catch (err) {
-    if (sendDocError(res, err)) return
-    console.error('Error sending lot tableau email:', err)
-    res.status(500).json({ error: 'send_failed', message: err instanceof Error ? err.message : 'Internal server error' })
-  }
-})

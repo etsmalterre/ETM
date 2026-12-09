@@ -160,6 +160,8 @@ interface ClientDetail {
   relance_sur_appel: number
   /** customs blocks (HS code, poids, origine) on the invoices — LIVA #1311 */
   facturation_douaniere: number
+  /** billed metrage − the rolls' bonification (LIVA #1449) */
+  facture_net_bonification: number
   dernier_contact: string | null
   date_creation: string | null
   archive: number
@@ -227,6 +229,7 @@ interface Draft {
   inclureRapportQualite: boolean
   relance_sur_appel: string // '' = default
   facturation_douaniere: boolean
+  facture_net_bonification: boolean
   dernier_contact: string // YYYY-MM-DD for <input type=date>
 }
 
@@ -252,6 +255,7 @@ function draftFromDetail(d: ClientDetail): Draft {
     inclureRapportQualite: !!d.inclureRapportQualite,
     relance_sur_appel: d.relance_sur_appel > 0 ? String(d.relance_sur_appel) : '',
     facturation_douaniere: !!d.facturation_douaniere,
+    facture_net_bonification: !!d.facture_net_bonification,
     dernier_contact: hfsqlDateToInput(d.dernier_contact),
   }
 }
@@ -278,6 +282,7 @@ function draftToBody(d: Draft) {
     inclureRapportQualite: d.inclureRapportQualite,
     relance_sur_appel: Math.min(3650, Math.max(0, Math.round(Number(d.relance_sur_appel)) || 0)),
     facturation_douaniere: d.facturation_douaniere,
+    facture_net_bonification: d.facture_net_bonification,
     dernier_contact: inputDateToHfsql(d.dernier_contact),
   }
 }
@@ -1377,6 +1382,7 @@ function InfoTab({ client, isEditing, canEditRapportQualite, draft, onPatch, sec
     inclureRapportQualite: edRapport ? draft!.inclureRapportQualite : !!client.inclureRapportQualite,
     relance_sur_appel: ed ? draft!.relance_sur_appel : (client.relance_sur_appel > 0 ? String(client.relance_sur_appel) : ''),
     facturation_douaniere: ed ? draft!.facturation_douaniere : !!client.facturation_douaniere,
+    facture_net_bonification: ed ? draft!.facture_net_bonification : !!client.facture_net_bonification,
   }
   return (
     <>
@@ -1391,6 +1397,8 @@ function InfoTab({ client, isEditing, canEditRapportQualite, draft, onPatch, sec
           <EtiquettesSwitch clientId={client.IDclient} editable={ed} />
           {/* Invoices print the origin declaration + HS code / EXW / poids per avis (LIVA #1311). */}
           <TogglePill label="Facturation douanière (code SH, poids, origine)" checked={v.facturation_douaniere} disabled={!ed} onChange={(x) => onPatch({ facturation_douaniere: x })} />
+          {/* The BL and the invoice read metrage − the rolls' bonification (LIVA #1449). */}
+          <TogglePill label="Facturer le net de bonification" checked={v.facture_net_bonification} disabled={!ed} onChange={(x) => onPatch({ facture_net_bonification: x })} />
         </div>
       </InfoCard>
 

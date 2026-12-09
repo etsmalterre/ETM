@@ -52,7 +52,6 @@ import {
   Factory,
   MessageSquare,
   LineChart,
-  ClipboardList,
   MailCheck,
   Palette,
   Plus,
@@ -108,7 +107,6 @@ import {
 import { MailMenuButton, type MailChoix } from '@/components/email/MailMenuButton'
 import { FiniRollIcon } from '@/components/icons/FiniRollIcon'
 import { JournalLotTab } from '@/components/qualite/JournalLot'
-import { TableauMetrageLotDialog } from '@/components/etiquettes/TableauMetrageLotDialog'
 import { SmartSearchInput, filterRowsByTags, type SearchTagDef } from '@/components/stock/SmartSearchInput'
 import { useHasPermission } from '@/contexts/PermissionsContext'
 import { fmtNum } from '@/lib/format'
@@ -181,9 +179,6 @@ interface RepriseLot {
 interface SuiviLotDetail {
   IDsuivilot: number
   lot: string
-  /** Its coloris is ordered by a client with labels: the tableau de métrage
-   *  of the whole lot is asked from here (LIVA #1303). */
-  etiquettes_sp?: boolean
   DATE: string | null
   IDcommande_sous_traitant: number
   IDligne_commande_sous_traitant: number
@@ -443,7 +438,6 @@ export function QualiteSuiviLots() {
   }, [])
   const [isEditing, setIsEditing] = useState(false)
   const [graphOpen, setGraphOpen] = useState(false)
-  const [tableauOpen, setTableauOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<'controles' | 'documents' | 'actions' | 'journal'>('controles')
   const [edit, setEdit] = useState<EditState | null>(null)
   const originalRef = useRef<EditState | null>(null)
@@ -773,7 +767,6 @@ export function QualiteSuiviLots() {
               onCancelEdit={cancelEdit}
               onSave={() => saveMut.mutate()}
               onOpenGraph={() => setGraphOpen(true)}
-              onOpenTableau={() => setTableauOpen(true)}
               soumissionCount={soumissionLots.length + soumissionBloques.length}
               natureSoumission={natureSoumission}
               onSoumettre={() => setSoumissionPickerOpen(true)}
@@ -828,15 +821,6 @@ export function QualiteSuiviLots() {
       <UnsavedChangesDialog open={guard.showDialog} onAction={guard.handleAction} isSaving={guard.isSaving} />
 
       <LotTrendDialog open={graphOpen} onClose={() => setGraphOpen(false)} lotId={selectedId} />
-
-      {detail?.etiquettes_sp && (
-        <TableauMetrageLotDialog
-          suivilotId={detail.IDsuivilot}
-          lot={detail.lot}
-          open={tableauOpen}
-          onClose={() => setTableauOpen(false)}
-        />
-      )}
 
       <ConfirmDialog
         open={commandeACloturer !== null}
@@ -1255,7 +1239,6 @@ function LotDetailHeader({
   onCancelEdit,
   onSave,
   onOpenGraph,
-  onOpenTableau,
   soumissionCount,
   natureSoumission,
   onSoumettre,
@@ -1275,7 +1258,6 @@ function LotDetailHeader({
   onCancelEdit: () => void
   onSave: () => void
   onOpenGraph: () => void
-  onOpenTableau: () => void
   /** Eligible + blocked soumission candidates for this lot (0 = no button). */
   soumissionCount: number
   /** What the soumission button sends: the coloris or the stabilités (LIVA #1313). */
@@ -1360,17 +1342,6 @@ function LotDetailHeader({
           ) : (
             <>
               <RappelButton type="lot_fini" id={detail.IDsuivilot} titre={`Lot ${detail.lot ?? ''}`} />
-              {detail.etiquettes_sp && (
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="h-9 w-9"
-                  title="Tableau de métrage Simone Pérèle — à envoyer à l'ennoblisseur, mesures à saisir"
-                  onClick={onOpenTableau}
-                >
-                  <ClipboardList className="h-4 w-4" />
-                </Button>
-              )}
               <Button
                 variant="outline"
                 size="icon"

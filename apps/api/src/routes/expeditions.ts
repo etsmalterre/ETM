@@ -74,6 +74,8 @@ import { sendMail } from '../lib/gmail.js'
 import { getUserEmail } from '../lib/user-emails.js'
 import { ADRESSE_A_DEFINIR_REFUS, isAdresseADefinir, withAdresseADefinir } from '../lib/adresse-a-definir.js'
 import { FINI_EXPEDIABLE_SQL, finiNonValideRefus, isFiniExpediable, refsExpedieesDesReception } from '../lib/fini-expediable.js'
+import { clientNetBonification } from '../lib/bonification-client.js'
+import { metrageNet, poidsNet } from '../lib/bonification.js'
 import { mentionRouleauNonFacture, paragraphePointsASignaler, pointsASignaler, type RouleauASignaler } from '../lib/bl-points-a-signaler.js'
 import { rechercherExpeditionsDivers, rechercherExpeditionsFormelles, type RechercheEtat } from '../lib/expeditions-recherche.js'
 import { valeurStab } from '../lib/stabilites.js'
@@ -2042,6 +2044,9 @@ export async function buildBlPdfData(id: number): Promise<BonLivraisonPdfData | 
     : []
   const cmd = (await fixEncoding(cmdRows, 'commande_client', 'IDcommande_client', ['ref_client']))[0] as any
   const IDclient = Number(cmd?.IDclient) || 0
+  // A client billed net of bonification (LIVA #1449) reads the net length and
+  // weight on its BL too, as on its invoice and on the rolls' labels.
+  const netBonification = IDclient > 0 && await clientNetBonification(IDclient)
 
   const [clientNames, transNames, adr, contactNom, leRows] = await Promise.all([
     resolveClientNames([IDclient]),
@@ -2106,9 +2111,17 @@ export async function buildBlPdfData(id: number): Promise<BonLivraisonPdfData | 
       }
       finition = FINITION_LABELS[colFinition || Number(rf?.finition) || 0] ?? null
       const rollRows = await query<any>(
-        `SELECT IDstock_fini, numero, lot, poids, metrage, observations, ml_non_factures, ml_non_factures_motif FROM stock_fini WHERE IDligne_expedition = ${leId} ORDER BY lot, numero`,
+        `SELECT IDstock_fini, numero, lot, poids, metrage, observations, ml_non_factures, ml_non_factures_motif, bonification_ml FROM stock_fini WHERE IDligne_expedition = ${leId} ORDER BY lot, numero`,
       )
       piecesRaw = await fixEncoding(rollRows, 'stock_fini', 'IDstock_fini', ['numero', 'lot', 'observations', 'ml_non_factures_motif'])
+      if (netBonification) {
+        for (const p of piecesRaw) {
+          const brut = Number(p.metrage) || 0
+          const net = metrageNet(brut, Number(p.bonification_ml) || 0)
+          p.poids = poidsNet(Number(p.poids) || 0, brut, net)
+          p.metrage = net
+        }
+      }
     } else {
       // écru (tombé de métier)
       const reRows = refId > 0

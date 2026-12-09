@@ -15,6 +15,7 @@
 //     Poids total en Kg / Métrage total ».
 
 import { messageMetragesSuspects, metragesSuspects } from './bl-diagnostics.js'
+import { defautsDuModele, type DefautsBl } from '../bonification.js'
 export const BL_PROMPT_V1 = `Tu extrais les données d'un bordereau de livraison (BL) du teinturier MATEL COULEURS TEXTILES adressé à Malterre.
 
 Champs :
@@ -67,6 +68,9 @@ export interface BlPiece {
   poids: number | null
   metrage: number | null
   observations: string
+  /** The roll's defects as Tricobot read them (LIVA #1449, from v6: the
+   *  model's `defauts_ponctuels` / `defauts_longs`), null before. */
+  defauts?: DefautsBl | null
 }
 
 export interface BlExtraction {
@@ -133,6 +137,7 @@ export function normaliserExtraction(raw: unknown): BlExtraction {
         poids: toNum(r.poids),
         metrage: toNum(r.metrage),
         observations: String(r.observations ?? '').trim(),
+        defauts: defautsDuModele(r.defauts_ponctuels, r.defauts_longs),
       }
     }),
     nombre_pieces: toInt(o.nombre_pieces),

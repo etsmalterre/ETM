@@ -25,6 +25,9 @@ export interface SpLabelData {
   libelleArticle: string
   coloris: string
   tare: number
+  /** Length compensated for the defects, metres (LIVA #1449): the France
+   *  Tissu Maille charter wants it on the roll's label. */
+  bonificationMl: number
   /** Net weight in kg, printed rounded like the legacy (« 19 Kg »). */
   poids: number
   codes: SpLabelCodes
@@ -128,9 +131,13 @@ function Label({ l }: { l: SpLabelData }) {
         <View style={s.qtyCol}>
           <Text style={[s.lab, { textAlign: 'center' }]}>QUANTITE BRUTE</Text>
           <Text style={[s.val, { textAlign: 'center', marginTop: 2 }]}>{c.brut6}</Text>
-          <View style={[s.row, { justifyContent: 'center', marginTop: 7 }]}>
+          <View style={[s.row, { justifyContent: 'center', marginTop: 5 }]}>
             <Text style={[s.lab, { marginRight: 5 }]}>TARE</Text>
             <Text style={s.val}>{String(l.tare)}</Text>
+          </View>
+          <View style={[s.row, { justifyContent: 'center', marginTop: 2 }]}>
+            <Text style={[s.lab, { marginRight: 5 }]}>BONIFICATION</Text>
+            <Text style={s.val}>{`${l.bonificationMl.toFixed(2).replace('.', ',')} M`}</Text>
           </View>
         </View>
         <View style={[s.qtyCol, { flex: 1.3 }]}>

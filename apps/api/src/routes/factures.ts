@@ -79,7 +79,8 @@ import { groupFormelle, type FormelleCandidate, type FormelleCommande } from '..
 import { MANUAL_MARK_PREFIX, buildManualMarkNotes, parseManualMarkNotes } from '../lib/envoi-manuel.js'
 import { normalizePays } from '../lib/pays.js'
 import { loadMentionTva } from '../lib/tva.js'
-import { mentionNonFactures, quantiteFacturee } from '../lib/ml-non-factures.js'
+import { mentionBonification, mentionNonFactures, quantiteFacturee } from '../lib/ml-non-factures.js'
+import { clientsNetBonification } from '../lib/bonification-client.js'
 import { loadRendementVenteEcru, metrageEcruVendu } from '../lib/unite-ecru.js'
 import { isRectiligneType } from '../lib/sst-line-kind.js'
 import { loadRectiligneRefLabels, loadRectiligneColorisLabels } from '../lib/rectiligne.js'
@@ -1316,6 +1317,11 @@ router.post('/prov/generate', async (req: Request, res: Response) => {
       }
     }
 
+    // Clients billed net of the rolls' bonification (ETM only, LIVA #1449).
+    const netBonifClients = scope.societe === 1
+      ? await clientsNetBonification([...clientMap.keys()])
+      : new Set<number>()
+
     // 4. Partition: skip internes / donations, group the rest by
     //    client × billing address × delivery address (#1117).
     const grouping = groupFormelle(candidates, cmdMap, clientMap)
@@ -1356,7 +1362,7 @@ router.post('/prov/generate', async (req: Request, res: Response) => {
     /** One facture line for one ligne_expedition — null when nothing shipped.
      *  `leQuantite` is ligne_expedition.quantite: the count a rectiligne line
      *  delivers on this avis, 0 on every roll line. */
-    async function lineFor(leId: number, lccId: number, expId: number, cmd: { numero: number | null; ref_client: string }, leQuantite = 0): Promise<GenLine | null> {
+    async function lineFor(leId: number, lccId: number, expId: number, cmd: { numero: number | null; ref_client: string }, leQuantite = 0, netBonification = false): Promise<GenLine | null> {
       if (!(leId > 0 && lccId > 0)) return null
       const lccRows = await query<any>(
         `SELECT IDligne_commande_client, IDdesignation_client, TYPE AS type_kind, IDreference, IDcolori, unite, prix
@@ -1401,10 +1407,12 @@ router.post('/prov/generate', async (req: Request, res: Response) => {
 
       // Shipped quantity = Σ of the rolls' poids (Kg) or metrage (Ml), less
       // each fini roll's « Ml non facturés » (lib/ml-non-factures.ts — a Kg
-      // line deducts the same share of the weight), named under the line.
+      // line deducts the same share of the weight), named under the line;
+      // and less its bonification for a client billed net of it (LIVA #1449,
+      // one mention for the line).
       const dim = Number(lcc.unite) === 3 ? 'metrage' : 'poids'
       const rollRows = kind === 'fini'
-        ? await query<any>(`SELECT numero, poids, metrage, ml_non_factures, ml_non_factures_motif FROM stock_fini WHERE IDligne_expedition = ${leId} ORDER BY numero`)
+        ? await query<any>(`SELECT numero, poids, metrage, ml_non_factures, ml_non_factures_motif, bonification_ml, nb_defauts FROM stock_fini WHERE IDligne_expedition = ${leId} ORDER BY numero`)
         : await query<any>(`SELECT poids, metrage FROM stock_ecru WHERE ${scope.ecruShipmentFk} = ${leId}`)
       if (rollRows.length === 0) return null
       // An écru roll has no measured length: an écru sold by the metre bills its
@@ -1413,8 +1421,11 @@ router.post('/prov/generate', async (req: Request, res: Response) => {
         const rdt = await loadRendementVenteEcru(refId)
         for (const r of rollRows) r.metrage = metrageEcruVendu(r.poids, rdt)
       }
-      const qty = quantiteFacturee(rollRows, dim)
+      const netBonif = kind === 'fini' && netBonification
+      const qty = quantiteFacturee(rollRows, dim, netBonif)
       const nonFactures = kind === 'fini' ? mentionNonFactures(rollRows, dim) : []
+      const bonification = netBonif ? mentionBonification(rollRows, dim) : null
+      if (bonification) nonFactures.push(bonification)
 
       // Article label — mirrors the legacy generated designations:
       //   fini → "REF - COLORIS DESIGNATION", écru → "REF COLORIS".
@@ -1557,7 +1568,7 @@ router.post('/prov/generate', async (req: Request, res: Response) => {
           `SELECT IDligne_expedition, IDligne_commande_client, quantite FROM ligne_expedition WHERE IDexpedition = ${e.id} ORDER BY IDligne_expedition`,
         )
         for (const le of leRows) {
-          const line = await lineFor(Number(le.IDligne_expedition) || 0, Number(le.IDligne_commande_client) || 0, e.id, cmd, Number(le.quantite) || 0)
+          const line = await lineFor(Number(le.IDligne_expedition) || 0, Number(le.IDligne_commande_client) || 0, e.id, cmd, Number(le.quantite) || 0, netBonifClients.has(clientId))
           if (line) {
             lines.push(line)
             contributing.add(e.id)

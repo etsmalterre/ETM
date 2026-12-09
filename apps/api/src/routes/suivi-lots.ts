@@ -32,7 +32,6 @@ import { bornesRendement, rendementConforme, rendementPiece } from '../lib/rende
 import { IS_WINDOWS, canNameAccented } from '../lib/sst-shared.js'
 import { ouvrirReprise, reprisesDuLot, RepriseRefusee } from '../lib/reprises.js'
 import { nomUtilisateur } from '../lib/stock-fini-mesures.js'
-import { finiCommandeParClientEtiquettes, lotColoriId } from './etiquettes-sp.js'
 import { z } from 'zod'
 import { mpsPg } from '../lib/mps-pg.js'
 import type { Sql } from 'postgres'
@@ -666,15 +665,10 @@ suiviLotsRouter.get('/:id', async (req: Request, res: Response) => {
 
     const etat = raw.IDetatLot != null ? Number(raw.IDetatLot) : null
     const etatLabels = await loadEtatLabels()
-    // Simone Pérèle lot: its tableau de métrage is asked from here (LIVA #1303).
-    const etiquettesSp = await finiCommandeParClientEtiquettes(
-      IDref_fini, lotColoriId(avecTeinture, IDref_fini_colori, IDColoris),
-    )
 
     res.json({
       IDsuivilot: id,
       lot,
-      etiquettes_sp: etiquettesSp,
       DATE: raw.DATE ?? null,
       IDcommande_sous_traitant: cmdId,
       IDligne_commande_sous_traitant: ligneId,

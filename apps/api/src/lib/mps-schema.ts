@@ -3212,6 +3212,38 @@ ALTER TABLE soumission_lot ADD COLUMN relance_prevue date;
 ALTER TABLE relance_soumission ADD COLUMN relance_prevue date;
 `,
   },
+  {
+    // Bonification of a finished roll (LIVA #1449, decision Vincent
+    // 2026-12-09, lib/bonification.ts): the France Tissu Maille charter's
+    // allowance per defect (10 cm, or the defect's length), read from the
+    // dyer's BL observations at the reception and kept on the roll, where a
+    // person may correct it. `nb_defauts` is Simone Pérèle's « tare ».
+    // `metrage` stays the physical length; a client whose
+    // `facture_net_bonification` is on is billed metrage − bonification
+    // (Simone Pérèle, which MATEL used to measure by hand in a « tableau de
+    // métrage »). 0 on every existing roll: nothing billed changes.
+    name: '0113_bonification',
+    sql: `
+ALTER TABLE stock_fini
+  ADD COLUMN nb_defauts integer NOT NULL DEFAULT 0 CHECK (nb_defauts >= 0),
+  ADD COLUMN bonification_ml numeric(12, 2) NOT NULL DEFAULT 0 CHECK (bonification_ml >= 0);
+ALTER TABLE client ADD COLUMN facture_net_bonification integer NOT NULL DEFAULT 0
+  CHECK (facture_net_bonification IN (0, 1));
+`,
+  },
+  {
+    // LIVA #1449: Tricobot (BL Ennoblisseur, from v6) reads each roll's
+    // defects off the BL; the charter (lib/bonification.ts) turns them into
+    // a count + a bonification, kept beside the piece it pre-fills so the
+    // réception dialog offers them. NULL = not read (a version before v6):
+    // the reception then reads the observation text.
+    name: '0114_bl_tricotbot_defauts',
+    sql: `
+ALTER TABLE data_bl_tricotbot
+  ADD COLUMN nb_defauts integer CHECK (nb_defauts >= 0),
+  ADD COLUMN bonification_ml numeric(12, 2) CHECK (bonification_ml >= 0);
+`,
+  },
 ]
 
 export interface MigrationStatus {

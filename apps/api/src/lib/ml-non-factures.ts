@@ -80,14 +80,28 @@ export interface RouleauFacturable {
   metrage: number | null
   ml_non_factures?: number | null
   ml_non_factures_motif?: string | null
+  /** The roll's bonification (lib/bonification.ts), deducted only for a
+   *  client billed « au net de bonification ». */
+  bonification_ml?: number | null
+  nb_defauts?: number | null
+}
+
+/** Ml left unbilled on one roll: its « Ml non facturés », plus its
+ *  bonification when the client is billed net of it, never beyond the roll. */
+function mlDeduits(r: RouleauFacturable, netBonification: boolean): number {
+  const metrage = Number(r.metrage) || 0
+  const nf = Math.max(Number(r.ml_non_factures) || 0, 0)
+  const bonif = netBonification ? Math.max(Number(r.bonification_ml) || 0, 0) : 0
+  return Math.min(nf + bonif, metrage)
 }
 
 /** The part of one roll that is billed, in the line's dimension. A Kg line
- *  deducts the same share of the weight as of the length. Pure. */
-export function partFacturee(r: RouleauFacturable, dim: 'metrage' | 'poids'): number {
+ *  deducts the same share of the weight as of the length. `netBonification`:
+ *  the client is billed net of the roll's bonification (LIVA #1449). Pure. */
+export function partFacturee(r: RouleauFacturable, dim: 'metrage' | 'poids', netBonification = false): number {
   const metrage = Number(r.metrage) || 0
   const poids = Number(r.poids) || 0
-  const nf = Math.min(Math.max(Number(r.ml_non_factures) || 0, 0), metrage)
+  const nf = mlDeduits(r, netBonification)
   if (dim === 'metrage') return metrage - nf
   if (nf === 0 || metrage <= 0) return poids
   return poids - kgNonFactures(poids, metrage, nf)
@@ -99,8 +113,8 @@ function kgNonFactures(poids: number, metrage: number, nf: number): number {
 
 /** Quantity billed for a shipment line: Σ of the rolls' billed parts, rounded
  *  to the hundredth like the legacy sum. Pure. */
-export function quantiteFacturee(rouleaux: RouleauFacturable[], dim: 'metrage' | 'poids'): number {
-  return r2(rouleaux.reduce((s, r) => s + partFacturee(r, dim), 0))
+export function quantiteFacturee(rouleaux: RouleauFacturable[], dim: 'metrage' | 'poids', netBonification = false): number {
+  return r2(rouleaux.reduce((s, r) => s + partFacturee(r, dim, netBonification), 0))
 }
 
 /** French number, no trailing zeros: 10 → « 10 », 7.5 → « 7,5 ». */
@@ -126,6 +140,29 @@ export function mentionNonFactures(rouleaux: RouleauFacturable[], dim: 'metrage'
     out.push(s)
   }
   return out
+}
+
+/** The one line printed under the invoice line of a client billed net of
+ *  bonification (LIVA #1449): « dont 6,4 Ml de bonification (52 défauts) »
+ *  (Kg line: « dont 6,4 Ml (≈ 1,21 Kg) de bonification … »). The rolls'
+ *  bonifications summed, each capped by what its Ml non facturés leave of the
+ *  roll. Null when none. Pure. */
+export function mentionBonification(rouleaux: RouleauFacturable[], dim: 'metrage' | 'poids'): string | null {
+  let ml = 0
+  let kg = 0
+  let defauts = 0
+  for (const r of rouleaux) {
+    const metrage = Number(r.metrage) || 0
+    const b = mlDeduits(r, true) - mlDeduits(r, false)
+    if (b <= 0) continue
+    ml += b
+    defauts += Math.max(Number(r.nb_defauts) || 0, 0)
+    if (dim === 'poids') kg += kgNonFactures(Number(r.poids) || 0, metrage, b)
+  }
+  if (r2(ml) <= 0) return null
+  const k = dim === 'poids' ? ` (≈ ${fmt(kg)} Kg)` : ''
+  const d = defauts > 0 ? ` (${defauts} défaut${defauts > 1 ? 's' : ''})` : ''
+  return `dont ${fmt(ml)} Ml${k} de bonification${d}`
 }
 
 /** A new physical length (cut remainder, #1245 correction, SP net) must stay

@@ -1,18 +1,27 @@
-// MATEL's measures of Simone Pérèle rolls, shared by the order line's
-// « Étiquettes » tab (Clients › Commandes) and the lot's tableau de métrage
-// (Qualité › Suivi lots, LIVA #1303). Both read and write the SAME per-roll
-// measures (apps/api/src/lib/etiquettes-sp.ts): only the rolls whose measures
-// changed are sent, so one screen never overwrites what the other typed.
+// The rolls of a Simone Pérèle order line's « Étiquettes » tab (LIVA #1200).
+// Since LIVA #1449 every figure but the laize comes from the roll itself
+// (apps/api/src/lib/etiquettes-sp.ts `mesuresEtiquette`): brut = its métrage,
+// tare = its defects, net = brut − its bonification, poids by rule of three.
+// Only the laize is typed, saved as you type.
 
-import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
-import { AlertCircle, Barcode, Check, ChevronUp, ClipboardList, Loader2, Truck } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { AlertCircle, Check, Loader2, Truck } from 'lucide-react'
 import { PopoverSelect } from '@/components/ui/popover-select'
 import { apiFetch } from '@/lib/api'
 import { fmtNum } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-export interface RollMesure { brut: number | null; net: number | null; laizeCm: number | null; tare: number | null; poids: number | null }
+/** What a roll's label prints (API `MesuresEtiquette`). */
+export interface MesuresEtiquette {
+  brut: number
+  net: number
+  tare: number
+  bonificationMl: number
+  laizeCm: number | null
+  poids: number
+  /** MATEL measured the roll by hand (before #1449). */
+  matel: boolean
+}
 export interface MesureRoll {
   id: number
   numero: string
@@ -20,9 +29,7 @@ export interface MesureRoll {
   metrage: number
   poids: number
   expedie: boolean
-  mesure: RollMesure | null
-  /** Lot view only: « 3875 · SIMONE PERELE », empty when the roll is free. */
-  affectation?: string
+  mesures: MesuresEtiquette
 }
 export interface CodeSp {
   IDcode_sp: number
@@ -34,9 +41,7 @@ export interface CodeSp {
   num_bain: string
   ean13: string | null
 }
-export interface SaveResponse { ok: boolean; net?: { appliques: string[]; factures: string[]; sousNonFactures?: string[] } }
-
-/** What the API hands both screens. */
+/** What the API hands the tab. */
 export interface EtiquettesPayload {
   coloris: string
   rolls: MesureRoll[]
@@ -47,23 +52,6 @@ export interface EtiquettesPayload {
   IDcode_sp: number
 }
 
-export type Doc = 'tableau' | 'etiquettes'
-export const DOCS: Array<{ key: Doc; label: string; icon: ComponentType<{ className?: string }> }> = [
-  { key: 'tableau', label: 'Tableau de métrage', icon: ClipboardList },
-  { key: 'etiquettes', label: 'Étiquettes', icon: Barcode },
-]
-
-/** The five MATEL columns, as typed (French decimal comma accepted). */
-type Field = 'brut' | 'net' | 'laizeCm' | 'tare' | 'poids'
-const FIELDS: Array<{ key: Field; label: string; unit: string; hint: string }> = [
-  { key: 'brut', label: 'Brut', unit: 'm', hint: 'Métrage brut' },
-  { key: 'net', label: 'Net', unit: 'm', hint: 'Métrage net (brut moins les défauts)' },
-  { key: 'laizeCm', label: 'Laize', unit: 'cm', hint: 'Laize nette entre lisières encollées, en cm' },
-  { key: 'tare', label: 'Tare', unit: '', hint: 'Nombre de défauts' },
-  { key: 'poids', label: 'Poids', unit: 'kg', hint: 'Poids de la pièce nette' },
-]
-type Draft = Record<Field, string>
-
 const toText = (v: number | null | undefined) => (v === null || v === undefined ? '' : String(v).replace('.', ','))
 const toNum = (s: string): number | null => {
   const t = s.trim().replace(',', '.')
@@ -73,61 +61,42 @@ const toNum = (s: string): number | null => {
 }
 
 /** Same rule as the API's missingMesures(): what keeps a roll off the labels. */
-function rollProblems(d: Draft): string[] {
+function rollProblems(m: MesuresEtiquette, laize: string): string[] {
   const out: string[] = []
-  const brut = toNum(d.brut); const net = toNum(d.net)
-  if (!(brut && brut > 0)) out.push('brut')
-  if (!(net && net > 0)) out.push('net')
-  if (!(toNum(d.laizeCm) ?? 0)) out.push('laize')
-  if (!(toNum(d.poids) ?? 0)) out.push('poids')
-  if (brut && net && net > brut) out.push('net > brut')
+  if (!(m.brut > 0)) out.push('métrage')
+  if (!(toNum(laize) ?? 0)) out.push('laize')
+  if (!(m.poids > 0)) out.push('poids')
   return out
 }
 
-/** The measures as saved on the server, as text. */
-function savedDraft(m: RollMesure | null): Draft {
-  return { brut: toText(m?.brut), net: toText(m?.net), laizeCm: toText(m?.laizeCm), tare: toText(m?.tare), poids: toText(m?.poids) }
-}
-
-const sameDraft = (a: Draft, b: Draft) => FIELDS.every((f) => a[f.key] === b[f.key])
-
 // ── Draft + auto-save ──────────────────────────────────────
 
-/** The batch fields and the roll grid of one screen, hydrated once from a
- *  FRESH payload and saved 700 ms after the last keystroke. Opening saves
- *  nothing; the gross lengths pre-filled from ETM are sent with the first
- *  save (or the first print / send, through `flush`). */
-export function useEtiquettesDraft({ data, ready, putUrl, onSaved }: {
+/** The batch fields and the typed laizes, hydrated once from a FRESH payload
+ *  and saved 700 ms after the last keystroke. Opening saves nothing. */
+export function useEtiquettesDraft({ data, ready, putUrl }: {
   data: EtiquettesPayload | undefined
   /** False while a refetch is in flight: never hydrate from a cached copy. */
   ready: boolean
   putUrl: string
-  onSaved: (res: SaveResponse | undefined) => void
 }) {
   const [codeId, setCodeId] = useState(0)
   const [commandeClient, setCommandeClient] = useState('')
   const [bain, setBain] = useState('')
-  const [drafts, setDrafts] = useState<Record<number, Draft>>({})
+  /** Per roll, the laize as typed. */
+  const [drafts, setDrafts] = useState<Record<number, string>>({})
   const [hydrated, setHydrated] = useState(false)
-  /** Per roll, the measures the server holds — what a save compares against. */
-  const baseRef = useRef<Record<number, Draft>>({})
+  /** Per roll, the laize the server holds — what a save compares against. */
+  const baseRef = useRef<Record<number, string>>({})
 
   useEffect(() => {
     if (!data || !ready || hydrated) return
     setCodeId(data.IDcode_sp)
     setCommandeClient(data.commandeClient)
     setBain(data.bain)
-    const d: Record<number, Draft> = {}
-    const base: Record<number, Draft> = {}
-    for (const r of data.rolls) {
-      base[r.id] = savedDraft(r.mesure)
-      // The roll's length in ETM is the one on MATEL's delivery note: the
-      // GROSS length (LIVA #1242 — it was offered as the net). The net
-      // (brut minus the defects) is only on MATEL's tableau, typed by hand.
-      d[r.id] = { ...base[r.id], brut: toText(r.mesure?.brut ?? (r.metrage > 0 ? r.metrage : null)) }
-    }
-    baseRef.current = base
-    setDrafts(d)
+    const base: Record<number, string> = {}
+    for (const r of data.rolls) base[r.id] = toText(r.mesures.laizeCm)
+    baseRef.current = { ...base }
+    setDrafts(base)
     setHydrated(true)
   }, [data, ready, hydrated])
 
@@ -140,23 +109,19 @@ export function useEtiquettesDraft({ data, ready, putUrl, onSaved }: {
   const initialJsonRef = useRef<string | null>(null)
   const pendingRef = useRef<string | null>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const onSavedRef = useRef(onSaved)
-  onSavedRef.current = onSaved
 
   /** The body of a save: the batch fields + the rolls that differ from the server. */
   const body = () => {
     const s = latest.current
     const changed = Object.entries(s.drafts).filter(([id, d]) => {
       const b = baseRef.current[Number(id)]
-      return !b || !sameDraft(b, d)
+      return b === undefined || b !== d
     })
     return {
       sent: changed,
       json: JSON.stringify({
         commandeClient: s.commandeClient, bain: s.bain, IDcode_sp: s.codeId,
-        rolls: changed.map(([id, d]) => ({
-          id: Number(id), brut: toNum(d.brut), net: toNum(d.net), laizeCm: toNum(d.laizeCm), tare: toNum(d.tare), poids: toNum(d.poids),
-        })),
+        rolls: changed.map(([id, d]) => ({ id: Number(id), laizeCm: toNum(d) })),
       }),
     }
   }
@@ -166,7 +131,7 @@ export function useEtiquettesDraft({ data, ready, putUrl, onSaved }: {
     setSaveState('saving')
     const { sent, json: payload } = body()
     try {
-      onSavedRef.current(await apiFetch<SaveResponse>(putUrl, { method: 'PUT', body: payload }))
+      await apiFetch(putUrl, { method: 'PUT', body: payload })
       for (const [id, d] of sent) baseRef.current[Number(id)] = d
       lastSavedRef.current = json
       if (pendingRef.current === json) pendingRef.current = null
@@ -194,7 +159,7 @@ export function useEtiquettesDraft({ data, ready, putUrl, onSaved }: {
     if (timerRef.current) clearTimeout(timerRef.current)
     const json = pendingRef.current
     if (json && json !== lastSavedRef.current) {
-      apiFetch<SaveResponse>(putUrl, { method: 'PUT', body: body().json }).then((r) => onSavedRef.current(r)).catch(() => {})
+      apiFetch(putUrl, { method: 'PUT', body: body().json }).catch(() => {})
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [putUrl])
@@ -204,9 +169,9 @@ export function useEtiquettesDraft({ data, ready, putUrl, onSaved }: {
     await save(stateJson)
   }
 
-  const setField = (id: number, f: Field, v: string) => setDrafts((prev) => ({ ...prev, [id]: { ...prev[id], [f]: v } }))
+  const setLaize = (id: number, v: string) => setDrafts((prev) => ({ ...prev, [id]: v }))
 
-  return { codeId, setCodeId, commandeClient, setCommandeClient, bain, setBain, drafts, setField, hydrated, saveState, flush }
+  return { codeId, setCodeId, commandeClient, setCommandeClient, bain, setBain, drafts, setLaize, hydrated, saveState, flush }
 }
 
 // ── Selection (§44 Shift+click) ────────────────────────────
@@ -290,8 +255,8 @@ export function BatchFields({ codes, coloris, codeId, onCodeId, commandeClient, 
           <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-1.5 text-xs text-destructive">
             <AlertCircle className="h-3.5 w-3.5 flex-shrink-0 mt-0.5" />
             <span>
-              Le code EAN de ce coloris est incomplet (<span className="tabular-nums">{code.code_ean_13 || 'vide'}</span>) : le tableau de métrage
-              s'imprime, pas les étiquettes. Corrigez-le dans Clients › Gestion › Étiquettes.
+              Le code EAN de ce coloris est incomplet (<span className="tabular-nums">{code.code_ean_13 || 'vide'}</span>) : les étiquettes
+              ne s'impriment pas. Corrigez-le dans Clients › Gestion › Étiquettes.
             </span>
           </div>
         )
@@ -322,37 +287,38 @@ function SelectBox({ checked, title, onClick }: { checked: boolean; title: strin
   )
 }
 
-export function MesuresTable({ rolls, drafts, setField, selection, showAffectation }: {
+const num = (v: number, d: number) => (v > 0 ? fmtNum(v, d) : '—')
+
+export function MesuresTable({ rolls, drafts, setLaize, selection }: {
   rolls: MesureRoll[]
-  drafts: Record<number, Draft>
-  setField: (id: number, f: Field, v: string) => void
+  drafts: Record<number, string>
+  setLaize: (id: number, v: string) => void
   selection: ReturnType<typeof useRollSelection>
-  /** Lot view: which client order each roll serves (« libre » when none). */
-  showAffectation?: boolean
 }) {
+  const th = 'px-1.5 py-2 text-right font-semibold'
   return (
     <div className="rounded-lg border bg-card shadow-sm overflow-x-auto">
-      <table className={cn('w-full text-sm', showAffectation ? 'min-w-[600px]' : 'min-w-[470px]')}>
+      <table className="w-full text-sm min-w-[500px]">
         <thead className="bg-zinc-200/60 border-b border-border/60">
           <tr className="text-[10px] uppercase tracking-wide text-muted-foreground">
             <th className="w-8 px-2 py-2">
               <SelectBox checked={selection.allSelected} title={selection.allSelected ? 'Tout décocher' : 'Tout cocher'} onClick={selection.toggleAll} />
             </th>
             <th className="px-2 py-2 text-left font-semibold">Pièce</th>
-            {showAffectation && <th className="px-2 py-2 text-left font-semibold">Commande</th>}
-            <th className="px-1 py-2 text-right font-semibold" title="Métrage du rouleau dans ETM, celui du BL et de la facture : le brut du BL MATEL, remplacé par le net une fois toutes les mesures saisies">ETM</th>
-            {FIELDS.map((f) => (
-              <th key={f.key} className="px-1 py-2 text-right font-semibold w-[58px]" title={f.hint}>
-                {f.label}{f.unit && <span className="normal-case font-normal"> ({f.unit})</span>}
-              </th>
-            ))}
+            <th className={th} title="Métrage du rouleau (BL de l'ennoblisseur)">Brut <span className="normal-case font-normal">(m)</span></th>
+            <th className={th} title="Nombre de défauts, lus sur le BL de l'ennoblisseur (corrigeables à la réception)">Tare</th>
+            <th className={th} title="10 cm par défaut ou coupe, la longueur d'un défaut long (charte France Tissu Maille)">Bonif. <span className="normal-case font-normal">(m)</span></th>
+            <th className={th} title="Brut moins la bonification">Net <span className="normal-case font-normal">(m)</span></th>
+            <th className={th} title="Poids × net ÷ brut">Poids <span className="normal-case font-normal">(kg)</span></th>
+            <th className={cn(th, 'w-[64px]')} title="Laize nette entre lisières encollées, en cm">Laize <span className="normal-case font-normal">(cm)</span></th>
             <th className="w-7" />
           </tr>
         </thead>
         <tbody>
           {rolls.map((r) => {
-            const d = drafts[r.id]
-            const problems = d ? rollProblems(d) : []
+            const m = r.mesures
+            const laize = drafts[r.id] ?? ''
+            const problems = rollProblems(m, laize)
             const isSel = selection.selected.has(r.id)
             return (
               <tr key={r.id} className={cn('border-b border-border/40 last:border-b-0', isSel ? 'bg-accent/[0.06]' : '')}>
@@ -362,25 +328,22 @@ export function MesuresTable({ rolls, drafts, setField, selection, showAffectati
                 <td className="px-2 py-1 whitespace-nowrap leading-tight">
                   <span className="font-medium tabular-nums">{r.numero}</span>
                   {r.expedie && <span title="Expédié"><Truck className="inline h-3 w-3 ml-1.5 text-muted-foreground" /></span>}
-                  <div className="text-[10px] text-muted-foreground">{r.lot || '—'}</div>
+                  <div className="text-[10px] text-muted-foreground">{r.lot || '—'}{m.matel && <span title="Mesuré à la main par l'ennoblisseur (tableau de métrage)"> · mesures ennoblisseur</span>}</div>
                 </td>
-                {showAffectation && (
-                  <td className="px-2 py-1 text-xs max-w-[140px] truncate" title={r.affectation || 'Pièce non affectée'}>
-                    {r.affectation || <span className="italic text-muted-foreground">libre</span>}
-                  </td>
-                )}
-                <td className="px-1 py-1 text-right text-xs text-muted-foreground tabular-nums">{r.metrage ? fmtNum(r.metrage, 1) : '—'}</td>
-                {FIELDS.map((f) => (
-                  <td key={f.key} className="px-1 py-1">
-                    <input value={d?.[f.key] ?? ''} inputMode="decimal" title={f.hint}
-                      onChange={(e) => setField(r.id, f.key, e.target.value)}
-                      className={cn(inputCls, d && d[f.key].trim() !== '' && toNum(d[f.key]) === null && 'border-destructive')} />
-                  </td>
-                ))}
+                <td className="px-1.5 py-1 text-right tabular-nums">{num(m.brut, 1)}</td>
+                <td className="px-1.5 py-1 text-right tabular-nums">{m.tare}</td>
+                <td className="px-1.5 py-1 text-right tabular-nums">{m.bonificationMl > 0 ? fmtNum(m.bonificationMl, 2) : '0'}</td>
+                <td className="px-1.5 py-1 text-right tabular-nums font-medium">{num(m.net, 1)}</td>
+                <td className="px-1.5 py-1 text-right tabular-nums">{num(m.poids, 2)}</td>
+                <td className="px-1 py-1">
+                  <input value={laize} inputMode="decimal" title="Laize nette entre lisières encollées, en cm"
+                    onChange={(e) => setLaize(r.id, e.target.value)}
+                    className={cn(inputCls, laize.trim() !== '' && toNum(laize) === null && 'border-destructive')} />
+                </td>
                 <td className="px-1 text-center">
                   {problems.length === 0
-                    ? <span title="Mesures complètes"><Check className="h-4 w-4 text-green-600 inline" /></span>
-                    : <span title={`Manque : ${problems.join(', ')}`}><AlertCircle className="h-4 w-4 text-amber-500 inline" /></span>}
+                    ? <span title="Étiquette prête"><Check className="h-4 w-4 text-green-600 inline" /></span>
+                    : <span title={`Manque : ${problems.join(', ')}`}><AlertCircle className="h-4 w-4 text-muted-foreground inline" /></span>}
                 </td>
               </tr>
             )
@@ -391,12 +354,10 @@ export function MesuresTable({ rolls, drafts, setField, selection, showAffectati
   )
 }
 
-/** Save state + the net-length notes (LIVA #1246), for a footer. */
-export function SaveStatus({ count, saveState, netFactures, netSousNf }: {
+/** Save state, for a footer. */
+export function SaveStatus({ count, saveState }: {
   count: number
   saveState: 'idle' | 'pending' | 'saving' | 'saved' | 'error'
-  netFactures: string[]
-  netSousNf: string[]
 }) {
   return (
     <span className="text-muted-foreground">
@@ -405,62 +366,7 @@ export function SaveStatus({ count, saveState, netFactures, netSousNf }: {
       {saveState === 'saving' || saveState === 'pending' ? 'Enregistrement…'
         : saveState === 'error' ? <span className="text-destructive">Échec de l'enregistrement</span>
         : <span title="La saisie est enregistrée automatiquement">Enregistré</span>}
-      {netFactures.length > 0 && (
-        <span className="block text-amber-700 truncate" title={`Déjà facturé : le métrage facturé reste le brut pour ${netFactures.join(', ')}`}>
-          Déjà facturé, métrage non modifié : {netFactures.join(', ')}
-        </span>
-      )}
-      {netSousNf.length > 0 && (
-        <span className="block text-amber-700 truncate" title={`Le net MATEL est plus court que les Ml non facturés du rouleau : le métrage brut est conservé pour ${netSousNf.join(', ')}`}>
-          Net inférieur aux Ml non facturés, métrage non modifié : {netSousNf.join(', ')}
-        </span>
-      )}
     </span>
-  )
-}
-
-/** Icon button opening an upward menu of documents (§42, anchored above
- *  because it sits in a bottom strip). A single document acts directly. */
-export function DocMenu({ icon: Icon, title, busy, docs, onSelect }: {
-  icon: ComponentType<{ className?: string }>
-  title: string
-  busy: boolean
-  docs: Doc[]
-  onSelect: (doc: Doc) => void
-}) {
-  const [open, setOpen] = useState(false)
-  const rootRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e: MouseEvent) => { if (!rootRef.current?.contains(e.target as Node)) setOpen(false) }
-    document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
-  }, [open])
-  const single = docs.length === 1
-  const items = DOCS.filter((d) => docs.includes(d.key))
-  return (
-    <div ref={rootRef} className="relative flex-shrink-0">
-      <Button variant="outline" size="sm" className="h-8 bg-white" title={title} disabled={busy}
-        onClick={() => (single ? onSelect(docs[0]) : setOpen((v) => !v))}>
-        {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin sm:mr-1.5" /> : <Icon className="h-3.5 w-3.5 sm:mr-1.5" />}
-        <span className="hidden sm:inline">{title}</span>
-        {!single && <ChevronUp className={cn('h-3 w-3 ml-1 transition-transform', open && 'rotate-180')} />}
-      </Button>
-      {open && (
-        <div className="absolute bottom-full right-0 mb-1 w-56 rounded-lg border bg-white shadow-lg overflow-hidden z-50">
-          {items.map((d) => {
-            const DIcon = d.icon
-            return (
-              <button key={d.key} type="button" onClick={() => { setOpen(false); onSelect(d.key) }}
-                className="w-full flex items-center gap-2 px-3 py-2 text-sm text-left transition-colors hover:bg-zinc-100">
-                <DIcon className="h-4 w-4 text-muted-foreground" />
-                {d.label}
-              </button>
-            )
-          })}
-        </div>
-      )}
-    </div>
   )
 }
 

@@ -22,6 +22,7 @@
 //   `IDligne_commande_sous_traitant`. Verified empirically against legacy
 //   data by `inspect-pieces-flow.ts`.
 
+import { bonificationReception } from '../lib/bonification.js'
 import { Router, type Request, type Response, type Router as RouterType } from 'express'
 import { z } from 'zod'
 import multer from 'multer'
@@ -5993,7 +5994,8 @@ async function fetchPiecesPayload(ctx: LineContext, ligneId: number): Promise<{
   const finiRowsRaw = await query<StockFiniLite & { IDligne_commande_client?: number | null }>(
     `SELECT IDstock_fini, numero, lot, poids, metrage, IDref_fini, IDColoris,
             IDstock_ecru, IDmagasin, date_saisie, observations, observation_sst, second_choix,
-            IDetat_stock_fini, IDligne_commande_client, ml_non_factures, ml_non_factures_motif
+            IDetat_stock_fini, IDligne_commande_client, ml_non_factures, ml_non_factures_motif,
+            nb_defauts, bonification_ml
      FROM stock_fini
      WHERE IDref_commande_source = ${ligneId}
      ORDER BY date_saisie DESC, IDstock_fini DESC`,
@@ -6153,6 +6155,8 @@ async function fetchPiecesPayload(ctx: LineContext, ligneId: number): Promise<{
       ...(notesTricoteur.get(Number(r.IDstock_fini)) ?? { observations_tricoteur: null, defauts_tricoteur: null }),
       reprises: reprisesFini.get(Number(r.IDstock_fini))?.nombre ?? 0,
       idsuivilot: suiviParLot.get(((r.lot ?? '') as string).toString().trim()) ?? 0,
+      nb_defauts: Number((r as any).nb_defauts) || 0,
+      bonification_ml: Number((r as any).bonification_ml) || 0,
     }
   })
 
@@ -7358,6 +7362,10 @@ const finiBody = z.object({
    *  edit_ml_non_factures when > 0. */
   ml_non_factures: z.number().nonnegative().optional(),
   ml_non_factures_motif: z.string().max(500).optional(),
+  /** Défauts + bonification (LIVA #1449, lib/bonification.ts): typed by a
+   *  person, both or neither. Neither = read from `observation_sst`. */
+  nb_defauts: z.number().int().nonnegative().optional(),
+  bonification_ml: z.number().nonnegative().optional(),
   /** Reprise « Couper » (2026-10-06): this new roll is a piece cut off the
    *  stock_fini row given here — its numero is the next free `<base>-N`, the
    *  stock rule of lib/roll-cut.ts (#1135), computed HERE so two pieces never
@@ -7407,6 +7415,11 @@ async function recevoirPieceFini(
     )
     d.numero = childNumero(base, nextCutIndex(base, siblings.map((r) => r.numero ?? '')))
   }
+
+  // Défauts + bonification (LIVA #1449): the typed figures, or the dyer's
+  // observation read by the charter. Checked before the roll is created.
+  const bonif = bonificationReception(d, d.observation_sst, d.metrage ?? 0)
+  if (!bonif.ok) { throw new RefusReception(400, { error: 'bonification_saisie', message: `${d.numero} : ${bonif.message}` }) }
 
   // « Ml non facturés »: checked BEFORE the roll is created, so a refusal
   // leaves nothing half-written.
@@ -7529,11 +7542,11 @@ async function recevoirPieceFini(
      (numero, lot, poids, metrage, IDref_fini, IDColoris, IDstock_ecru,
       IDmagasin, IDref_commande_source, observations, observation_sst, date_saisie,
       second_choix, destockage, don, IDProprietaire, IDcommande_donation, IDligne_commande_client, IDligne_expedition,
-      IDetat_stock_fini)
+      IDetat_stock_fini, nb_defauts, bonification_ml)
      VALUES (${sqlText(d.numero)}, ${sqlText(d.lot)}, ${n(d.poids)}, ${n(d.metrage)},
              ${d.IDref_fini}, ${inheritedIDColoris}, ${d.IDstock_ecru ?? 0},
              ${idMagasin}, ${ligneId}, ${sqlText(d.observations)}, ${sqlText(d.observation_sst)}, '${dateSaisie}',
-             0, 0, 0, 0, 0, ${inheritedLcc}, 0, 1)`,
+             0, 0, 0, 0, 0, ${inheritedLcc}, 0, 1, ${bonif.nbDefauts}, ${bonif.bonificationMl})`,
   )
   if (sources.length > 0 || mlNf > 0) {
     // Find the row just inserted (no RETURNING on HFSQL): the newest row of
@@ -7724,6 +7737,10 @@ const finiNotesPatchBody = z.object({
   poids: z.number().nonnegative().optional(),
   metrage: z.number().nonnegative().optional(),
   IDetat_stock_fini: z.number().int().min(1).max(5).optional(),
+  /** Défauts + bonification typed (LIVA #1449): both or neither. Neither and
+   *  a changed `observation_sst` = read again from the new text. */
+  nb_defauts: z.number().int().nonnegative().optional(),
+  bonification_ml: z.number().nonnegative().optional(),
 })
 
 commandesSousTraitantRouter.patch(
@@ -7754,8 +7771,9 @@ commandesSousTraitantRouter.patch(
         IDref_commande_source: number | null; lot: string | null
         IDetat_stock_fini: number | null; IDligne_expedition: number | null
         numero: string | null; poids: number | null; metrage: number | null
+        observation_sst: string | null; nb_defauts: number | null; bonification_ml: number | null
       }>(
-        `SELECT IDref_commande_source, lot, IDetat_stock_fini, IDligne_expedition, numero, poids, metrage FROM stock_fini WHERE IDstock_fini = ${stockFiniId}`,
+        `SELECT IDref_commande_source, lot, IDetat_stock_fini, IDligne_expedition, numero, poids, metrage, observation_sst, nb_defauts, bonification_ml FROM stock_fini WHERE IDstock_fini = ${stockFiniId}`,
       )
       if (verify.length === 0) { res.status(404).json({ error: 'Stock fini not found' }); return }
       if (Number(verify[0].IDref_commande_source) !== ligneId) {
@@ -7774,7 +7792,26 @@ commandesSousTraitantRouter.patch(
         res.status(409).json({ error: 'rouleau_expedie', message: 'Rouleau expédié : son lot, son poids et son métrage sont ceux du bon de livraison.' }); return
       }
 
+      // Défauts + bonification (LIVA #1449): typed, or read again when the
+      // dyer's observation changed. A shipped roll keeps its BL's figures.
+      const saisieBonif = d.nb_defauts !== undefined || d.bonification_ml !== undefined
+      const obsChangee = d.observation_sst !== undefined
+        && d.observation_sst.trim() !== String(verify[0].observation_sst ?? '').trim()
+      let bonif: { nbDefauts: number; bonificationMl: number } | null = null
+      if (saisieBonif || obsChangee) {
+        const v = bonificationReception(d, d.observation_sst ?? verify[0].observation_sst, d.metrage ?? (Number(verify[0].metrage) || 0))
+        if (!v.ok) { res.status(400).json({ error: 'bonification_saisie', message: v.message }); return }
+        const avant = { nb: Number(verify[0].nb_defauts) || 0, ml: Number(verify[0].bonification_ml) || 0 }
+        if (v.nbDefauts !== avant.nb || v.bonificationMl !== avant.ml) {
+          if (expedie) {
+            res.status(409).json({ error: 'rouleau_expedie', message: 'Rouleau expédié : ses défauts et sa bonification sont ceux du bon de livraison.' }); return
+          }
+          bonif = v
+        }
+      }
+
       const setParts: string[] = []
+      if (bonif) setParts.push(`nb_defauts = ${bonif.nbDefauts}`, `bonification_ml = ${bonif.bonificationMl}`)
       if (d.observations !== undefined) setParts.push(`observations = ${sqlText(d.observations)}`)
       if (d.observation_sst !== undefined) setParts.push(`observation_sst = ${sqlText(d.observation_sst)}`)
       if (d.numero !== undefined) setParts.push(`numero = ${sqlText(d.numero)}`)
@@ -8203,9 +8240,11 @@ commandesSousTraitantRouter.get(
         observation: string | null
         num_piece: string | null
         DATE: string | null
+        nb_defauts: number | null
+        bonification_ml: number | null
       }>(
         `SELECT IDdata_bl_tricotbot, IDligne_commande_sous_traitant, lot, poids, metrage,
-                observation, num_piece, DATE
+                observation, num_piece, DATE, nb_defauts, bonification_ml
          FROM data_bl_tricotbot
          WHERE IDligne_commande_sous_traitant = ${ligneId}
          ORDER BY IDdata_bl_tricotbot`,
