@@ -630,3 +630,38 @@ export function changesSansRaison(
   )
   return [...changes].filter((x) => !raisons.has(x)).sort(parNom)
 }
+
+// ── Conflits : ce qui rend la semaine planifiée fausse aujourd'hui ──
+
+/** Where a créneau sits in time, 'YYYY-MM-DDTHH:MM' both (a `fin` at or
+ *  before `debut` ends the next day). */
+function bornes(c: Creneau): { debut: string; fin: string } {
+  const finDate = c.fin > c.debut ? c.date : addDays(c.date, 1)
+  return { debut: `${c.date}T${c.debut}`, fin: `${finDate}T${c.fin}` }
+}
+
+/** The bonnetiers still planned, from `premier` on, on a day of their RH
+ *  arrêt, or over the whole of a desiderata absence (a rendez-vous inside a
+ *  shift is not one: Tricobot left it on purpose and said so). One line per
+ *  bonnetier and cause, saying what to do. */
+export function conflits(
+  creneaux: readonly Creneau[],
+  arrets: readonly ArretPlanning[],
+  absences: ReadonlyArray<{ IDbonnetier: number; debut: string; fin: string }>,
+  bonnetiers: readonly BonnetierPlanning[],
+  premier: string,
+): string[] {
+  const out: string[] = []
+  for (const b of bonnetiers) {
+    const siens = creneaux.filter((c) => c.IDbonnetier === b.id && c.date >= premier).sort((x, y) => x.date.localeCompare(y.date))
+    const enArret = siens.filter((c) => arrets.some((a) => a.IDbonnetier === b.id && a.du <= c.date && c.date <= a.au))
+    if (enArret.length) out.push(`${b.prenom} est en arrêt de travail ${enArret.map((c) => jourCourt(c.date)).join(', ')} mais reste au planning : ajuster le planning.`)
+    const absent = siens.filter((c) => {
+      if (enArret.includes(c)) return false
+      const x = bornes(c)
+      return absences.some((a) => a.IDbonnetier === b.id && a.debut <= x.debut && a.fin >= x.fin)
+    })
+    if (absent.length) out.push(`${b.prenom} a demandé une absence ${absent.map((c) => jourCourt(c.date)).join(', ')} (desiderata) mais reste au planning : ajuster le planning.`)
+  }
+  return out
+}

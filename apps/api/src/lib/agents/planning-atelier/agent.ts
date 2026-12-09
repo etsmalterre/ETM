@@ -31,12 +31,13 @@ function absenceTexte(debut: string, fin: string): string {
 import { selectBonnetiers } from '../../production-trm.js'
 import { chatJson } from '../../mistral.js'
 import { enregistrerRetour } from '../retours.js'
-import { ajouterRun, lireEtat, lireRun, lireRuns, nouvelIdRun, versionActive, type AgentRun, type Auteur, type VersionInitiale } from '../store.js'
+import { ajouterRun, lireEtat, lireRun, lireRuns, modifierRun, nouvelIdRun, versionActive, type AgentRun, type Auteur, type VersionInitiale } from '../store.js'
 import { noteCourteDe } from '../notes-courtes.js'
 import { sousVerrou } from '../verrous.js'
 import {
   arretsTexte,
   changesSansRaison,
+  conflits,
   derniereSemaineTravaillee,
   ecarts,
   fusionAjustement,
@@ -151,6 +152,22 @@ export interface ResultatPlanning {
    *  changed only what had to change, from `premier` on. `de` = the run that
    *  wrote the week before, `changements` = what this one changed. */
   ajustement?: { de: string | null; premier: string; changements: string[] }
+  /** An adjustment is a PROPOSAL (LIVA #1444, Vincent 2026-12-09): nothing is
+   *  written until Isa accepts it. Absent on « Faire le planning » runs. */
+  proposition?: PropositionPlanning
+}
+
+export interface PropositionPlanning {
+  etat: 'en_attente' | 'acceptee' | 'modifiee' | 'refusee' | 'redemandee'
+  /** The grid rows' créneaux from `ajustement.premier` on when Tricobot
+   *  proposed: accepting checks the grid is still that. */
+  avant: Creneau[]
+  /** Isa's why, on a refusal or a « Demander autre chose ». */
+  pourquoi?: string
+  /** The proposal that answered a « Demander autre chose » on this one. */
+  suite?: string
+  decidePar?: Auteur
+  decideLe?: string
 }
 
 export const resultatPlanning = (run: AgentRun) => run.resultat as unknown as ResultatPlanning
@@ -171,7 +188,7 @@ function messageUtilisateur(p: {
   desiderata: ResultatPlanning['desiderata']
   arrets: string[]
   instructions: string
-  ajustement?: { semaine: string[]; premier: string }
+  ajustement?: { semaine: string[]; premier: string; precedente?: { changements: string[]; pourquoi: string } }
 }): string {
   const jours = Array.from({ length: 7 }, (_, i) => `${i} = ${jourCourt(addDays(p.dimanche, i))}`).join(', ')
   return [
@@ -201,6 +218,14 @@ function messageUtilisateur(p: {
           '',
           'Consignes d’Isabelle pour ajuster la semaine :',
           p.instructions.trim() || '(aucune : tiens compte seulement des arrêts de travail et des desiderata)',
+          ...(p.ajustement.precedente
+            ? [
+                '',
+                'Ta proposition précédente pour cet ajustement changeait :',
+                ...(p.ajustement.precedente.changements.length ? p.ajustement.precedente.changements.map((c) => `- ${c}`) : ['(rien)']),
+                `Isabelle ne l’a pas retenue et te demande autre chose : « ${p.ajustement.precedente.pourquoi} ». Refais ta proposition en en tenant compte (toujours en partant du planning actuel ci-dessus).`,
+              ]
+            : []),
         ]
       : ['Consignes d’Isabelle pour cette semaine :', p.instructions.trim() || '(aucune : continue comme avant)']),
   ].join('\n')
@@ -223,8 +248,9 @@ export async function proposer(p: {
   compte: { usd: number }
   /** The week's arrêts de travail (RH): never planned, whatever the model says. */
   arrets?: readonly ArretPlanning[]
-  /** « Ajuster le planning »: the week as it stands, changed from `premier` on. */
-  ajustement?: { actuel: readonly Creneau[]; premier: string }
+  /** « Ajuster le planning »: the week as it stands, changed from `premier` on;
+   *  `precedente` = the proposal Isa asked something else of, and her why. */
+  ajustement?: { actuel: readonly Creneau[]; premier: string; precedente?: { changements: string[]; pourquoi: string } }
 }): Promise<ReturnType<typeof validerReponse> & { relances: string[] }> {
   const arrets = p.arrets ?? []
   const debutHisto = addDays(p.dimanche, -7 * SEMAINES_HISTORIQUE)
@@ -239,7 +265,7 @@ export async function proposer(p: {
     desiderata: p.desiderata,
     arrets: arretsTexte(arrets, p.bonnetiers),
     instructions: p.instructions,
-    ajustement: aj ? { semaine: semaineTexte(aj.actuel, p.bonnetiers), premier: aj.premier } : undefined,
+    ajustement: aj ? { semaine: semaineTexte(aj.actuel, p.bonnetiers), premier: aj.premier, precedente: aj.precedente } : undefined,
   })
   const appel = async (texte: string) => {
     const reponse = await chatJson({ model: p.version.model, system: p.version.prompt, user: texte, schemaName: 'planning_atelier', schema: PLANNING_SCHEMA })
@@ -256,7 +282,8 @@ export async function proposer(p: {
     // point to check.
     const noms = new Map(p.bonnetiers.map((b) => [b.id, b.prenom]))
     const concernes = [...new Set([...p.desiderata.map((d) => d.prenom), ...arrets.map((a) => noms.get(a.IDbonnetier)).filter((x): x is string => !!x)])]
-    const sansRaison = (c: readonly Creneau[]) => changesSansRaison(aj.actuel, c, p.bonnetiers, { instructions: p.instructions, concernes })
+    const raisons = [p.instructions, aj.precedente?.pourquoi ?? ''].filter((x) => x.trim()).join('\n')
+    const sansRaison = (c: readonly Creneau[]) => changesSansRaison(aj.actuel, c, p.bonnetiers, { instructions: raisons, concernes })
     let v = await appel(user)
     let x = sansRaison(v.creneaux)
     const relances = x.length ? [`changé sans raison : ${x.join(', ')}`] : []
@@ -311,7 +338,14 @@ export function arretsVus(arrets: readonly ArretPlanning[], bonnetiers: readonly
  *    créneaux; Tricobot starts from the week as it stands and changes only
  *    what the instructions, the arrêts and the desiderata require, from
  *    tomorrow on. Nothing is written until the model has answered. */
-export function preparerSemaine(p: { dimanche: string; instructions: string; par: Auteur; ajuster?: boolean }): Promise<AgentRun> {
+export function preparerSemaine(p: {
+  dimanche: string
+  instructions: string
+  par: Auteur
+  ajuster?: boolean
+  /** « Demander autre chose » on a proposal: what it changed and Isa's why. */
+  precedente?: { changements: string[]; pourquoi: string }
+}): Promise<AgentRun> {
   return sousVerrou(PLANNING_ATELIER_SLUG, async () => {
     const state = await lireEtat(PLANNING_ATELIER_SLUG, PLANNING_ATELIER_VERSION_INITIALE)
     if (state.mode === 'off') {
@@ -333,6 +367,9 @@ export function preparerSemaine(p: { dimanche: string; instructions: string; par
     }
     const actuel: Creneau[] = existants.map((e) => ({ IDbonnetier: e.IDbonnetier, date: e.date, debut: e.debut, fin: e.fin }))
     const precedent = p.ajuster ? await runDeLaSemaine(p.dimanche) : null
+    if (p.ajuster && (await propositionEnAttente(p.dimanche))) {
+      throw new PlanningRefus('proposition_en_attente', 'Une proposition de Tricobot attend déjà votre réponse sur cette semaine.')
+    }
 
     const debutHisto = addDays(p.dimanche, -7 * SEMAINES_HISTORIQUE)
     const [histo, tousDesiderata] = await Promise.all([selectEntries(debutHisto, addDays(p.dimanche, -1)), selectDesiderata()])
@@ -386,7 +423,7 @@ export function preparerSemaine(p: { dimanche: string; instructions: string; par
         version,
         compte,
         arrets: rh.arrets,
-        ajustement: premier ? { actuel, premier } : undefined,
+        ajustement: premier ? { actuel, premier, precedente: p.precedente } : undefined,
       })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -407,21 +444,16 @@ export function preparerSemaine(p: { dimanche: string; instructions: string; par
       throw new PlanningRefus('planning_vide', 'Tricobot n’a proposé aucun créneau utilisable. Précisez vos consignes et relancez.', 502)
     }
     let resume: string
+    let statut: AgentRun['statut'] = 'ecrit'
     if (premier) {
-      // Only what changed is written, and only from `premier` on.
-      const cle = (c: Creneau) => `${c.IDbonnetier}|${c.date}`
-      const nouveaux = new Map(v.creneaux.map((c) => [cle(c), c]))
-      for (const e of existants) {
-        if (e.date >= premier && !nouveaux.has(cle(e))) await deleteEntry(e.IDplanning_bonnetier)
-      }
-      const avant = new Map(actuel.map((c) => [cle(c), c]))
-      for (const c of v.creneaux) {
-        const a = avant.get(cle(c))
-        if (c.date >= premier && (!a || a.debut !== c.debut || a.fin !== c.fin)) await insertEntry(c.IDbonnetier, c.date, c.debut, c.fin)
-      }
+      // A proposal: nothing is written until Isa accepts it (accepterProposition).
+      // Stored as 'simule' (« would have been written ») so the Agents IA
+      // console reads it without a new statut.
       const changements = ecarts(actuel, v.creneaux, bonnetiers)
       resultat.ajustement = { de: precedent?.id ?? null, premier, changements }
-      resume = `S${numeroSemaine} : planning ajusté, ${changements.length ? `${changements.length} créneau${changements.length > 1 ? 'x' : ''} changé${changements.length > 1 ? 's' : ''}` : 'rien à changer'}`
+      resultat.proposition = { etat: 'en_attente', avant: actuel.filter((c) => c.date >= premier!) }
+      statut = 'simule'
+      resume = `S${numeroSemaine} : ajustement proposé, ${changements.length ? `${changements.length} créneau${changements.length > 1 ? 'x' : ''} à changer` : 'rien à changer'}`
     } else {
       for (const c of v.creneaux) await insertEntry(c.IDbonnetier, c.date, c.debut, c.fin)
       const nbBonnetiers = new Set(v.creneaux.map((c) => c.IDbonnetier)).size
@@ -429,7 +461,7 @@ export function preparerSemaine(p: { dimanche: string; instructions: string; par
     }
     const run: AgentRun = {
       ...base,
-      statut: 'ecrit',
+      statut,
       resultat: { ...resultat },
       resume,
       coutUsd: compte.usd,
@@ -446,10 +478,117 @@ export async function runDeLaSemaine(dimanche: string): Promise<AgentRun | null>
   return runs[runs.length - 1] ?? null
 }
 
+/** The week's adjustment waiting for Isa's answer, or null. */
+export async function propositionEnAttente(dimanche: string): Promise<AgentRun | null> {
+  const runs = (await lireRuns(PLANNING_ATELIER_SLUG)).filter((r) => {
+    const x = resultatPlanning(r)
+    return r.statut === 'simule' && x.semaine === dimanche && x.proposition?.etat === 'en_attente'
+  })
+  return runs[runs.length - 1] ?? null
+}
+
+/** What makes the planned week wrong now, found by the code alone (no model):
+ *  a bonnetier still planned, from tomorrow on, on a day of his RH arrêt or
+ *  over a whole desiderata absence. Each line says what to do. */
+export async function conflitsDeLaSemaine(dimanche: string, bonnetiers: readonly BonnetierPlanning[], arrets: readonly ArretPlanning[]): Promise<string[]> {
+  const premier = premierJourAjustable(dimanche, aujourdhuiParis())
+  if (!premier) return []
+  const ids = new Set(bonnetiers.map((b) => b.id))
+  const [entries, desiderata] = await Promise.all([selectEntries(dimanche, addDays(dimanche, 6)), selectDesiderata()])
+  const creneaux = entries.filter((e) => ids.has(e.IDbonnetier)).map((e) => ({ IDbonnetier: e.IDbonnetier, date: e.date, debut: e.debut, fin: e.fin }))
+  const absences = desiderata
+    .filter((d) => d.debut && d.fin && ids.has(d.IDbonnetier))
+    .map((d) => ({ IDbonnetier: d.IDbonnetier, debut: d.debut!, fin: d.fin! }))
+  return conflits(creneaux, arrets, absences, bonnetiers, premier)
+}
+
+function propositionOuverte(run: AgentRun | null): PropositionPlanning {
+  const prop = run ? resultatPlanning(run).proposition : undefined
+  if (!run || !prop) throw new PlanningRefus('run_inconnu', 'Cette proposition de Tricobot est introuvable.', 404)
+  if (run.statut !== 'simule' || prop.etat !== 'en_attente') {
+    throw new PlanningRefus('proposition_close', 'Cette proposition a déjà reçu une réponse.')
+  }
+  return prop
+}
+
+/** « Accepter » / « Modifier »: write the proposal, from tomorrow on (a
+ *  proposal made yesterday never rewrites today), if the grid is still what
+ *  Tricobot started from. Accepter = réussite at once; Modifier = Isa retouches
+ *  the grid next, and « Valider le planning » asks her why as for any week. */
+export function accepterProposition(runId: string, modifier: boolean, par: Auteur): Promise<AgentRun> {
+  return sousVerrou(PLANNING_ATELIER_SLUG, async () => {
+    const run = await lireRun(PLANNING_ATELIER_SLUG, runId)
+    const prop = propositionOuverte(run)
+    const r = resultatPlanning(run!)
+    const maintenant = premierJourAjustable(r.semaine, aujourdhuiParis())
+    if (!maintenant) throw new PlanningRefus('semaine_passee', 'Cette semaine est passée : la proposition ne peut plus s’appliquer.')
+    const depuis = maintenant > r.ajustement!.premier ? maintenant : r.ajustement!.premier
+    const ids = new Set(r.bonnetiers.map((b) => b.id))
+    const existants = (await selectEntries(r.semaine, addDays(r.semaine, 6))).filter((e) => ids.has(e.IDbonnetier))
+    const cle = (c: Creneau) => `${c.IDbonnetier}|${c.date}`
+    const sig = (xs: readonly Creneau[]) => xs.filter((c) => c.date >= depuis).map((c) => `${cle(c)}|${c.debut}|${c.fin}`).sort().join(';')
+    if (sig(existants) !== sig(prop.avant)) {
+      throw new PlanningRefus('semaine_modifiee', 'Le planning a changé depuis la proposition de Tricobot : demandez-lui un nouvel ajustement.')
+    }
+    const actuel: Creneau[] = existants.map((e) => ({ IDbonnetier: e.IDbonnetier, date: e.date, debut: e.debut, fin: e.fin }))
+    const semaine = fusionAjustement(actuel, r.creneaux, depuis)
+    const nouveaux = new Map(semaine.map((c) => [cle(c), c]))
+    for (const e of existants) {
+      if (e.date >= depuis && !nouveaux.has(cle(e))) await deleteEntry(e.IDplanning_bonnetier)
+    }
+    const avant = new Map(actuel.map((c) => [cle(c), c]))
+    for (const c of semaine) {
+      const a = avant.get(cle(c))
+      if (c.date >= depuis && (!a || a.debut !== c.debut || a.fin !== c.fin)) await insertEntry(c.IDbonnetier, c.date, c.debut, c.fin)
+    }
+    await modifierRun(PLANNING_ATELIER_SLUG, runId, (x) => {
+      const res = resultatPlanning(x)
+      x.statut = 'ecrit'
+      x.resume = x.resume.replace('ajustement proposé', modifier ? 'ajustement accepté puis retouché' : 'ajustement accepté')
+      res.creneaux = semaine
+      res.proposition = { ...res.proposition!, etat: modifier ? 'modifiee' : 'acceptee', decidePar: par, decideLe: new Date().toISOString() }
+    })
+    if (!modifier) await enregistrerRetour({ slug: PLANNING_ATELIER_SLUG, runId, cle: null, juste: true, commentaire: '', par })
+    return (await lireRun(PLANNING_ATELIER_SLUG, runId))!
+  })
+}
+
+/** « Refuser » (nothing written) or « Demander autre chose » (a new proposal,
+ *  from the same week and instructions plus Isa's why). Both are an échec of
+ *  this proposal, with her why: Tricobot learns from it. */
+export async function repondreProposition(runId: string, reponse: 'refuser' | 'redemander', pourquoi: string, par: Auteur): Promise<{ run: AgentRun; suite: AgentRun | null }> {
+  if (!pourquoi.trim()) throw new PlanningRefus('pourquoi_requis', 'Dites à Tricobot pourquoi.', 400)
+  const run = await sousVerrou(PLANNING_ATELIER_SLUG, async () => {
+    const r0 = await lireRun(PLANNING_ATELIER_SLUG, runId)
+    propositionOuverte(r0)
+    await modifierRun(PLANNING_ATELIER_SLUG, runId, (x) => {
+      const res = resultatPlanning(x)
+      res.proposition = { ...res.proposition!, etat: reponse === 'refuser' ? 'refusee' : 'redemandee', pourquoi: pourquoi.trim(), decidePar: par, decideLe: new Date().toISOString() }
+    })
+    await enregistrerRetour({ slug: PLANNING_ATELIER_SLUG, runId, cle: null, juste: false, commentaire: pourquoi.trim(), par })
+    return (await lireRun(PLANNING_ATELIER_SLUG, runId))!
+  })
+  if (reponse === 'refuser') return { run, suite: null }
+  const r = resultatPlanning(run)
+  const suite = await preparerSemaine({
+    dimanche: r.semaine,
+    instructions: r.instructions,
+    par,
+    ajuster: true,
+    precedente: { changements: r.ajustement?.changements ?? [], pourquoi: pourquoi.trim() },
+  })
+  await modifierRun(PLANNING_ATELIER_SLUG, runId, (x) => {
+    resultatPlanning(x).proposition!.suite = suite.id
+  })
+  return { run, suite }
+}
+
 /** Isa's last instructions (prefilled in the dialog: what stays true carries over). */
 export async function derniereInstruction(): Promise<string> {
   const runs = await lireRuns(PLANNING_ATELIER_SLUG)
   for (let i = runs.length - 1; i >= 0; i--) {
+    // An adjustment's instructions are its why, not the week's (LIVA #1444).
+    if (resultatPlanning(runs[i]).ajustement) continue
     const t = resultatPlanning(runs[i]).instructions
     if (t) return t
   }

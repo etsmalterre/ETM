@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { addDays } from '../../planning-bonnetier.js'
-import { changesSansRaison, fusionAjustement, premierJourAjustable, prenomsNommes, retirerArrets, ecarts, equipeDe, equipesDeLaSemaine, faitsDuRoulement, regimeDe, reproches, roulement, estDimanche, historiqueTexte, semaineIso, validerReponse, type Creneau } from './regles.js'
+import { conflits, changesSansRaison, fusionAjustement, premierJourAjustable, prenomsNommes, retirerArrets, ecarts, equipeDe, equipesDeLaSemaine, faitsDuRoulement, regimeDe, reproches, roulement, estDimanche, historiqueTexte, semaineIso, validerReponse, type Creneau } from './regles.js'
 
 const B = [
   { id: 22, prenom: 'Anaïs', nom: 'Lagache' },
@@ -350,5 +350,24 @@ describe('changesSansRaison', () => {
   it('checks nothing when the instructions name nobody (they speak for the week)', () => {
     const tous = ACTUEL.map((c) => ({ ...c, fin: c.debut === '05:00' ? '13:00' : c.fin }))
     expect(changesSansRaison(ACTUEL, tous, Q, { instructions: 'on passe en 8 h', concernes: [] })).toEqual([])
+  })
+})
+
+describe('conflits', () => {
+  it('flags a planned day of an arrêt, from the first adjustable day on', () => {
+    const c = conflits(ACTUEL, [{ IDbonnetier: 30, du: '2026-11-17', au: '2026-11-25' }], [], Q, '2026-11-18')
+    expect(c).toEqual(['Marie est en arrêt de travail mer. 18/11, jeu. 19/11, ven. 20/11 mais reste au planning : ajuster le planning.'])
+  })
+  it('flags a desiderata absence over a whole shift, not a rendez-vous inside one', () => {
+    const abs = [
+      { IDbonnetier: 22, debut: '2026-11-19T00:00', fin: '2026-11-19T23:59' },
+      { IDbonnetier: 24, debut: '2026-11-20T09:00', fin: '2026-11-20T10:00' },
+    ]
+    expect(conflits(ACTUEL, [], abs, Q, '2026-11-16')).toEqual(['Anaïs a demandé une absence jeu. 19/11 (desiderata) mais reste au planning : ajuster le planning.'])
+  })
+  it('sees a night shift end the next morning', () => {
+    const nuit: Creneau[] = [{ IDbonnetier: 31, date: '2026-11-18', debut: '21:00', fin: '05:00' }]
+    expect(conflits(nuit, [], [{ IDbonnetier: 31, debut: '2026-11-18T20:00', fin: '2026-11-19T04:00' }], Q, '2026-11-16')).toEqual([])
+    expect(conflits(nuit, [], [{ IDbonnetier: 31, debut: '2026-11-18T20:00', fin: '2026-11-19T06:00' }], Q, '2026-11-16')).toHaveLength(1)
   })
 })

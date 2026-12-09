@@ -13,8 +13,12 @@ import { SondageEnCoursError } from '../lib/agents/verrous.js'
 import { equipesDeLaSemaine, estDimanche } from '../lib/agents/planning-atelier/regles.js'
 import {
   derniereInstruction,
+  accepterProposition,
   arretsDeLaSemaine,
   arretsVus,
+  conflitsDeLaSemaine,
+  propositionEnAttente,
+  repondreProposition,
   ecartsDuRun,
   lignesDeLaGrille,
   PLANNING_ATELIER_SLUG,
@@ -509,6 +513,9 @@ planningAtelierRouter.delete('/desiderata/:id', async (req: Request, res: Respon
 //   POST /tricobot                      { semaine, instructions, ajuster? } — plan an empty
 //                                       week, or adjust a planned one from tomorrow on (LIVA #1444)
 //   POST /tricobot/:runId/valider       { commentaire } — close the run (Isa's retour)
+//   POST /tricobot/:runId/accepter      { modifier? } — write an adjustment proposal (LIVA #1444)
+//   POST /tricobot/:runId/refuser       { pourquoi } — drop it, nothing written
+//   POST /tricobot/:runId/redemander    { pourquoi } — ask Tricobot for another proposal
 
 async function accesAtelier(req: Request, res: Response): Promise<number | null> {
   if (req.userId === undefined) {
@@ -557,6 +564,31 @@ function vueRun(run: AgentRun, ecarts: string[]) {
   }
 }
 
+/** A proposal waiting for Isa: the run's view plus, per changed cell from its
+ *  first day on, the créneau before and after (the grid draws them). */
+function vueProposition(run: AgentRun) {
+  const r = resultatPlanning(run)
+  const premier = r.ajustement?.premier ?? r.semaine
+  const cle = (c: { IDbonnetier: number; date: string }) => `${c.IDbonnetier}|${c.date}`
+  const avant = new Map((r.proposition?.avant ?? []).map((c) => [cle(c), c]))
+  const apres = new Map(r.creneaux.filter((c) => c.date >= premier).map((c) => [cle(c), c]))
+  const cellules = [...new Set([...avant.keys(), ...apres.keys()])]
+    .map((k) => {
+      const a = avant.get(k)
+      const b = apres.get(k)
+      if (a && b && a.debut === b.debut && a.fin === b.fin) return null
+      const [id, date] = k.split('|')
+      return {
+        IDbonnetier: Number(id),
+        date,
+        avant: a ? { debut: a.debut, fin: a.fin } : null,
+        apres: b ? { debut: b.debut, fin: b.fin } : null,
+      }
+    })
+    .filter((c) => c !== null)
+  return { ...vueRun(run, []), cellules }
+}
+
 planningAtelierRouter.get('/tricobot', async (req: Request, res: Response) => {
   if ((await accesAtelier(req, res)) === null) return
   try {
@@ -572,10 +604,15 @@ planningAtelierRouter.get('/tricobot', async (req: Request, res: Response) => {
       lignesDeLaGrille(),
     ])
     const rh = await arretsDeLaSemaine(semaine, bonnetiers)
+    const [proposition, conflits] = await Promise.all([propositionEnAttente(semaine), conflitsDeLaSemaine(semaine, bonnetiers, rh.arrets)])
     res.json({
       mode: state.mode,
       derniereInstruction: instructions,
       arrets: arretsVus(rh.arrets, bonnetiers),
+      /** An adjustment waiting for Isa's answer (nothing written yet). */
+      proposition: proposition ? vueProposition(proposition) : null,
+      /** What makes the planned week wrong now (code only): red, to adjust. */
+      conflits,
       run: run ? vueRun(run, await ecartsDuRun(run)) : null,
     })
   } catch (err) {
@@ -599,7 +636,7 @@ planningAtelierRouter.post('/tricobot', async (req: Request, res: Response) => {
   }
   try {
     const run = await preparerSemaine({ dimanche: parsed.data.semaine, instructions: parsed.data.instructions, ajuster: parsed.data.ajuster, par: await auteur(uid) })
-    res.status(201).json(vueRun(run, []))
+    res.status(201).json(parsed.data.ajuster ? vueProposition(run) : vueRun(run, []))
   } catch (err) {
     refus(res, 'POST', err)
   }
@@ -622,3 +659,41 @@ planningAtelierRouter.post('/tricobot/:runId/valider', async (req: Request, res:
     refus(res, 'valider', err)
   }
 })
+
+const accepterBody = z.object({ modifier: z.boolean().default(false) })
+
+planningAtelierRouter.post('/tricobot/:runId/accepter', async (req: Request, res: Response) => {
+  const uid = await accesAtelier(req, res)
+  if (uid === null) return
+  const parsed = accepterBody.safeParse(req.body ?? {})
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Validation failed', details: parsed.error.issues })
+    return
+  }
+  try {
+    const run = await accepterProposition(String(req.params.runId), parsed.data.modifier, await auteur(uid))
+    res.json(vueRun(run, await ecartsDuRun(run)))
+  } catch (err) {
+    refus(res, 'accepter', err)
+  }
+})
+
+const pourquoiBody = z.object({ pourquoi: z.string().max(2000) })
+
+for (const reponse of ['refuser', 'redemander'] as const) {
+  planningAtelierRouter.post(`/tricobot/:runId/${reponse}`, async (req: Request, res: Response) => {
+    const uid = await accesAtelier(req, res)
+    if (uid === null) return
+    const parsed = pourquoiBody.safeParse(req.body ?? {})
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Validation failed', details: parsed.error.issues })
+      return
+    }
+    try {
+      const { suite } = await repondreProposition(String(req.params.runId), reponse, parsed.data.pourquoi, await auteur(uid))
+      res.json({ suite: suite ? vueProposition(suite) : null })
+    } catch (err) {
+      refus(res, reponse, err)
+    }
+  })
+}
