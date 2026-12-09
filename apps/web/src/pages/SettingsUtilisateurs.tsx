@@ -246,6 +246,7 @@ export function SettingsUtilisateurs({
   const queryClient = useQueryClient()
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
+  const [filtreEtat, setFiltreEtat] = useState<FiltreEtat>('actifs')
   const [copyOpen, setCopyOpen] = useState(false)
   const [nouveauOpen, setNouveauOpen] = useState(false)
 
@@ -349,10 +350,13 @@ export function SettingsUtilisateurs({
   // In the order the list renders it: people, then postes, then appareils.
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    const hits = q ? users.filter((u) => displayName(u).toLowerCase().includes(q)) : users
+    const actif = (u: PermissionUser) => compteById.get(u.IDutilisateur)?.actif ?? true
+    const hits = users.filter((u) =>
+      (filtreEtat === 'tous' || actif(u) === (filtreEtat === 'actifs'))
+      && (!q || displayName(u).toLowerCase().includes(q)))
     const type = (u: PermissionUser) => compteById.get(u.IDutilisateur)?.typeCompte ?? 'personne'
     return SECTIONS.flatMap((section) => hits.filter((u) => type(u) === section.type))
-  }, [users, searchQuery, compteById])
+  }, [users, searchQuery, filtreEtat, compteById])
 
   // Keep the selection valid against the search-filtered list: narrowing the
   // search re-targets the top row instead of leaving the previous user on screen.
@@ -424,6 +428,8 @@ export function SettingsUtilisateurs({
           onSelect={setSelectedId}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
+          filtre={filtreEtat}
+          onFiltreChange={setFiltreEtat}
           compteById={compteById}
           onNouveau={() => setNouveauOpen(true)}
         />
@@ -538,10 +544,20 @@ function IconeCompte({ type, taille }: { type: 'poste' | 'appareils'; taille: 's
   )
 }
 
+// A departed person's account is deactivated, never deleted (their history
+// keeps its author): the list opens on the active accounts (Vincent 2026-12-09).
+type FiltreEtat = 'actifs' | 'desactives' | 'tous'
+const FILTRES_ETAT: { key: FiltreEtat; label: string }[] = [
+  { key: 'actifs', label: 'Actifs' },
+  { key: 'desactives', label: 'Désactivés' },
+  { key: 'tous', label: 'Tous' },
+]
+
 function UserList({
   rows, isLoading, isError, error,
   selectedId, onSelect,
   searchQuery, onSearchChange,
+  filtre, onFiltreChange,
   compteById, onNouveau,
 }: {
   rows: PermissionUser[]
@@ -552,13 +568,15 @@ function UserList({
   onSelect: (id: number) => void
   searchQuery: string
   onSearchChange: (q: string) => void
+  filtre: FiltreEtat
+  onFiltreChange: (f: FiltreEtat) => void
   compteById: Map<number, Compte>
   onNouveau: () => void
 }) {
   return (
     <div className="flex flex-col h-full rounded-lg border shadow-sm bg-zinc-100/80">
       {/* Search header */}
-      <div className="p-3 border-b rounded-t-lg bg-zinc-200/50">
+      <div className="p-3 border-b rounded-t-lg bg-zinc-200/50 space-y-2">
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <input
@@ -569,6 +587,22 @@ function UserList({
             autoComplete="off"
             className="w-full h-9 pl-9 pr-3 text-sm rounded-md border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring"
           />
+        </div>
+        {/* mps_designer § 5, the left-list filter group (same row as RH › Employés). */}
+        <div className="flex flex-wrap gap-1">
+          {FILTRES_ETAT.map((opt) => (
+            <button
+              key={opt.key}
+              type="button"
+              onClick={() => onFiltreChange(opt.key)}
+              className={cn(
+                'px-2 py-1 text-xs rounded-md transition-colors flex-grow basis-[calc(33.333%-0.25rem)]',
+                filtre === opt.key ? 'bg-accent text-accent-foreground shadow-sm font-medium' : 'text-muted-foreground hover:bg-accent/10',
+              )}
+            >
+              {opt.label}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -585,7 +619,7 @@ function UserList({
           </div>
         ) : rows.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-8 text-muted-foreground">
-            <p className="text-sm">Aucun utilisateur</p>
+            <p className="text-sm">{filtre === 'desactives' ? 'Aucun compte désactivé' : 'Aucun utilisateur'}</p>
           </div>
         ) : SECTIONS.map((section) => {
           const inSection = rows.filter((u) => (compteById.get(u.IDutilisateur)?.typeCompte ?? 'personne') === section.type)
