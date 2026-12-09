@@ -9,7 +9,8 @@
 //   opinion (retours), and improves version after version (essai, then actif);
 // - a TÂCHE PLANIFIÉE is a background job nobody gives feedback on: actif or off,
 //   no essai, no retours (its `versions` stay here to document the changes).
-// A new entry is a tâche unless people will judge what it does.
+// A new entry is a tâche unless people will judge what it does. No automate today:
+// Vidéosurveillance became a tâche too (Vincent 2026-12-09, same day).
 
 import type { Declenchement } from '../agents/catalog.js'
 import { declarerEtatInitial, type AutomateMode, type AutomateState, type AutomateStatut } from './store.js'
@@ -68,6 +69,7 @@ export interface AutomateDef {
 export const AUTOMATES: readonly AutomateDef[] = [
   {
     slug: videosurveillance.SLUG,
+    nature: 'tache',
     nom: 'Vidéosurveillance',
     description:
       'Active les notifications des caméras (les détections choisies dans l’application Reolink) quand l’usine est fermée, d’après le planning de l’atelier TRM : aucune équipe planifiée = usine fermée = alertes sur les téléphones liés au NVR Reolink.',
