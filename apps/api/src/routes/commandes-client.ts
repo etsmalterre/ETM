@@ -77,6 +77,7 @@ import { createKnitOrder, TRICOTAGE_MALTERRE_ID } from './commandes-sous-traitan
 import { computeDateEcheance, loadEcheanceRule } from './factures.js'
 import { repairAliased, repairAllJoins } from './stock-fini.js'
 import { notesTricoteurParFini } from '../lib/notes-tricoteur.js'
+import { suivilotsDesFinis } from '../lib/suivilot-fini.js'
 import { fetchDefectsByEcru, defautSummary, type DefautQualite } from './stock-ecru.js'
 import { adjustDiversStock, loadDiversItems, type DiversItem } from './expeditions.js'
 import { refusStockDivers, stockDiversManquant } from '../lib/stock-divers-dispo.js'
@@ -3034,6 +3035,8 @@ interface RollLite {
   /** Fini only — « Ml non facturés » + motif (lib/ml-non-factures.ts). */
   ml_non_factures?: number
   ml_non_factures_motif?: string | null
+  /** Fini only — its lot's sheet in Qualité › Suivi lots (0 = none). */
+  idsuivilot?: number
   etat_label: string | null
   /** Roll already shipped (état Expédié / expedition line set) — the
    *  affectation is locked, unlink is refused. */
@@ -3208,6 +3211,8 @@ async function fetchAffectationPayload(ctx: ClientLineContext) {
   const desReception = (await refsExpedieesDesReception([ctx.refId])).has(ctx.refId)
   // What the knitter said about each roll's écru (LIVA #1424): gone from view once dyed otherwise.
   const notesTricoteur = await notesTricoteurParFini([...linkedFixed, ...availFixed].map((r: any) => Number(r.IDstock_fini)))
+  // The Lot cell links to the lot's sheet in Suivi lots.
+  const suivis = await suivilotsDesFinis([...linkedFixed, ...availFixed].map((r: any) => Number(r.IDstock_fini)))
   const toRoll = (r: any): RollLite => ({
     id: Number(r.IDstock_fini),
     numero: r.numero ?? null,
@@ -3223,6 +3228,7 @@ async function fetchAffectationPayload(ctx: ClientLineContext) {
     defauts_tricoteur: notesTricoteur.get(Number(r.IDstock_fini))?.defauts_tricoteur ?? null,
     ml_non_factures: Number(r.ml_non_factures) || 0,
     ml_non_factures_motif: r.ml_non_factures_motif ?? null,
+    idsuivilot: suivis.get(Number(r.IDstock_fini))?.idsuivilot ?? 0,
     etat_label: ETAT_FINI_LABELS[Number(r.IDetat_stock_fini)] ?? null,
     expediable: isFiniExpediable(r.IDetat_stock_fini, desReception),
     expedie: Number(r.IDetat_stock_fini) === 4 || (Number(r.IDligne_expedition) || 0) > 0,

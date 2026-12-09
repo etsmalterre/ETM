@@ -431,6 +431,8 @@ interface RollLite {
   /** Fini only — « Ml non facturés » + motif (components/shared/MlNonFactures). */
   ml_non_factures?: number
   ml_non_factures_motif?: string | null
+  /** Fini only — its lot's sheet in Qualité › Suivi lots (0 = none). */
+  idsuivilot?: number
   etat_label: string | null
   /** Roll already shipped — affectation locked, no "Retirer" action. */
   expedie: boolean
@@ -3096,6 +3098,7 @@ function AffectationDrawer({
                   rolls={linked}
                   kind={kind === 'fini' ? 'fini' : 'ecru'}
                   columns={COLONNES_AFFECTATION}
+                  lotCell={lotSuiviLots}
                   etat={etatAffectation(kind === 'fini' ? 'fini' : 'ecru')}
                   // Expédier: only validated rolls not shipped yet (#1235); a terminée order selects nothing.
                   selection={soldee ? undefined : {
@@ -3144,6 +3147,7 @@ function AffectationDrawer({
                   rolls={available}
                   kind={kind === 'fini' ? 'fini' : 'ecru'}
                   columns={COLONNES_AFFECTATION}
+                  lotCell={lotSuiviLots}
                   etat={etatAffectation(kind === 'fini' ? 'fini' : 'ecru')}
                   selection={{
                     selected: linkSel,
@@ -3244,7 +3248,7 @@ function AffectationDrawer({
               // A fini line only: the pieces of that dyer order, reserved / free / back as fini (Vincent 2026-10-30).
               onRowClick={ligne.type === 2 ? setEnnoTarget : undefined}
               columns={[
-                { key: 'no', label: 'N°', align: 'left', render: (r) => <span className="tabular-nums font-medium">{r.commande_id}</span> },
+                { key: 'no', label: 'N°', align: 'left', render: (r) => <LienCommandeSst id={r.commande_id} famille="ennoblissement" /> },
                 { key: 'dc', label: 'Date', align: 'left', render: (r) => fmtSupplyDate(r.date_commande) },
                 { key: 'sst', label: 'Ennoblisseur', align: 'left', render: (r) => r.sous_traitant_nom || '—' },
                 { key: 'dl', label: 'Délai', align: 'left', render: (r) => fmtSupplyDate(r.date_livraison) },
@@ -3296,7 +3300,7 @@ function AffectationDrawer({
                 { key: 'no', label: 'N°', align: 'left', render: (r) => {
                   // The yarn this order took from the line's reservation (it carries the matter now).
                   const pris = (filLigne?.reservations ?? []).filter((x) => x.etat === 'consommee' && x.IDligne_commande_sous_traitant === r.id)
-                  const n = <span className={cn('tabular-nums font-medium', pris.length > 0 && SOULIGNE_INFO)}>{r.commande_id}</span>
+                  const n = <LienCommandeSst id={r.commande_id} famille="tricotage" className={cn(pris.length > 0 && SOULIGNE_INFO)} />
                   if (pris.length === 0) return n
                   const nom = (x: (typeof pris)[number]) => {
                     const y = filLigne?.yarns?.find((f) => f.IDref_fil === x.IDref_fil && f.IDcolori_fil === x.IDcolori_fil)
@@ -3516,6 +3520,21 @@ function fmtSupplyDate(d: string | null): string {
 
 // Compact table for the supply tabs (ennoblissement / tricotage). Generic over
 // the row shape; columns describe their own rendering + alignment.
+/** The sst order's number as a link to it in Sous-traitants; the row itself
+ *  opens the affectation dialog, so the link's click stops there. */
+function LienCommandeSst({ id, famille, className }: { id: number; famille: 'ennoblissement' | 'tricotage'; className?: string }) {
+  return (
+    <Link
+      to={`/sous-traitants/${famille}?commande=${id}`}
+      onClick={(e) => e.stopPropagation()}
+      className={cn('tabular-nums font-medium text-accent hover:underline', className)}
+      title="Ouvrir la commande dans Sous-traitants"
+    >
+      {id}
+    </Link>
+  )
+}
+
 function SupplyTable<T extends { id: number }>({
   loading, rows, columns, emptyLabel, emptyIcon: EmptyIcon, onRowClick, selectedId,
 }: {
@@ -3581,6 +3600,23 @@ function SupplyTable<T extends { id: number }>({
 // ticks all / none. Light-navy header: the table sits on the drawer's zinc panel (§31.4).
 
 /** Localisation: Clients › Commandes' own column on the shared roll table. */
+/** A fini roll's lot opens its sheet in Qualité › Suivi lots (as in
+ *  Sous-traitants › Réception); an écru, or a lot without a sheet, stays text. */
+function lotSuiviLots(r: RollLite): ReactNode {
+  if (!r.lot) return '—'
+  if (!((r.idsuivilot ?? 0) > 0)) return r.lot
+  return (
+    <Link
+      to={`/qualite/suivi-lots?lot=${r.idsuivilot}&statut=tous`}
+      onClick={(e) => e.stopPropagation()}
+      className="text-accent hover:underline"
+      title="Ouvrir le lot dans Qualité › Suivi lots"
+    >
+      {r.lot}
+    </Link>
+  )
+}
+
 const COLONNES_AFFECTATION: RollTableColumn<RollLite>[] = [
   // Where it is; on an expedition = shipped, whatever the roll row still says.
   { key: 'loc', header: 'Localisation', cell: (r) => (r.expedie ? 'Expédié' : r.magasin_nom || '—') },
