@@ -219,7 +219,9 @@ interface LineRoll {
   poids: number
   expedie: boolean
   IDmagasin: number
-  /** What its label prints (computed; the laize typed). */
+  /** Its lot in Suivi lots (where the laize utile is measured), 0 when none. */
+  idsuivilot: number
+  /** What its label prints (computed, the laize from the lot). */
   mesures: MesuresEtiquette
 }
 
@@ -294,15 +296,16 @@ async function loadLine(ligneId: number, res: Response): Promise<LineContext | n
   // The lot's laize utile (#1448), by the roll's sst line + lot like « Pièces
   // du lot »: Malterre's measure, else the dyer's.
   const laizes = new Map<number, number>()
+  const lots = new Map<number, number>()
   if (rollRows.length) {
-    const ls = await mpsPg()<{ id: number; laize: number }[]>`
-      SELECT DISTINCT ON (f.idstock_fini) f.idstock_fini AS id,
+    const ls = await mpsPg()<{ id: number; lot: number; laize: number }[]>`
+      SELECT DISTINCT ON (f.idstock_fini) f.idstock_fini AS id, s.idsuivilot::int AS lot,
              COALESCE(NULLIF(s.laizeutile_tirelle, 0), NULLIF(s.laizeutile_sst, 0), 0)::float8 AS laize
         FROM stock_fini f
         JOIN suivilot s ON s.idligne_commande_sous_traitant = f.idref_commande_source AND trim(s.lot::text) = trim(f.lot::text)
        WHERE f.idstock_fini = ANY(${rollRows.map((r) => Number(r.IDstock_fini))})
        ORDER BY f.idstock_fini, s.idsuivilot DESC`
-    for (const l of ls) laizes.set(Number(l.id), Number(l.laize) || 0)
+    for (const l of ls) { laizes.set(Number(l.id), Number(l.laize) || 0); lots.set(Number(l.id), Number(l.lot) || 0) }
   }
   const rolls: LineRoll[] = rollRows
     .map((r) => ({
@@ -315,6 +318,7 @@ async function loadLine(ligneId: number, res: Response): Promise<LineContext | n
       // the roll from a new label batch by default.
       expedie: (Number(r.IDligne_expedition) || 0) > 0 || Number(r.IDetat_stock_fini) === 4,
       IDmagasin: Number(r.IDmagasin) || 0,
+      idsuivilot: lots.get(Number(r.IDstock_fini)) ?? 0,
       mesures: mesuresEtiquette({
         metrage: Number(r.metrage) || 0, poids: Number(r.poids) || 0,
         nb_defauts: Number(r.nb_defauts) || 0, bonification_ml: Number(r.bonification_ml) || 0,

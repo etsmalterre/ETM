@@ -101,7 +101,7 @@ export function EtiquettesSpTab({ ligneId }: { ligneId: number }) {
             <p className="text-xs mt-1">Les étiquettes se préparent une fois le BL de l'ennoblisseur réceptionné.</p>
           </div>
         ) : (
-          <MesuresTable rolls={rolls} drafts={draft.drafts} setLaize={draft.setLaize} selection={selection} />
+          <MesuresTable rolls={rolls} selection={selection} />
         )}
       </div>
 

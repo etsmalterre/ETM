@@ -2,11 +2,14 @@
 // Since LIVA #1449 every figure comes from the roll itself
 // (apps/api/src/lib/etiquettes-sp.ts `mesuresEtiquette`): brut = its métrage,
 // tare = its defects, net = brut − its bonification, poids by rule of three,
-// laize = its lot's laize utile (#1448). The laize is typed here only for a
-// lot that has none, saved as you type.
+// laize = its lot's laize utile (#1448), measured in Qualité › Suivi lots,
+// never typed here. Only the batch fields (code, commande SP, bain) are
+// saved from this tab, as you type.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AlertCircle, Check, Loader2, Truck } from 'lucide-react'
+import { AlertCircle, Check, Loader2, Pencil, Truck } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { Button } from '@/components/ui/button'
 import { PopoverSelect } from '@/components/ui/popover-select'
 import { apiFetch } from '@/lib/api'
 import { fmtNum } from '@/lib/format'
@@ -32,6 +35,8 @@ export interface MesureRoll {
   metrage: number
   poids: number
   expedie: boolean
+  /** Its lot in Suivi lots, 0 when none. */
+  idsuivilot: number
   mesures: MesuresEtiquette
 }
 export interface CodeSp {
@@ -55,27 +60,19 @@ export interface EtiquettesPayload {
   IDcode_sp: number
 }
 
-const toText = (v: number | null | undefined) => (v === null || v === undefined ? '' : String(v).replace('.', ','))
-const toNum = (s: string): number | null => {
-  const t = s.trim().replace(',', '.')
-  if (t === '') return null
-  const v = Number(t)
-  return Number.isFinite(v) && v >= 0 ? v : null
-}
-
 /** Same rule as the API's missingMesures(): what keeps a roll off the labels. */
-function rollProblems(m: MesuresEtiquette, laize: string): string[] {
+function rollProblems(m: MesuresEtiquette): string[] {
   const out: string[] = []
   if (!(m.brut > 0)) out.push('métrage')
-  if (!(toNum(laize) ?? 0)) out.push('laize')
+  if (!(Number(m.laizeCm) > 0)) out.push('laize')
   if (!(m.poids > 0)) out.push('poids')
   return out
 }
 
 // ── Draft + auto-save ──────────────────────────────────────
 
-/** The batch fields and the typed laizes, hydrated once from a FRESH payload
- *  and saved 700 ms after the last keystroke. Opening saves nothing. */
+/** The batch fields, hydrated once from a FRESH payload and saved 700 ms
+ *  after the last keystroke. Opening saves nothing. */
 export function useEtiquettesDraft({ data, ready, putUrl }: {
   data: EtiquettesPayload | undefined
   /** False while a refetch is in flight: never hydrate from a cached copy. */
@@ -85,27 +82,19 @@ export function useEtiquettesDraft({ data, ready, putUrl }: {
   const [codeId, setCodeId] = useState(0)
   const [commandeClient, setCommandeClient] = useState('')
   const [bain, setBain] = useState('')
-  /** Per roll, the laize as typed. */
-  const [drafts, setDrafts] = useState<Record<number, string>>({})
   const [hydrated, setHydrated] = useState(false)
-  /** Per roll, the laize the server holds — what a save compares against. */
-  const baseRef = useRef<Record<number, string>>({})
 
   useEffect(() => {
     if (!data || !ready || hydrated) return
     setCodeId(data.IDcode_sp)
     setCommandeClient(data.commandeClient)
     setBain(data.bain)
-    const base: Record<number, string> = {}
-    for (const r of data.rolls) base[r.id] = toText(r.mesures.laizeCm)
-    baseRef.current = { ...base }
-    setDrafts(base)
     setHydrated(true)
   }, [data, ready, hydrated])
 
-  const stateJson = useMemo(() => JSON.stringify({ commandeClient, bain, codeId, drafts }), [commandeClient, bain, codeId, drafts])
-  const latest = useRef({ commandeClient, bain, codeId, drafts })
-  latest.current = { commandeClient, bain, codeId, drafts }
+  const stateJson = useMemo(() => JSON.stringify({ commandeClient, bain, codeId }), [commandeClient, bain, codeId])
+  const latest = useRef({ commandeClient, bain, codeId })
+  latest.current = { commandeClient, bain, codeId }
 
   const [saveState, setSaveState] = useState<'idle' | 'pending' | 'saving' | 'saved' | 'error'>('idle')
   const lastSavedRef = useRef<string | null>(null)
@@ -113,29 +102,18 @@ export function useEtiquettesDraft({ data, ready, putUrl }: {
   const pendingRef = useRef<string | null>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  /** The body of a save: the batch fields + the rolls that differ from the server. */
+  /** The body of a save: the batch fields (no roll: the laize is the lot's). */
   const body = () => {
     const s = latest.current
-    const changed = Object.entries(s.drafts).filter(([id, d]) => {
-      const b = baseRef.current[Number(id)]
-      return b === undefined || b !== d
-    })
-    return {
-      sent: changed,
-      json: JSON.stringify({
-        commandeClient: s.commandeClient, bain: s.bain, IDcode_sp: s.codeId,
-        rolls: changed.map(([id, d]) => ({ id: Number(id), laizeCm: toNum(d) })),
-      }),
-    }
+    return { json: JSON.stringify({ commandeClient: s.commandeClient, bain: s.bain, IDcode_sp: s.codeId, rolls: [] }) }
   }
 
   const save = async (json: string) => {
     if (json === lastSavedRef.current) return
     setSaveState('saving')
-    const { sent, json: payload } = body()
+    const { json: payload } = body()
     try {
       await apiFetch(putUrl, { method: 'PUT', body: payload })
-      for (const [id, d] of sent) baseRef.current[Number(id)] = d
       lastSavedRef.current = json
       if (pendingRef.current === json) pendingRef.current = null
       setSaveState('saved')
@@ -172,9 +150,7 @@ export function useEtiquettesDraft({ data, ready, putUrl }: {
     await save(stateJson)
   }
 
-  const setLaize = (id: number, v: string) => setDrafts((prev) => ({ ...prev, [id]: v }))
-
-  return { codeId, setCodeId, commandeClient, setCommandeClient, bain, setBain, drafts, setLaize, hydrated, saveState, flush }
+  return { codeId, setCodeId, commandeClient, setCommandeClient, bain, setBain, hydrated, saveState, flush }
 }
 
 // ── Selection (§44 Shift+click) ────────────────────────────
@@ -228,8 +204,46 @@ export function BatchFields({ codes, coloris, codeId, onCodeId, commandeClient, 
   commandeHint?: string
 }) {
   const code = codes.find((c) => c.IDcode_sp === codeId) ?? null
+  // Read, not typed: everything is found by itself (the code by the coloris,
+  // the commande from the order, the bain remembered per code). The pencil
+  // opens the fields; they open by themselves while something is missing.
+  const [edit, setEdit] = useState(false)
+  const manque = !code || !commandeClient.trim() || !bain.trim()
+  if (!edit && !manque) {
+    return (
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <p className="text-sm">
+            <span className="font-medium">{code.coloris}</span>
+            <span className="text-muted-foreground"> · Commande </span>{commandeClient}
+            <span className="text-muted-foreground"> · Bain </span><span className="tabular-nums">{bain}</span>
+          </p>
+          {code.ean13 ? (
+            <p className="text-[11px] text-muted-foreground truncate">
+              {code.article_client} · EAN <span className="tabular-nums">{code.ean13}</span> · {code.libelle_article}
+            </p>
+          ) : (
+            <p className="text-xs text-destructive flex items-center gap-1.5">
+              <AlertCircle className="h-3.5 w-3.5 flex-shrink-0" />
+              EAN incomplet : corrigez-le dans Clients › Gestion › Étiquettes.
+            </p>
+          )}
+        </div>
+        <Button variant="ghost" size="icon" className="h-7 w-7 flex-shrink-0" title="Modifier le coloris, la commande ou le bain" onClick={() => setEdit(true)}>
+          <Pencil className="h-3.5 w-3.5" />
+        </Button>
+      </div>
+    )
+  }
   return (
     <div className="space-y-2">
+      {edit && !manque && (
+        <div className="flex justify-end -mb-1">
+          <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => setEdit(false)}>
+            <Check className="h-3.5 w-3.5 mr-1" />OK
+          </Button>
+        </div>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <div className="space-y-1 col-span-full">
           <label className="text-xs font-medium text-muted-foreground">Coloris Simone Pérèle</label>
@@ -273,7 +287,6 @@ export function BatchFields({ codes, coloris, codeId, onCodeId, commandeClient, 
 
 // ── Roll grid ──────────────────────────────────────────────
 
-const inputCls = 'h-7 w-full px-1.5 text-sm text-right tabular-nums rounded-md border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring'
 
 function SelectBox({ checked, title, onClick }: { checked: boolean; title: string; onClick: (e: React.MouseEvent) => void }) {
   // A button, not a native checkbox: preventDefault on a controlled
@@ -292,10 +305,8 @@ function SelectBox({ checked, title, onClick }: { checked: boolean; title: strin
 
 const num = (v: number, d: number) => (v > 0 ? fmtNum(v, d) : '—')
 
-export function MesuresTable({ rolls, drafts, setLaize, selection }: {
+export function MesuresTable({ rolls, selection }: {
   rolls: MesureRoll[]
-  drafts: Record<number, string>
-  setLaize: (id: number, v: string) => void
   selection: ReturnType<typeof useRollSelection>
 }) {
   const th = 'px-1.5 py-2 text-right font-semibold'
@@ -313,15 +324,14 @@ export function MesuresTable({ rolls, drafts, setLaize, selection }: {
             <th className={th} title="10 cm par défaut ou coupe, la longueur d'un défaut long (charte France Tissu Maille)">Bonif. <span className="normal-case font-normal">(m)</span></th>
             <th className={th} title="Brut moins la bonification">Net <span className="normal-case font-normal">(m)</span></th>
             <th className={th} title="Poids × net ÷ brut">Poids <span className="normal-case font-normal">(kg)</span></th>
-            <th className={cn(th, 'w-[64px]')} title="Laize nette entre lisières encollées, en cm">Laize <span className="normal-case font-normal">(cm)</span></th>
+            <th className={th} title="Laize utile du lot, mesurée dans Qualité › Suivi lots">Laize <span className="normal-case font-normal">(cm)</span></th>
             <th className="w-7" />
           </tr>
         </thead>
         <tbody>
           {rolls.map((r) => {
             const m = r.mesures
-            const laize = m.laizeLot ? toText(m.laizeCm) : drafts[r.id] ?? ''
-            const problems = rollProblems(m, laize)
+            const problems = rollProblems(m)
             const isSel = selection.selected.has(r.id)
             return (
               <tr key={r.id} className={cn('border-b border-border/40 last:border-b-0', isSel ? 'bg-accent/[0.06]' : '')}>
@@ -339,11 +349,13 @@ export function MesuresTable({ rolls, drafts, setLaize, selection }: {
                 <td className="px-1.5 py-1 text-right tabular-nums font-medium">{num(m.net, 1)}</td>
                 <td className="px-1.5 py-1 text-right tabular-nums">{num(m.poids, 2)}</td>
                 <td className="px-1 py-1">
-                  {m.laizeLot ? (
-                    <div className="px-1.5 text-right tabular-nums" title="Laize utile du lot (Qualité › Suivi lots)">{fmtNum(Number(m.laizeCm), 1)}</div>
-                  ) : <input value={laize} inputMode="decimal" title="Laize nette entre lisières encollées, en cm"
-                    onChange={(e) => setLaize(r.id, e.target.value)}
-                    className={cn(inputCls, laize.trim() !== '' && toNum(laize) === null && 'border-destructive')} />}
+                  {Number(m.laizeCm) > 0 ? (
+                    <div className="px-1.5 text-right tabular-nums" title={m.laizeLot ? 'Laize utile du lot (Qualité › Suivi lots)' : 'Laize saisie avant la mesure au lot'}>{fmtNum(Number(m.laizeCm), 1)}</div>
+                  ) : r.idsuivilot > 0 ? (
+                    <Link to={`/qualite/suivi-lots?lot=${r.idsuivilot}&statut=tous`} className="block px-1.5 text-right text-xs text-accent-blue hover:underline whitespace-nowrap" title="Mesurer la laize utile du lot dans Suivi lots">
+                      À mesurer
+                    </Link>
+                  ) : <div className="px-1.5 text-right text-muted-foreground">—</div>}
                 </td>
                 <td className="px-1 text-center">
                   {problems.length === 0
