@@ -147,7 +147,7 @@ export interface ResultatPlanning {
   /** What its first grid was sent back for (since V3; absent on older runs). */
   relances?: string[]
   /** The arrêts de travail of the week read from RH (since LIVA #1444). */
-  arrets?: Array<{ prenom: string; du: string; au: string }>
+  arrets?: Array<{ IDbonnetier?: number; prenom: string; du: string; au: string }>
   /** « Ajuster le planning » (LIVA #1444): the week had créneaux, Tricobot
    *  changed only what had to change, from `premier` on. `de` = the run that
    *  wrote the week before, `changements` = what this one changed. */
@@ -328,7 +328,7 @@ export async function arretsDeLaSemaine(dimanche: string, bonnetiers: readonly B
 /** The arrêts as the screen shows them (prénom, dates). */
 export function arretsVus(arrets: readonly ArretPlanning[], bonnetiers: readonly BonnetierPlanning[]): NonNullable<ResultatPlanning['arrets']> {
   const noms = new Map(bonnetiers.map((b) => [b.id, b.prenom]))
-  return arrets.filter((a) => noms.has(a.IDbonnetier)).map((a) => ({ prenom: noms.get(a.IDbonnetier)!, du: a.du, au: a.au }))
+  return arrets.filter((a) => noms.has(a.IDbonnetier)).map((a) => ({ IDbonnetier: a.IDbonnetier, prenom: noms.get(a.IDbonnetier)!, du: a.du, au: a.au }))
 }
 
 /** Plan the grid week starting on `dimanche` and write it.
