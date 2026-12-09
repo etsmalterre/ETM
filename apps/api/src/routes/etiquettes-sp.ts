@@ -36,6 +36,7 @@ import {
   matchCodeSp, lotDigits, missingMesures, defaultCommandeClient, mesuresEtiquette, type MesuresEtiquette,
 } from '../lib/etiquettes-sp.js'
 import { EtiquettesSpPdf, type SpLabelData } from '../lib/pdf/EtiquettesSpPdf.js'
+import { notesTricoteurParFini } from '../lib/notes-tricoteur.js'
 
 export const etiquettesSpRouter: RouterType = Router()
 
@@ -223,6 +224,12 @@ interface LineRoll {
   idsuivilot: number
   /** What its label prints (computed, the laize from the lot). */
   mesures: MesuresEtiquette
+  /** The raw notes the tare is read from, by author (RollNoteIcons). */
+  observations: string | null
+  observation_sst: string | null
+  observations_tricoteur: string | null
+  defauts_tricoteur: string | null
+  second_choix: number
 }
 
 interface LineContext {
@@ -287,12 +294,15 @@ async function loadLine(ligneId: number, res: Response): Promise<LineContext | n
     IDstock_fini: number; numero: string | null; lot: string | null; metrage: number | null; poids: number | null
     IDmagasin: number | null; IDligne_expedition: number | null; IDetat_stock_fini: number | null
     nb_defauts: number | null; bonification_ml: number | null
+    observations: string | null; observation_sst: string | null; second_choix: number | null
   }>(
     `SELECT IDstock_fini, numero, lot, metrage, poids, IDmagasin, IDligne_expedition, IDetat_stock_fini,
-            nb_defauts, bonification_ml
+            nb_defauts, bonification_ml, observations, observation_sst, second_choix
      FROM stock_fini WHERE IDligne_commande_client = ${ligneId}`,
   )
   const mesures = await getRollMesures(rollRows.map((r) => Number(r.IDstock_fini)))
+  // The knitter's notes are read from the écru, never copied (#1424).
+  const notesTricoteur = await notesTricoteurParFini(rollRows.map((r) => Number(r.IDstock_fini)))
   // The lot's laize utile (#1448), by the roll's sst line + lot like « Pièces
   // du lot »: Malterre's measure, else the dyer's.
   const laizes = new Map<number, number>()
@@ -323,6 +333,11 @@ async function loadLine(ligneId: number, res: Response): Promise<LineContext | n
         metrage: Number(r.metrage) || 0, poids: Number(r.poids) || 0,
         nb_defauts: Number(r.nb_defauts) || 0, bonification_ml: Number(r.bonification_ml) || 0,
       }, mesures.get(Number(r.IDstock_fini)), laizes.get(Number(r.IDstock_fini)) ?? 0),
+      observations: r.observations ?? null,
+      observation_sst: r.observation_sst ?? null,
+      observations_tricoteur: notesTricoteur.get(Number(r.IDstock_fini))?.observations_tricoteur ?? null,
+      defauts_tricoteur: notesTricoteur.get(Number(r.IDstock_fini))?.defauts_tricoteur ?? null,
+      second_choix: Number(r.second_choix) || 0,
     }))
     .sort((a, b) => a.numero.localeCompare(b.numero, 'fr', { numeric: true }))
 

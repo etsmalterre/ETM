@@ -10,6 +10,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AlertCircle, Check, Loader2, Pencil, Truck } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
+import { RollDefautsIcon, RollObservationsIcon, defautsFini, observationsFini } from '@/components/stock/RollNoteIcons'
 import { PopoverSelect } from '@/components/ui/popover-select'
 import { apiFetch } from '@/lib/api'
 import { fmtNum } from '@/lib/format'
@@ -38,6 +39,12 @@ export interface MesureRoll {
   /** Its lot in Suivi lots, 0 when none. */
   idsuivilot: number
   mesures: MesuresEtiquette
+  /** The raw notes, by author: the tare is checked against them. */
+  observations?: string | null
+  observation_sst?: string | null
+  observations_tricoteur?: string | null
+  defauts_tricoteur?: string | null
+  second_choix?: number
 }
 export interface CodeSp {
   IDcode_sp: number
@@ -319,6 +326,7 @@ export function MesuresTable({ rolls, selection }: {
               <SelectBox checked={selection.allSelected} title={selection.allSelected ? 'Tout décocher' : 'Tout cocher'} onClick={selection.toggleAll} />
             </th>
             <th className="px-2 py-2 text-left font-semibold">Pièce</th>
+            <th className="w-14" />
             <th className={th} title="Métrage du rouleau (BL de l'ennoblisseur)">Brut <span className="normal-case font-normal">(m)</span></th>
             <th className={th} title="Nombre de défauts, lus sur le BL de l'ennoblisseur (corrigeables à la réception)">Tare</th>
             <th className={th} title="10 cm par défaut ou coupe, la longueur d'un défaut long (charte France Tissu Maille)">Bonif. <span className="normal-case font-normal">(m)</span></th>
@@ -342,6 +350,13 @@ export function MesuresTable({ rolls, selection }: {
                   <span className="font-medium tabular-nums">{r.numero}</span>
                   {r.expedie && <span title="Expédié"><Truck className="inline h-3 w-3 ml-1.5 text-muted-foreground" /></span>}
                   <div className="text-[10px] text-muted-foreground">{r.lot || '—'}{m.matel && <span title="Mesuré à la main par l'ennoblisseur (tableau de métrage)"> · mesures ennoblisseur</span>}</div>
+                </td>
+                {/* The raw notes behind the tare, as hover icons (RollTable's). */}
+                <td className="px-1 py-1">
+                  <div className="flex items-center justify-end gap-1">
+                    <RollObservationsIcon sources={observationsFini(r)} />
+                    <RollDefautsIcon secondChoix={Number(r.second_choix) > 0} sources={defautsFini(r)} />
+                  </div>
                 </td>
                 <td className="px-1.5 py-1 text-right tabular-nums">{num(m.brut, 1)}</td>
                 <td className="px-1.5 py-1 text-right tabular-nums">{m.tare}</td>
