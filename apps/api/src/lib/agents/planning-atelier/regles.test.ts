@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { addDays } from '../../planning-bonnetier.js'
-import { ecarts, equipeDe, equipesDeLaSemaine, faitsDuRoulement, regimeDe, reproches, roulement, estDimanche, historiqueTexte, semaineIso, validerReponse, type Creneau } from './regles.js'
+import { changesSansRaison, fusionAjustement, premierJourAjustable, prenomsNommes, retirerArrets, ecarts, equipeDe, equipesDeLaSemaine, faitsDuRoulement, regimeDe, reproches, roulement, estDimanche, historiqueTexte, semaineIso, validerReponse, type Creneau } from './regles.js'
 
 const B = [
   { id: 22, prenom: 'Anaïs', nom: 'Lagache' },
@@ -285,5 +285,70 @@ describe('regimeDe', () => {
       c(1, '2026-11-16', '14:00', '20:00'), c(1, '2026-11-17', '13:00', '20:00'), c(1, '2026-11-18', '13:00', '20:00'),
       c(2, '2026-11-16', '05:00', '12:00'),
     ])).toBe('2 équipes (Matin, Après-midi), journées de 7 h')
+  })
+})
+
+// ── LIVA #1444 : arrêts RH et « Ajuster le planning » ──
+
+const Q = [
+  { id: 22, prenom: 'Anaïs', nom: 'L' },
+  { id: 24, prenom: 'Angélique', nom: 'L' },
+  { id: 30, prenom: 'Marie', nom: 'D' },
+  { id: 31, prenom: 'Daunovan', nom: 'D' },
+]
+const LUN_VEN = ['2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19', '2026-11-20']
+const sem = (id: number, debut: string, fin: string): Creneau[] => LUN_VEN.map((date) => ({ IDbonnetier: id, date, debut, fin }))
+// Matin : Anaïs + Angélique ; après-midi : Marie + Daunovan.
+const ACTUEL = [...sem(22, '05:00', '12:00'), ...sem(24, '06:00', '13:00'), ...sem(30, '13:00', '20:00'), ...sem(31, '14:00', '21:00')]
+
+describe('retirerArrets', () => {
+  it('drops the days of an arrêt, both ends included, and says it', () => {
+    const r = retirerArrets(ACTUEL, [{ IDbonnetier: 30, du: '2026-11-17', au: '2026-11-19' }], Q)
+    expect(r.creneaux.filter((c) => c.IDbonnetier === 30).map((c) => c.date)).toEqual(['2026-11-16', '2026-11-20'])
+    expect(r.creneaux).toHaveLength(ACTUEL.length - 3)
+    expect(r.retires).toEqual(['Marie est en arrêt de travail : rien de planifié mar. 17/11, mer. 18/11, jeu. 19/11.'])
+  })
+})
+
+describe('premierJourAjustable', () => {
+  it('is tomorrow inside the week, the Sunday before it, null after it', () => {
+    expect(premierJourAjustable(DIM, '2026-11-17')).toBe('2026-11-18')
+    expect(premierJourAjustable(DIM, '2026-11-10')).toBe(DIM)
+    expect(premierJourAjustable(DIM, '2026-11-20')).toBe('2026-11-21')
+    expect(premierJourAjustable(DIM, '2026-11-21')).toBeNull()
+  })
+})
+
+describe('fusionAjustement', () => {
+  it('keeps the days before the first adjustable one, whatever the proposal says', () => {
+    const propose = sem(22, '13:00', '20:00')
+    const f = fusionAjustement(ACTUEL.filter((c) => c.IDbonnetier === 22), propose, '2026-11-18')
+    expect(f.map((c) => `${c.date} ${c.debut}`)).toEqual(['2026-11-16 05:00', '2026-11-17 05:00', '2026-11-18 13:00', '2026-11-19 13:00', '2026-11-20 13:00'])
+  })
+})
+
+describe('prenomsNommes', () => {
+  it('finds a prénom without its accent or case, as a whole word', () => {
+    expect(prenomsNommes('mettre anais de 13h à 20h toute la semaine', Q)).toEqual(['Anaïs'])
+    expect(prenomsNommes('Mariette en congés', Q)).toEqual([])
+  })
+})
+
+describe('changesSansRaison', () => {
+  const anaisApresMidi = ACTUEL.map((c) => (c.IDbonnetier === 22 ? { ...c, debut: '13:00', fin: '20:00' } : c))
+  it('accepts a change of the bonnetier Isa named', () => {
+    expect(changesSansRaison(ACTUEL, anaisApresMidi, Q, { instructions: 'Anaïs de 13h à 20h', concernes: [] })).toEqual([])
+  })
+  it('flags someone nobody named', () => {
+    const aussi = anaisApresMidi.map((c) => (c.IDbonnetier === 31 ? { ...c, debut: '05:00', fin: '12:00' } : c))
+    expect(changesSansRaison(ACTUEL, aussi, Q, { instructions: 'Anaïs de 13h à 20h', concernes: [] })).toEqual(['Daunovan'])
+  })
+  it('lets the team-mate of one in arrêt move', () => {
+    const sansMarie = ACTUEL.filter((c) => c.IDbonnetier !== 30).map((c) => (c.IDbonnetier === 31 ? { ...c, debut: '13:00', fin: '21:00' } : c))
+    expect(changesSansRaison(ACTUEL, sansMarie, Q, { instructions: '', concernes: ['Marie'] })).toEqual([])
+  })
+  it('checks nothing when the instructions name nobody (they speak for the week)', () => {
+    const tous = ACTUEL.map((c) => ({ ...c, fin: c.debut === '05:00' ? '13:00' : c.fin }))
+    expect(changesSansRaison(ACTUEL, tous, Q, { instructions: 'on passe en 8 h', concernes: [] })).toEqual([])
   })
 })

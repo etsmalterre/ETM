@@ -98,6 +98,11 @@ export async function insertEntry(bonnetierId: number, date: string, debut: stri
   )
 }
 
+/** Remove one worked day by its id. */
+export async function deleteEntry(id: number): Promise<void> {
+  await query(`DELETE FROM planning_bonnetier WHERE IDplanning_bonnetier = ${Math.trunc(id)}`)
+}
+
 // ── Desiderata ───────────────────────────────────────────
 
 export interface DesiderataRow {

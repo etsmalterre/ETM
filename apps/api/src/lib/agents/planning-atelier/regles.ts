@@ -533,3 +533,100 @@ export function ecarts(propose: readonly Creneau[], actuel: readonly Creneau[], 
   }
   return lignes
 }
+
+// ── Arrêts de travail (RH) ───────────────────────────────
+
+/** A bonnetier's arrêt over the week, from his linked RH fiche: the dates
+ *  only, never its nature (lib/rh-arrets.ts). Both days included. */
+export interface ArretPlanning {
+  IDbonnetier: number
+  du: string // YYYY-MM-DD
+  au: string // YYYY-MM-DD
+}
+
+/** Tricobot never plans a bonnetier on a day of his arrêt: whatever the model
+ *  answered for it is dropped here, and said once per bonnetier. */
+export function retirerArrets(
+  creneaux: readonly Creneau[],
+  arrets: readonly ArretPlanning[],
+  bonnetiers: readonly BonnetierPlanning[],
+): { creneaux: Creneau[]; retires: string[] } {
+  const noms = new Map(bonnetiers.map((b) => [b.id, b.prenom]))
+  const enArret = (c: Creneau) => arrets.some((a) => a.IDbonnetier === c.IDbonnetier && a.du <= c.date && c.date <= a.au)
+  const gardes = creneaux.filter((c) => !enArret(c))
+  const parQui = new Map<number, string[]>()
+  for (const c of creneaux.filter(enArret)) parQui.set(c.IDbonnetier, [...(parQui.get(c.IDbonnetier) ?? []), jourCourt(c.date)])
+  const retires = [...parQui].map(([id, jours]) => `${noms.get(id) ?? `#${id}`} est en arrêt de travail : rien de planifié ${jours.join(', ')}.`)
+  return { creneaux: gardes, retires }
+}
+
+/** « Marie : en arrêt de travail du lun. 07/12 au ven. 18/12 », for the model. */
+export function arretsTexte(arrets: readonly ArretPlanning[], bonnetiers: readonly BonnetierPlanning[]): string[] {
+  const noms = new Map(bonnetiers.map((b) => [b.id, b.prenom]))
+  return arrets
+    .filter((a) => noms.has(a.IDbonnetier))
+    .map((a) => `${noms.get(a.IDbonnetier)} : en arrêt de travail ${a.du === a.au ? `le ${jourCourt(a.du)}` : `du ${jourCourt(a.du)} au ${jourCourt(a.au)}`} : à ne pas planifier ces jours-là.`)
+}
+
+// ── « Ajuster le planning » ──────────────────────────────
+
+/** The week as it stands, one line per bonnetier, for the model to adjust. */
+export function semaineTexte(creneaux: readonly Creneau[], bonnetiers: readonly BonnetierPlanning[]): string[] {
+  return bonnetiers.map((b) => {
+    const siens = creneaux.filter((c) => c.IDbonnetier === b.id).sort((x, y) => x.date.localeCompare(y.date))
+    return `${b.prenom} : ${siens.length ? siens.map((c) => `${jourCourt(c.date)} ${c.debut}-${c.fin}`).join(', ') : 'aucun créneau'}`
+  })
+}
+
+/** The first day an adjustment may change: tomorrow (today's shifts have
+ *  started or are about to), never before the week's Sunday. Past the
+ *  Saturday = nothing left to adjust. */
+export function premierJourAjustable(dimanche: string, aujourdhui: string): string | null {
+  const demain = addDays(aujourdhui, 1)
+  const premier = demain > dimanche ? demain : dimanche
+  return premier <= addDays(dimanche, 6) ? premier : null
+}
+
+/** The week once adjusted: the grid rows' days before `premier` stay as they
+ *  are, from `premier` on the proposal replaces them. */
+export function fusionAjustement(
+  actuel: readonly Creneau[],
+  propose: readonly Creneau[],
+  premier: string,
+): Creneau[] {
+  return [...actuel.filter((c) => c.date < premier), ...propose.filter((c) => c.date >= premier)].sort(
+    (a, b) => a.IDbonnetier - b.IDbonnetier || a.date.localeCompare(b.date),
+  )
+}
+
+const plie = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+
+/** The prénoms an instruction names (accents and case ignored, whole words). */
+export function prenomsNommes(instructions: string, bonnetiers: readonly BonnetierPlanning[]): string[] {
+  const t = plie(instructions)
+  return bonnetiers.filter((b) => new RegExp(`(^|[^a-z])${plie(b.prenom).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z]|$)`).test(t)).map((b) => b.prenom)
+}
+
+/** Who an adjustment changed without a reason to: not named by Isa's
+ *  instructions, no arrêt nor desiderata this week, and not the team-mate of
+ *  one who has (a pair is rearranged when one of the two is away). Empty when
+ *  the instructions name nobody: they speak for the whole week (« on passe en
+ *  8 h »), anyone may move. */
+export function changesSansRaison(
+  avant: readonly Creneau[],
+  apres: readonly Creneau[],
+  bonnetiers: readonly BonnetierPlanning[],
+  p: { instructions: string; concernes: readonly string[] },
+): string[] {
+  const nommes = prenomsNommes(p.instructions, bonnetiers)
+  if (p.instructions.trim() && nommes.length === 0) return []
+  const raisons = new Set([...nommes, ...p.concernes])
+  for (const g of equipesDeLaSemaine(avant, bonnetiers)) {
+    const prenoms = g.membres.map((m) => m.prenom)
+    if (prenoms.some((x) => nommes.includes(x) || p.concernes.includes(x))) prenoms.forEach((x) => raisons.add(x))
+  }
+  const changes = new Set(
+    ecarts(avant, apres, bonnetiers).map((l) => bonnetiers.find((b) => l.startsWith(`${b.prenom} `))?.prenom).filter((x): x is string => !!x),
+  )
+  return [...changes].filter((x) => !raisons.has(x)).sort(parNom)
+}

@@ -809,6 +809,19 @@ export async function listerArrets(idemploye: number): Promise<ArretRh[]> {
   }))
 }
 
+/** The arrêts touching [du, au] of every fiche linked to a bonnetier: the
+ *  bonnetier and the dates, nothing else (Tricobot's planning reads them,
+ *  never the nature nor the note). Dates YYYY-MM-DD, both included. */
+export async function arretsDesBonnetiers(du: string, au: string): Promise<Array<{ IDbonnetier: number; du: string; au: string }>> {
+  const s = await conn()
+  const rows = await s<{ idbonnetier: number; du: string; au: string }[]>`
+    SELECT e.idbonnetier, to_char(a.date_debut, 'YYYY-MM-DD') AS du, to_char(a.date_fin, 'YYYY-MM-DD') AS au
+    FROM arret a JOIN employe e ON e.id = a.idemploye
+    WHERE e.idbonnetier IS NOT NULL AND a.date_debut <= ${au}::text::date AND a.date_fin >= ${du}::text::date
+    ORDER BY a.date_debut`
+  return rows.map((r) => ({ IDbonnetier: r.idbonnetier, du: r.du, au: r.au }))
+}
+
 export async function compterArrets(idemploye: number): Promise<number> {
   const s = await conn()
   const [row] = await s<{ n: string }[]>`SELECT count(*) AS n FROM arret WHERE idemploye = ${idemploye}`

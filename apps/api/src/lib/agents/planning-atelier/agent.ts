@@ -17,7 +17,9 @@
 // before anything is written, and a grid proposed without instruction that
 // leaves the rotation goes back to it once (`reproches`).
 
-import { addDays, dernierJourDesiderata, insertEntry, selectDesiderata, selectEntries } from '../../planning-bonnetier.js'
+import { addDays, deleteEntry, dernierJourDesiderata, insertEntry, selectDesiderata, selectEntries } from '../../planning-bonnetier.js'
+import { aujourdhuiParis } from '../../rh-depart.js'
+import { arretsDesBonnetiers, rhConfigure } from '../../rh-store.js'
 
 /** « absent le 17/11 de 07:30 à 10:00 », or « absent du 30/11 07:30 au 04/12 18:00 ». */
 function absenceTexte(debut: string, fin: string): string {
@@ -33,8 +35,14 @@ import { ajouterRun, lireEtat, lireRun, lireRuns, nouvelIdRun, versionActive, ty
 import { noteCourteDe } from '../notes-courtes.js'
 import { sousVerrou } from '../verrous.js'
 import {
+  arretsTexte,
+  changesSansRaison,
   derniereSemaineTravaillee,
   ecarts,
+  fusionAjustement,
+  premierJourAjustable,
+  retirerArrets,
+  semaineTexte,
   historiqueTexte,
   jourCourt,
   PLANNING_SCHEMA,
@@ -43,6 +51,7 @@ import {
   roulement,
   semaineIso,
   validerReponse,
+  type ArretPlanning,
   type BonnetierPlanning,
   type Creneau,
 } from './regles.js'
@@ -136,12 +145,18 @@ export interface ResultatPlanning {
   rejets: string[]
   /** What its first grid was sent back for (since V3; absent on older runs). */
   relances?: string[]
+  /** The arrêts de travail of the week read from RH (since LIVA #1444). */
+  arrets?: Array<{ prenom: string; du: string; au: string }>
+  /** « Ajuster le planning » (LIVA #1444): the week had créneaux, Tricobot
+   *  changed only what had to change, from `premier` on. `de` = the run that
+   *  wrote the week before, `changements` = what this one changed. */
+  ajustement?: { de: string | null; premier: string; changements: string[] }
 }
 
 export const resultatPlanning = (run: AgentRun) => run.resultat as unknown as ResultatPlanning
 
 /** The grid's rows: active bonnetiers, régleurs excluded (same as the screen). */
-async function lignesDeLaGrille(): Promise<BonnetierPlanning[]> {
+export async function lignesDeLaGrille(): Promise<BonnetierPlanning[]> {
   return (await selectBonnetiers())
     .filter((b) => b.archive === 0 && b.regleur === 0)
     .sort((a, b) => a.prenom.localeCompare(b.prenom, 'fr'))
@@ -154,7 +169,9 @@ function messageUtilisateur(p: {
   historique: string
   roulement: string[]
   desiderata: ResultatPlanning['desiderata']
+  arrets: string[]
   instructions: string
+  ajustement?: { semaine: string[]; premier: string }
 }): string {
   const jours = Array.from({ length: 7 }, (_, i) => `${i} = ${jourCourt(addDays(p.dimanche, i))}`).join(', ')
   return [
@@ -172,8 +189,20 @@ function messageUtilisateur(p: {
     'Desiderata de la semaine :',
     ...(p.desiderata.length ? p.desiderata.map((d) => `- ${jourCourt(d.date)} ${d.prenom} : ${d.description}`) : ['(aucun)']),
     '',
-    'Consignes d’Isabelle pour cette semaine :',
-    p.instructions.trim() || '(aucune : continue comme avant)',
+    'Arrêts de travail de la semaine (enregistrés dans RH ; tu n’en connais pas la nature : écris seulement « en arrêt », jamais « maladie » ni une autre cause) :',
+    ...(p.arrets.length ? p.arrets.map((a) => `- ${a}`) : ['(aucun)']),
+    '',
+    ...(p.ajustement
+      ? [
+          'Planning actuel de la semaine (déjà fait, à AJUSTER) :',
+          ...p.ajustement.semaine.map((l) => `- ${l}`),
+          '',
+          `Isabelle te demande d’ajuster ce planning, pas d’en refaire un : garde chaque créneau tel qu’il est, sauf ce que ses consignes, les arrêts de travail et les desiderata obligent à changer. Ne recompose pas les binômes et ne fais pas tourner les équipes : le roulement de cette semaine est déjà décidé.${p.ajustement.premier > p.dimanche ? ` Les jours avant ${jourCourt(p.ajustement.premier)} sont passés : recopie-les tels quels, ils ne seront pas modifiés.` : ''} Réponds avec la semaine complète dans « creneaux » (tous les créneaux, aussi ceux que tu ne changes pas). Dans « explication », dis ce que tu as changé et pourquoi.`,
+          '',
+          'Consignes d’Isabelle pour ajuster la semaine :',
+          p.instructions.trim() || '(aucune : tiens compte seulement des arrêts de travail et des desiderata)',
+        ]
+      : ['Consignes d’Isabelle pour cette semaine :', p.instructions.trim() || '(aucune : continue comme avant)']),
   ].join('\n')
 }
 
@@ -192,15 +221,51 @@ export async function proposer(p: {
   instructions: string
   version: { model: string; prompt: string }
   compte: { usd: number }
+  /** The week's arrêts de travail (RH): never planned, whatever the model says. */
+  arrets?: readonly ArretPlanning[]
+  /** « Ajuster le planning »: the week as it stands, changed from `premier` on. */
+  ajustement?: { actuel: readonly Creneau[]; premier: string }
 }): Promise<ReturnType<typeof validerReponse> & { relances: string[] }> {
+  const arrets = p.arrets ?? []
   const debutHisto = addDays(p.dimanche, -7 * SEMAINES_HISTORIQUE)
   const dimanches = Array.from({ length: SEMAINES_HISTORIQUE }, (_, i) => addDays(debutHisto, 7 * i))
   const faits = roulement(p.histo, p.bonnetiers, dimanches)
-  const user = messageUtilisateur({ dimanche: p.dimanche, bonnetiers: p.bonnetiers, historique: historiqueTexte(p.histo, p.bonnetiers, dimanches), roulement: faits.lignes, desiderata: p.desiderata, instructions: p.instructions })
+  const aj = p.ajustement
+  const user = messageUtilisateur({
+    dimanche: p.dimanche,
+    bonnetiers: p.bonnetiers,
+    historique: historiqueTexte(p.histo, p.bonnetiers, dimanches),
+    roulement: faits.lignes,
+    desiderata: p.desiderata,
+    arrets: arretsTexte(arrets, p.bonnetiers),
+    instructions: p.instructions,
+    ajustement: aj ? { semaine: semaineTexte(aj.actuel, p.bonnetiers), premier: aj.premier } : undefined,
+  })
   const appel = async (texte: string) => {
     const reponse = await chatJson({ model: p.version.model, system: p.version.prompt, user: texte, schemaName: 'planning_atelier', schema: PLANNING_SCHEMA })
     p.compte.usd += reponse.usd
-    return validerReponse(reponse.data, p.dimanche, p.bonnetiers)
+    const v = validerReponse(reponse.data, p.dimanche, p.bonnetiers)
+    // An adjustment never touches the days already gone.
+    if (aj) v.creneaux = fusionAjustement(aj.actuel, v.creneaux, aj.premier)
+    const r = retirerArrets(v.creneaux, arrets, p.bonnetiers)
+    return { ...v, creneaux: r.creneaux, rejets: [...v.rejets, ...r.retires] }
+  }
+  if (aj) {
+    // Adjusting: whoever moved must have a reason to (named by Isa, an arrêt,
+    // a desiderata, or the team-mate of one). Otherwise back once, then a
+    // point to check.
+    const noms = new Map(p.bonnetiers.map((b) => [b.id, b.prenom]))
+    const concernes = [...new Set([...p.desiderata.map((d) => d.prenom), ...arrets.map((a) => noms.get(a.IDbonnetier)).filter((x): x is string => !!x)])]
+    const sansRaison = (c: readonly Creneau[]) => changesSansRaison(aj.actuel, c, p.bonnetiers, { instructions: p.instructions, concernes })
+    let v = await appel(user)
+    let x = sansRaison(v.creneaux)
+    const relances = x.length ? [`changé sans raison : ${x.join(', ')}`] : []
+    if (x.length > 0) {
+      v = await appel(`${user}\n\nAttention : ta réponse précédente changeait aussi ${x.join(', ')}, alors que ni les consignes, ni un arrêt de travail, ni un desiderata ne l’imposent. Remets leurs créneaux comme dans le planning actuel, sauf si une consigne d’Isabelle s’applique vraiment à eux.`)
+      x = sansRaison(v.creneaux)
+      if (x.length) v.attention.unshift(`J’ai aussi changé ${x.join(', ')} sans que tes consignes les nomment : vérifie que c’est voulu.`)
+    }
+    return { ...v, relances }
   }
   const sansConsigne = !p.instructions.trim()
   const regimeAvant = regimeDe(derniereSemaineTravaillee(p.histo, dimanches))
@@ -220,10 +285,33 @@ export async function proposer(p: {
   return { ...v, relances }
 }
 
-/** Plan the grid week starting on `dimanche` and write it. Refuses a week
- *  that already has a créneau on a grid row (the button only shows on an
- *  empty week; Tricobot never overwrites Isa's work). */
-export function preparerSemaine(p: { dimanche: string; instructions: string; par: Auteur }): Promise<AgentRun> {
+/** The week's arrêts de travail read from RH, for the grid's bonnetiers.
+ *  RH out of reach never stops the planning: `erreur` says it, Isa checks. */
+export async function arretsDeLaSemaine(dimanche: string, bonnetiers: readonly BonnetierPlanning[]): Promise<{ arrets: ArretPlanning[]; erreur: boolean }> {
+  if (!rhConfigure()) return { arrets: [], erreur: false }
+  try {
+    const ids = new Set(bonnetiers.map((b) => b.id))
+    return { arrets: (await arretsDesBonnetiers(dimanche, addDays(dimanche, 6))).filter((a) => ids.has(a.IDbonnetier)), erreur: false }
+  } catch (err) {
+    console.warn('[planning-atelier] RH out of reach, planning without the arrêts:', err instanceof Error ? err.message : err)
+    return { arrets: [], erreur: true }
+  }
+}
+
+/** The arrêts as the screen shows them (prénom, dates). */
+export function arretsVus(arrets: readonly ArretPlanning[], bonnetiers: readonly BonnetierPlanning[]): NonNullable<ResultatPlanning['arrets']> {
+  const noms = new Map(bonnetiers.map((b) => [b.id, b.prenom]))
+  return arrets.filter((a) => noms.has(a.IDbonnetier)).map((a) => ({ prenom: noms.get(a.IDbonnetier)!, du: a.du, au: a.au }))
+}
+
+/** Plan the grid week starting on `dimanche` and write it.
+ *  - « Faire le planning »: refuses a week that already has a créneau on a
+ *    grid row (Tricobot never overwrites Isa's work by surprise).
+ *  - `ajuster` (« Ajuster le planning », LIVA #1444): the week must have
+ *    créneaux; Tricobot starts from the week as it stands and changes only
+ *    what the instructions, the arrêts and the desiderata require, from
+ *    tomorrow on. Nothing is written until the model has answered. */
+export function preparerSemaine(p: { dimanche: string; instructions: string; par: Auteur; ajuster?: boolean }): Promise<AgentRun> {
   return sousVerrou(PLANNING_ATELIER_SLUG, async () => {
     const state = await lireEtat(PLANNING_ATELIER_SLUG, PLANNING_ATELIER_VERSION_INITIALE)
     if (state.mode === 'off') {
@@ -233,9 +321,18 @@ export function preparerSemaine(p: { dimanche: string; instructions: string; par
     if (bonnetiers.length === 0) throw new PlanningRefus('aucun_bonnetier', 'Aucun bonnetier actif à planifier.')
     const ids = new Set(bonnetiers.map((b) => b.id))
     const fin = addDays(p.dimanche, 6)
-    if ((await selectEntries(p.dimanche, fin)).some((e) => ids.has(e.IDbonnetier))) {
-      throw new PlanningRefus('semaine_deja_planifiee', 'Cette semaine a déjà des créneaux : Tricobot ne prépare qu’une semaine vide.')
+    const existants = (await selectEntries(p.dimanche, fin)).filter((e) => ids.has(e.IDbonnetier))
+    let premier: string | null = null
+    if (!p.ajuster && existants.length > 0) {
+      throw new PlanningRefus('semaine_deja_planifiee', 'Cette semaine a déjà des créneaux : utilisez « Ajuster le planning ».')
     }
+    if (p.ajuster) {
+      if (existants.length === 0) throw new PlanningRefus('semaine_vide', 'Cette semaine est vide : utilisez « Faire le planning ».')
+      premier = premierJourAjustable(p.dimanche, aujourdhuiParis())
+      if (!premier) throw new PlanningRefus('semaine_passee', 'Cette semaine est passée : il n’y a plus rien à ajuster.')
+    }
+    const actuel: Creneau[] = existants.map((e) => ({ IDbonnetier: e.IDbonnetier, date: e.date, debut: e.debut, fin: e.fin }))
+    const precedent = p.ajuster ? await runDeLaSemaine(p.dimanche) : null
 
     const debutHisto = addDays(p.dimanche, -7 * SEMAINES_HISTORIQUE)
     const [histo, tousDesiderata] = await Promise.all([selectEntries(debutHisto, addDays(p.dimanche, -1)), selectDesiderata()])
@@ -246,6 +343,8 @@ export function preparerSemaine(p: { dimanche: string; instructions: string; par
       .filter((d) => d.date <= fin && dernierJourDesiderata(d) >= p.dimanche && prenoms.has(d.IDbonnetier))
       .sort((a, b) => a.date.localeCompare(b.date))
       .map((d) => ({ date: d.date, prenom: prenoms.get(d.IDbonnetier)!, description: d.debut && d.fin ? `${absenceTexte(d.debut, d.fin)} — ${d.description}` : d.description }))
+
+    const rh = await arretsDeLaSemaine(p.dimanche, bonnetiers)
 
     const version = versionActive(state)
     const base: Omit<AgentRun, 'statut' | 'resultat' | 'resume' | 'coutUsd' | 'dureeMs'> = {
@@ -271,12 +370,24 @@ export function preparerSemaine(p: { dimanche: string; instructions: string; par
       explication: '',
       attention: [],
       rejets: [],
+      arrets: arretsVus(rh.arrets, bonnetiers),
+      ...(premier ? { ajustement: { de: precedent?.id ?? null, premier, changements: [] } } : {}),
     }
     const t0 = Date.now()
     const compte = { usd: 0 }
     let v
     try {
-      v = await proposer({ dimanche: p.dimanche, bonnetiers, histo, desiderata, instructions: p.instructions, version, compte })
+      v = await proposer({
+        dimanche: p.dimanche,
+        bonnetiers,
+        histo,
+        desiderata,
+        instructions: p.instructions,
+        version,
+        compte,
+        arrets: rh.arrets,
+        ajustement: premier ? { actuel, premier } : undefined,
+      })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       await ajouterRun({ ...base, statut: 'erreur', resultat: { ...resultat }, resume: `S${numeroSemaine} : Mistral n’a pas répondu`, erreur: msg, coutUsd: compte.usd, dureeMs: Date.now() - t0 })
@@ -284,18 +395,43 @@ export function preparerSemaine(p: { dimanche: string; instructions: string; par
     }
 
     Object.assign(resultat, v)
-    if (v.creneaux.length === 0) {
+    if (rh.erreur) resultat.attention.unshift('Je n’ai pas pu lire les arrêts de travail dans RH : vérifie les absences.')
+    // An adjustment that leaves nothing from `premier` on, where the week had
+    // créneaux, is a broken answer, not a week off: nothing is removed.
+    const vide = premier
+      ? !v.creneaux.some((c) => c.date >= premier!) && actuel.some((c) => c.date >= premier!)
+      : v.creneaux.length === 0
+    if (vide) {
       const run: AgentRun = { ...base, statut: 'a_verifier', resultat: { ...resultat }, resume: `S${numeroSemaine} : aucun créneau utilisable`, coutUsd: compte.usd, dureeMs: Date.now() - t0 }
       await ajouterRun(run)
       throw new PlanningRefus('planning_vide', 'Tricobot n’a proposé aucun créneau utilisable. Précisez vos consignes et relancez.', 502)
     }
-    for (const c of v.creneaux) await insertEntry(c.IDbonnetier, c.date, c.debut, c.fin)
-    const nbBonnetiers = new Set(v.creneaux.map((c) => c.IDbonnetier)).size
+    let resume: string
+    if (premier) {
+      // Only what changed is written, and only from `premier` on.
+      const cle = (c: Creneau) => `${c.IDbonnetier}|${c.date}`
+      const nouveaux = new Map(v.creneaux.map((c) => [cle(c), c]))
+      for (const e of existants) {
+        if (e.date >= premier && !nouveaux.has(cle(e))) await deleteEntry(e.IDplanning_bonnetier)
+      }
+      const avant = new Map(actuel.map((c) => [cle(c), c]))
+      for (const c of v.creneaux) {
+        const a = avant.get(cle(c))
+        if (c.date >= premier && (!a || a.debut !== c.debut || a.fin !== c.fin)) await insertEntry(c.IDbonnetier, c.date, c.debut, c.fin)
+      }
+      const changements = ecarts(actuel, v.creneaux, bonnetiers)
+      resultat.ajustement = { de: precedent?.id ?? null, premier, changements }
+      resume = `S${numeroSemaine} : planning ajusté, ${changements.length ? `${changements.length} créneau${changements.length > 1 ? 'x' : ''} changé${changements.length > 1 ? 's' : ''}` : 'rien à changer'}`
+    } else {
+      for (const c of v.creneaux) await insertEntry(c.IDbonnetier, c.date, c.debut, c.fin)
+      const nbBonnetiers = new Set(v.creneaux.map((c) => c.IDbonnetier)).size
+      resume = `S${numeroSemaine} : ${v.creneaux.length} créneaux pour ${nbBonnetiers} bonnetier${nbBonnetiers > 1 ? 's' : ''}${v.rejets.length ? ` (${v.rejets.length} écarté${v.rejets.length > 1 ? 's' : ''})` : ''}`
+    }
     const run: AgentRun = {
       ...base,
       statut: 'ecrit',
       resultat: { ...resultat },
-      resume: `S${numeroSemaine} : ${v.creneaux.length} créneaux pour ${nbBonnetiers} bonnetier${nbBonnetiers > 1 ? 's' : ''}${v.rejets.length ? ` (${v.rejets.length} écarté${v.rejets.length > 1 ? 's' : ''})` : ''}`,
+      resume,
       coutUsd: compte.usd,
       dureeMs: Date.now() - t0,
     }

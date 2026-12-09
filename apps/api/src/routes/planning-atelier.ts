@@ -13,7 +13,10 @@ import { SondageEnCoursError } from '../lib/agents/verrous.js'
 import { equipesDeLaSemaine, estDimanche } from '../lib/agents/planning-atelier/regles.js'
 import {
   derniereInstruction,
+  arretsDeLaSemaine,
+  arretsVus,
   ecartsDuRun,
+  lignesDeLaGrille,
   PLANNING_ATELIER_SLUG,
   PLANNING_ATELIER_VERSION_INITIALE,
   PlanningRefus,
@@ -501,8 +504,10 @@ planningAtelierRouter.delete('/desiderata/:id', async (req: Request, res: Respon
 // planning may ask Tricobot for a week and validate it.
 //
 //   GET  /tricobot?semaine=YYYY-MM-DD   the week's Tricobot run (if any), its gaps so far,
-//                                       the agent's mode and the last instructions
-//   POST /tricobot                      { semaine, instructions } — plan an empty week
+//                                       the agent's mode, the last instructions and the
+//                                       week's arrêts de travail read from RH
+//   POST /tricobot                      { semaine, instructions, ajuster? } — plan an empty
+//                                       week, or adjust a planned one from tomorrow on (LIVA #1444)
 //   POST /tricobot/:runId/valider       { commentaire } — close the run (Isa's retour)
 
 async function accesAtelier(req: Request, res: Response): Promise<number | null> {
@@ -546,6 +551,9 @@ function vueRun(run: AgentRun, ecarts: string[]) {
       ? { note: run.evaluation.note, commentaire: run.evaluation.commentaire, par: run.evaluation.par.nom, le: run.evaluation.le }
       : null,
     ecarts,
+    arrets: r.arrets ?? [],
+    /** « Ajuster le planning »: what this run changed, from which day. */
+    ajustement: r.ajustement ? { premier: r.ajustement.premier, changements: r.ajustement.changements } : null,
   }
 }
 
@@ -557,14 +565,17 @@ planningAtelierRouter.get('/tricobot', async (req: Request, res: Response) => {
       res.status(400).json({ error: 'semaine must be a Sunday (YYYY-MM-DD)' })
       return
     }
-    const [state, run, instructions] = await Promise.all([
+    const [state, run, instructions, bonnetiers] = await Promise.all([
       lireEtat(PLANNING_ATELIER_SLUG, PLANNING_ATELIER_VERSION_INITIALE),
       runDeLaSemaine(semaine),
       derniereInstruction(),
+      lignesDeLaGrille(),
     ])
+    const rh = await arretsDeLaSemaine(semaine, bonnetiers)
     res.json({
       mode: state.mode,
       derniereInstruction: instructions,
+      arrets: arretsVus(rh.arrets, bonnetiers),
       run: run ? vueRun(run, await ecartsDuRun(run)) : null,
     })
   } catch (err) {
@@ -575,6 +586,7 @@ planningAtelierRouter.get('/tricobot', async (req: Request, res: Response) => {
 const tricobotBody = z.object({
   semaine: z.string().refine(estDimanche),
   instructions: z.string().max(2000),
+  ajuster: z.boolean().optional(),
 })
 
 planningAtelierRouter.post('/tricobot', async (req: Request, res: Response) => {
@@ -586,7 +598,7 @@ planningAtelierRouter.post('/tricobot', async (req: Request, res: Response) => {
     return
   }
   try {
-    const run = await preparerSemaine({ dimanche: parsed.data.semaine, instructions: parsed.data.instructions, par: await auteur(uid) })
+    const run = await preparerSemaine({ dimanche: parsed.data.semaine, instructions: parsed.data.instructions, ajuster: parsed.data.ajuster, par: await auteur(uid) })
     res.status(201).json(vueRun(run, []))
   } catch (err) {
     refus(res, 'POST', err)
