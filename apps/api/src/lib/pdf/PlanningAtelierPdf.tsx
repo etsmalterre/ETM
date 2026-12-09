@@ -23,6 +23,9 @@ export interface PlanningAtelierPdfData {
     nom: string
     /** 7 cells aligned with dayLabels; null = no shift that day */
     cells: Array<{ debut: string; fin: string } | null>
+    /** 7 flags: a day of an arrêt de travail recorded in RH, printed in an
+     *  empty cell as « Arrêt de travail » (never its nature, LIVA #1444). */
+    arrets?: boolean[]
   }>
   /** Optional free-text comment entered at print time */
   comment: string
@@ -145,6 +148,17 @@ const styles = StyleSheet.create({
     fontWeight: 700,
     color: colors.white,
   },
+  arretPill: {
+    alignSelf: 'stretch',
+    borderRadius: 3,
+    paddingVertical: 4,
+    alignItems: 'center',
+    backgroundColor: colors.bgMuted,
+  },
+  arretText: {
+    fontSize: sizes.fontSm,
+    color: colors.muted,
+  },
 
   // Bottom block pinned above the footer: optional comment card, then the
   // always-present production reserve mention. marginTop 'auto' pushes it to
@@ -248,6 +262,10 @@ export function PlanningAtelierPdf({ data }: { data: PlanningAtelierPdfData }) {
                     <Text style={styles.shiftText}>
                       {cell.debut} - {cell.fin}
                     </Text>
+                  </View>
+                ) : row.arrets?.[j] ? (
+                  <View style={styles.arretPill}>
+                    <Text style={styles.arretText}>Arrêt de travail</Text>
                   </View>
                 ) : null}
               </View>

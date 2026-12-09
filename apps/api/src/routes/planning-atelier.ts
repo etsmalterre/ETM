@@ -330,6 +330,11 @@ async function buildPlanningPdfData(
 
   const byCell = new Map<string, { debut: string; fin: string }>()
   for (const e of entries) byCell.set(`${e.IDbonnetier}|${e.date}`, { debut: e.debut, fin: e.fin })
+  // The arrêts de travail recorded in RH, as on the screen (dates only).
+  const { arrets } = await arretsDeLaSemaine(
+    from,
+    bonnetiers.map((b) => ({ id: b.IDbonnetier, prenom: b.prenom, nom: b.nom })),
+  )
 
   // The grid week starts on Sunday (legacy convention); its ISO week is the
   // one containing the following Monday.
@@ -345,6 +350,7 @@ async function buildPlanningPdfData(
     rows: bonnetiers.map((b) => ({
       nom: `${b.prenom} ${b.nom}`.trim(),
       cells: days.map((d) => byCell.get(`${b.IDbonnetier}|${d}`) ?? null),
+      arrets: days.map((d) => arrets.some((a) => a.IDbonnetier === b.IDbonnetier && a.du <= d && d <= a.au)),
     })),
     comment,
   }
