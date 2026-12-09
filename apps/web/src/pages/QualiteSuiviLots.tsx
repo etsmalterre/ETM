@@ -1172,7 +1172,7 @@ function LotList({
                 data-suivilot={row.IDsuivilot}
                 onClick={() => onSelect(row.IDsuivilot)}
                 className={cn(
-                  'p-3 border rounded-lg cursor-pointer transition-all bg-white',
+                  'p-3 border rounded-lg cursor-pointer transition-all bg-white scroll-mt-[9px]',
                   isSelected
                     ? (u?.selected ?? 'border-zinc-400 ring-1 ring-zinc-400')
                     : (u?.hover ?? 'border-border hover:border-zinc-400/60'),
