@@ -317,12 +317,12 @@ export function MesuresTable({ rolls, selection }: {
               <SelectBox checked={selection.allSelected} title={selection.allSelected ? 'Tout décocher' : 'Tout cocher'} onClick={selection.toggleAll} />
             </th>
             <th className="px-2 py-2 text-left font-semibold">Pièce</th>
-            <th className={th} title="Métrage du rouleau (BL de l'ennoblisseur)">Brut <span className="normal-case font-normal">(m)</span></th>
+            <th className={th} title="Métrage du rouleau (BL de l'ennoblisseur)">Métrage brut <span className="normal-case font-normal">(m)</span></th>
             <th className={th} title="Nombre de défauts, lus sur le BL de l'ennoblisseur (corrigeables à la réception)">Tare</th>
             <th className={th} title="10 cm par défaut ou coupe, la longueur d'un défaut long (charte France Tissu Maille)">Bonif. <span className="normal-case font-normal">(m)</span></th>
-            <th className={th} title="Brut moins la bonification">Net <span className="normal-case font-normal">(m)</span></th>
-            <th className={th} title="Poids × net ÷ brut">Poids <span className="normal-case font-normal">(kg)</span></th>
-            <th className={th} title="Laize utile du lot, mesurée dans Qualité › Suivi lots">Laize <span className="normal-case font-normal">(cm)</span></th>
+            <th className={th} title="Brut moins la bonification">Métrage net <span className="normal-case font-normal">(m)</span></th>
+            <th className={th} title="Poids × net ÷ brut">Poids net <span className="normal-case font-normal">(kg)</span></th>
+            <th className={th} title="Laize utile du lot, mesurée dans Qualité › Suivi lots">Laize utile <span className="normal-case font-normal">(cm)</span></th>
             <th className="w-14" />
           </tr>
         </thead>
