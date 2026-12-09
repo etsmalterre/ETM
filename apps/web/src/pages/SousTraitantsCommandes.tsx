@@ -3260,16 +3260,26 @@ function PiecesDrawer({
   })
 
   const editFiniMut = useMutation({
-    mutationFn: ({ stockFiniId, ...changes }: { stockFiniId: number } & FiniRollChanges) => apiFetch(
-      `/commandes-sous-traitant/${commandeId}/lignes/${ligne.IDligne_commande_sous_traitant}/pieces/fini/${stockFiniId}`,
-      {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(changes),
-      },
-    ),
-    onSuccess: (payload: PiecesPayload) => {
-      queryClient.setQueryData(queryKey, payload)
+    // The pencil saves the roll's fields (PATCH) then its « Ml non facturés »
+    // (their own route, journal and lock once invoiced), each only if changed.
+    mutationFn: async ({ stockFiniId, mlNf, ...changes }: { stockFiniId: number } & FiniRollChanges) => {
+      let payload: PiecesPayload | null = null
+      if (Object.keys(changes).length > 0) {
+        payload = await apiFetch<PiecesPayload>(
+          `/commandes-sous-traitant/${commandeId}/lignes/${ligne.IDligne_commande_sous_traitant}/pieces/fini/${stockFiniId}`,
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(changes),
+          },
+        )
+      }
+      if (mlNf) await saveMlNonFactures(stockFiniId, mlNf.ml, mlNf.motif, 'rouleau')
+      return payload
+    },
+    onSuccess: (payload: PiecesPayload | null, vars) => {
+      if (payload) queryClient.setQueryData(queryKey, payload)
+      if (vars.mlNf) queryClient.invalidateQueries({ queryKey })
       // « Corriger la réception » can change a roll's lot / poids / métrage.
       invalidateStockCaches(queryClient)
       onSuccess()
@@ -4764,6 +4774,11 @@ interface FiniRollChanges {
   lot?: string
   poids?: number
   metrage?: number
+  /** Défauts + bonification (LIVA #1449): both or neither. */
+  nb_defauts?: number
+  bonification_ml?: number
+  /** « Ml non facturés » + motif, saved through their own route. */
+  mlNf?: { ml: string; motif: string }
 }
 
 function EditFiniRollDialog({
@@ -4788,6 +4803,22 @@ function EditFiniRollDialog({
   const [poids, setPoids] = useState(Number(roll.poids) > 0 ? String(roll.poids) : '')
   const [metrage, setMetrage] = useState(Number(roll.metrage) > 0 ? String(roll.metrage) : '')
   const num = (v: string) => Number(v.replace(',', '.'))
+  // Défauts + bonification (LIVA #1449): empty = what the defect note reads
+  // (placeholder); a figure typed or read by Tricobot that differs from the
+  // note starts filled.
+  const nbAvant = Number(roll.nb_defauts) || 0
+  const bonifAvant = Number(roll.bonification_ml) || 0
+  const luAvant = lireDefauts(roll.observation_sst ?? '')
+  const saisiAvant = nbAvant !== luAvant.nbDefauts || Math.abs(bonifAvant - luAvant.bonificationMl) > 0.001
+  const [defauts, setDefauts] = useState(saisiAvant ? String(nbAvant) : '')
+  const [bonif, setBonif] = useState(saisiAvant ? String(bonifAvant).replace('.', ',') : '')
+  const bonifRow = { observation_sst: observationSst, defauts, bonif } as BatchReceptionRow
+  // « Ml non facturés »: the € button next to the métrage, as at the reception.
+  const canEditMlNf = useHasPermission(ML_NON_FACTURES_PERMISSION)
+  const nfAvant = Number(roll.ml_non_factures) || 0
+  const [mlNf, setMlNf] = useState(nfAvant > 0 ? String(nfAvant).replace('.', ',') : '')
+  const [mlNfMotif, setMlNfMotif] = useState(roll.ml_non_factures_motif ?? '')
+  const [mlNfOuvert, setMlNfOuvert] = useState(nfAvant > 0)
 
   const changes: FiniRollChanges = {}
   if ((observations ?? '') !== (roll.observations ?? '')) changes.observations = observations
@@ -4797,10 +4828,41 @@ function EditFiniRollDialog({
     if (poids.trim() && num(poids) !== Number(roll.poids)) changes.poids = num(poids)
     if (metrage.trim() && num(metrage) !== Number(roll.metrage)) changes.metrage = num(metrage)
   }
-  const invalide = (changes.lot !== undefined && !changes.lot)
+  {
+    const b = bonificationAffichee(bonifRow)
+    if (changes.observation_sst !== undefined || b.nb !== nbAvant || Math.abs(b.ml - bonifAvant) > 0.001) {
+      changes.nb_defauts = b.nb
+      changes.bonification_ml = b.ml
+    }
+  }
+  const metrageFinal = changes.metrage ?? (Number(roll.metrage) || 0)
+  const mlNfErreur = canEditMlNf ? erreurMlNonFactures(mlNf, mlNfMotif, metrageFinal) : null
+  if (canEditMlNf && (parseMlNonFactures(mlNf) !== nfAvant
+    || (nfAvant > 0 && mlNfMotif.trim() !== (roll.ml_non_factures_motif ?? '').trim()))) {
+    changes.mlNf = { ml: mlNf, motif: mlNfMotif }
+  }
+  const invalide = !!mlNfErreur || (changes.lot !== undefined && !changes.lot)
     || (changes.poids !== undefined && !(changes.poids >= 0))
     || (changes.metrage !== undefined && !(changes.metrage >= 0))
   const dirty = Object.keys(changes).length > 0
+  const mlNfRempli = parseMlNonFactures(mlNf) > 0
+  const mlNfBouton = canEditMlNf ? (
+    <button
+      type="button"
+      onClick={() => setMlNfOuvert((o) => !o || mlNfRempli)}
+      title={mlNfRempli ? 'Ml non facturés' : 'Ne pas facturer des Ml (le métrage reste le métrage réel)'}
+      className={cn(
+        'h-8 w-8 flex-shrink-0 rounded-md flex items-center justify-center transition-colors cursor-pointer border',
+        mlNfRempli
+          ? 'border-amber-300 bg-amber-50 text-amber-600 hover:bg-amber-100'
+          : mlNfOuvert
+            ? 'border-amber-300 bg-white text-amber-600'
+            : 'border-input bg-white text-muted-foreground hover:text-amber-600 hover:bg-amber-50',
+      )}
+    >
+      <BadgeEuro className="h-4 w-4" />
+    </button>
+  ) : null
   const inputClass = 'w-full h-8 px-2.5 text-sm rounded-md border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring'
 
   return (
@@ -4815,14 +4877,9 @@ function EditFiniRollDialog({
         <div className="mt-4 space-y-3">
           {corrigeable && (
             <div className="rounded-lg border border-border/60 bg-zinc-100/80 p-3 space-y-2">
-              <div>
-                <p className="text-xs font-semibold flex items-center gap-1.5">
-                  <Pencil className="h-3.5 w-3.5 text-accent" />Corriger la réception
-                </p>
-                <p className="text-[11px] text-muted-foreground mt-0.5">
-                  Une erreur de saisie à la réception. Une reprise porte sur le lot entier, dans Qualité › Suivi lots.
-                </p>
-              </div>
+              <p className="text-xs font-semibold flex items-center gap-1.5">
+                <Pencil className="h-3.5 w-3.5 text-accent" />Corriger la réception
+              </p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-muted-foreground">Lot</label>
@@ -4834,11 +4891,28 @@ function EditFiniRollDialog({
                 </div>
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-muted-foreground">Métrage (Ml)</label>
-                  <input value={metrage} onChange={(e) => setMetrage(e.target.value)} inputMode="decimal" className={cn(inputClass, 'text-right tabular-nums')} />
+                  <div className="flex items-center gap-1.5">
+                    <input value={metrage} onChange={(e) => setMetrage(e.target.value)} inputMode="decimal" className={cn(inputClass, 'text-right tabular-nums')} />
+                    {mlNfBouton}
+                  </div>
                 </div>
               </div>
             </div>
           )}
+          {!corrigeable && canEditMlNf && !mlNfOuvert && (
+            <div className="flex justify-end">{mlNfBouton}</div>
+          )}
+          {canEditMlNf ? mlNfOuvert && (
+            <div className="rounded-md border border-amber-300/60 bg-amber-50/50 px-2.5 py-2 space-y-1">
+              <label className="text-[11px] font-medium text-amber-800 flex items-center gap-1">
+                <BadgeEuro className="h-3.5 w-3.5" />
+                Ml non facturés : le métrage reste le métrage réel
+              </label>
+              <MlNonFacturesInputs compact ml={mlNf} motif={mlNfMotif} onMl={setMlNf} onMotif={setMlNfMotif} />
+            </div>
+          ) : nfAvant > 0 ? (
+            <MlNonFacturesMention ml={nfAvant} motif={roll.ml_non_factures_motif ?? ''} />
+          ) : null}
           <div className="space-y-1">
             <label className="text-xs font-medium text-blue-700 flex items-center gap-1.5">
               <MessageSquare className="h-3.5 w-3.5" />
@@ -4863,7 +4937,14 @@ function EditFiniRollDialog({
               rows={3}
               className="w-full rounded-md border border-red-300 bg-red-50/40 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-red-400 resize-y"
             />
+            <BonificationInputs row={bonifRow} onChange={(p) => {
+              if (p.defauts !== undefined) setDefauts(p.defauts)
+              if (p.bonif !== undefined) setBonif(p.bonif)
+            }} />
           </div>
+          {mlNfErreur && parseMlNonFactures(mlNf) > 0 && (
+            <p className="text-xs text-destructive">{mlNfErreur}</p>
+          )}
           {error && (
             <div className="flex items-start gap-2 text-sm text-destructive">
               <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" /><span>{error}</span>
