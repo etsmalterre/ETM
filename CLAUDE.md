@@ -172,6 +172,7 @@ One line per rule. **The full text of each rule, its incident, measurements, can
 - An invoiced avis is read-only except its delivery address (dedicated route); `adresse` 795 « À définir » never ships (409 `adresse_a_definir`).
 - ⚠️ "A roll is shipped" is TWO facts (`IDligne_expedition > 0` AND `IDetat_stock_fini = 4`): a return clears both; only a « Validé » roll goes on an avis (`isFiniExpediable`), from ONE place (`refusLieuExpedition()`).
 - ⚠️ A roll's `metrage` is its physical length — never lowered to bill less (`stock_fini.ml_non_factures`, `lib/ml-non-factures.ts`).
+- ⚠️ A roll's défauts + bonification (`nb_defauts` / `bonification_ml`, charte France Tissu Maille, #1449) are read at reception (Tricobot, else `lireDefauts`), never Ml non facturés; billed only for a client « Facturer le net de bonification » (`screen_notes.md` § 3).
 - ⚠️ A donation is the stock exit, never an avis; a donated piece never keeps `IDligne_commande_client` (`lib/donation-pieces.ts`).
 - Per-table polymorphism (`ged`, sst `IDreference` × 4 catalogs, fini `IDColoris` by `avec_teinture`, `defaut_qualite`, `envoi_email`): `hfsql_odbc.md`. ⚠️ A fini coloris LOOKUP branches on `avec_teinture`; every sst line carries a coloris (`refuseIfNoColoris()`).
 - ⚠️ `commande_sous_traitant.IDcommande_client` is NOT the client order served: go through the pieces. An écru on a dyer line is reserved only to a fini line of that line's ref + coloris (`lib/reservation-teinture.ts`).
