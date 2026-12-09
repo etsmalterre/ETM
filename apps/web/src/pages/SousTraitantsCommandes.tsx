@@ -5106,6 +5106,16 @@ function bonificationBody(row: BatchReceptionRow): Record<string, number> {
   return { nb_defauts: Number.isFinite(n) ? Math.max(0, Math.round(n)) : lu.nbDefauts, bonification_ml: Number.isFinite(ml) ? Math.max(0, ml) : lu.bonificationMl }
 }
 
+/** What the reception will record for a roll: the typed figures, else the
+ *  reading of the dyer's observation (same rule as the API). */
+function bonificationAffichee(row: BatchReceptionRow | undefined): { nb: number; ml: number } {
+  if (!row) return { nb: 0, ml: 0 }
+  const b = bonificationBody(row)
+  if (b.nb_defauts !== undefined) return { nb: b.nb_defauts, ml: b.bonification_ml }
+  const lu = lireDefauts(row.observation_sst)
+  return { nb: lu.nbDefauts, ml: lu.bonificationMl }
+}
+
 type BatchReceptionProps = {
   commandeId: number
   ligne: LigneCommande
@@ -5628,6 +5638,7 @@ function BatchReceptionDialog(props: BatchReceptionProps) {
   const completeCount = finiPreview.reduce((n, e) => n + (e.complete ? 1 : 0), 0)
   const allRowsComplete = finiCount > 0 && completeCount === finiCount
   const totalMetrage = finiPreview.reduce((s, e) => s + e.metrage, 0)
+  const totalBonification = Math.round(finiPreview.reduce((s, e) => s + bonificationAffichee(rows[e.ecruId]).ml, 0) * 100) / 100
   // « Ml non facturés »: same rule as the API (≤ the roll or piece métrage,
   // a motif when > 0). The first bad roll blocks submit.
   const mlNfErreur = (() => {
@@ -6204,11 +6215,18 @@ function BatchReceptionDialog(props: BatchReceptionProps) {
                         const row = rows[e.ecruId]
                         const defaut = row?.observation_sst.trim() ?? ''
                         const obs = row?.observations.trim() ?? ''
+                        const bonif = bonificationAffichee(row)
                         return (
                           <span className="flex flex-col gap-0.5 min-w-0">
                             {!!defaut && (
                               <span className="flex items-center gap-1 text-red-700 min-w-0" title={defaut}>
                                 <AlertTriangle className="h-3 w-3 flex-shrink-0" /><span className="truncate">{defaut}</span>
+                              </span>
+                            )}
+                            {/* Défauts + bonification (#1449): information, never red. */}
+                            {(bonif.nb > 0 || bonif.ml > 0) && (
+                              <span className="pl-4 text-[11px] text-muted-foreground tabular-nums" title="10 cm par défaut, la longueur d'un défaut long (charte France Tissu Maille)">
+                                {bonif.nb} défaut{bonif.nb > 1 ? 's' : ''} · bonif. {fmtNum(bonif.ml, 2)} Ml
                               </span>
                             )}
                             {!!obs && (
@@ -6667,6 +6685,9 @@ function BatchReceptionDialog(props: BatchReceptionProps) {
             <div className="flex flex-col items-start text-xs tabular-nums leading-tight">
               <span className="font-semibold">
                 Total : {fmtNum(totalMetrage, 1)} Ml
+                {totalBonification > 0 && (
+                  <span className="font-normal text-muted-foreground"> dont {fmtNum(totalBonification, 2)} Ml de bonification</span>
+                )}
               </span>
               <span className={cn(
                 'text-[11px]',
