@@ -69,7 +69,7 @@ const s = StyleSheet.create({
   topCol: { alignItems: 'center' },
   mid: { flexDirection: 'row' },
   band: { width: 26, backgroundColor: GOLD, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  bandLogo: { width: 24, height: 79.5 },
+  bandLogo: { width: 16, height: 53 },
   midBody: { flex: 1, paddingLeft: 8, paddingVertical: 3 },
   row: { flexDirection: 'row', alignItems: 'baseline' },
   coloris: { fontSize: 15, fontFamily: 'Helvetica-Bold', textAlign: 'center', marginTop: 2, lineHeight: 1.1 },
