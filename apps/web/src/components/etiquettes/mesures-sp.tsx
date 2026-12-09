@@ -67,15 +67,6 @@ export interface EtiquettesPayload {
   IDcode_sp: number
 }
 
-/** Same rule as the API's missingMesures(): what keeps a roll off the labels. */
-function rollProblems(m: MesuresEtiquette): string[] {
-  const out: string[] = []
-  if (!(m.brut > 0)) out.push('métrage')
-  if (!(Number(m.laizeCm) > 0)) out.push('laize')
-  if (!(m.poids > 0)) out.push('poids')
-  return out
-}
-
 // ── Draft + auto-save ──────────────────────────────────────
 
 /** The batch fields, hydrated once from a FRESH payload and saved 700 ms
@@ -333,13 +324,11 @@ export function MesuresTable({ rolls, selection }: {
             <th className={th} title="Poids × net ÷ brut">Poids <span className="normal-case font-normal">(kg)</span></th>
             <th className={th} title="Laize utile du lot, mesurée dans Qualité › Suivi lots">Laize <span className="normal-case font-normal">(cm)</span></th>
             <th className="w-14" />
-            <th className="w-7" />
           </tr>
         </thead>
         <tbody>
           {rolls.map((r) => {
             const m = r.mesures
-            const problems = rollProblems(m)
             const isSel = selection.selected.has(r.id)
             return (
               <tr key={r.id} className={cn('border-b border-border/40 last:border-b-0', isSel ? 'bg-accent/[0.06]' : '')}>
@@ -371,11 +360,6 @@ export function MesuresTable({ rolls, selection }: {
                     <RollObservationsIcon sources={observationsFini(r)} />
                     <RollDefautsIcon secondChoix={Number(r.second_choix) > 0} sources={defautsFini(r)} />
                   </div>
-                </td>
-                <td className="px-1 text-center">
-                  {problems.length === 0
-                    ? <span title="Étiquette prête"><Check className="h-4 w-4 text-green-600 inline" /></span>
-                    : <span title={`Manque : ${problems.join(', ')}`}><AlertCircle className="h-4 w-4 text-muted-foreground inline" /></span>}
                 </td>
               </tr>
             )
