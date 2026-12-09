@@ -13,7 +13,10 @@
 // and warehouse staff, not styled.
 
 import React from 'react'
-import { Document, Page, View, Text, StyleSheet } from '@react-pdf/renderer'
+import fs from 'fs'
+import path from 'path'
+import { fileURLToPath } from 'url'
+import { Document, Page, View, Text, Image, StyleSheet } from '@react-pdf/renderer'
 import { Code128Bars } from './Code128Bars.js'
 import type { SpLabelCodes } from '../gs1-barcode.js'
 
@@ -45,8 +48,13 @@ const PAD_Y = 14
 const LABEL_W = CELL_W - 2 * PAD_X
 export const LAYOUT = { PAGE_W, PAGE_H, CELL_W, CELL_H, LABEL_W }
 
-// The legacy's band was the brand gold behind the white script « Malterre ».
-const GOLD = '#F2B33D'
+// The band = the real logo (white script, the tricolour on the M), turned to
+// read upwards: assets/logo-malterre-vertical.png is logo-malterre.png cropped
+// and rotated; GOLD is its background so the band and the image are one.
+const GOLD = '#F2B33F'
+const LOGO_VERTICAL: Buffer = fs.readFileSync(
+  path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../assets/logo-malterre-vertical.png'),
+)
 const RULE = '#000000'
 
 const s = StyleSheet.create({
@@ -61,10 +69,7 @@ const s = StyleSheet.create({
   topCol: { alignItems: 'center' },
   mid: { flexDirection: 'row' },
   band: { width: 26, backgroundColor: GOLD, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  bandText: {
-    fontFamily: 'Helvetica-BoldOblique', fontSize: 13, color: '#FFFFFF',
-    width: 90, textAlign: 'center', transform: 'rotate(-90deg)',
-  },
+  bandLogo: { width: 24, height: 79.5 },
   midBody: { flex: 1, paddingLeft: 8, paddingVertical: 3 },
   row: { flexDirection: 'row', alignItems: 'baseline' },
   coloris: { fontSize: 15, fontFamily: 'Helvetica-Bold', textAlign: 'center', marginTop: 2, lineHeight: 1.1 },
@@ -95,7 +100,7 @@ function Label({ l }: { l: SpLabelData }) {
       {/* Gold band · article, EAN, bain, lot · coloris */}
       <View style={[s.mid, s.rule]}>
         <View style={s.band}>
-          <Text style={s.bandText}>Malterre</Text>
+          <Image src={LOGO_VERTICAL} style={s.bandLogo} />
         </View>
         <View style={s.midBody}>
           <View style={[s.row, { justifyContent: 'space-between' }]}>
@@ -157,9 +162,9 @@ function Label({ l }: { l: SpLabelData }) {
         <View style={[s.qtyCol, { alignItems: 'flex-end' }]}>
           <Text style={s.lab}>QUANTITE NETTE</Text>
           <Text style={[s.val, { marginTop: 2 }]}>{c.net6}</Text>
-          <Text style={[s.lab, { marginTop: 5 }]}>POIDS TOTAL</Text>
+          <Text style={[s.lab, { marginTop: 5 }]}>POIDS NET</Text>
           <View style={s.row}>
-            <Text style={[s.val, { marginRight: 8 }]}>{String(Math.round(l.poids))}</Text>
+            <Text style={[s.val, { marginRight: 8 }]}>{(Math.round(l.poids * 10) / 10).toFixed(1).replace('.', ',')}</Text>
             <Text style={s.lab}>Kg</Text>
           </View>
         </View>
