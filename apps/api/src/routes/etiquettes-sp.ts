@@ -22,6 +22,7 @@ import { z } from 'zod'
 import React from 'react'
 import { renderToBuffer, type DocumentProps } from '@react-pdf/renderer'
 import { query, fixEncoding } from '../lib/hfsql-auto.js'
+import { mpsPg } from '../lib/mps-pg.js'
 import { sqlText } from '../lib/clients-common.js'
 import { userHasPermission, userCanOpenScreen } from '../lib/permissions.js'
 import { isEffectiveAdmin } from '../lib/auth.js'
@@ -290,6 +291,19 @@ async function loadLine(ligneId: number, res: Response): Promise<LineContext | n
      FROM stock_fini WHERE IDligne_commande_client = ${ligneId}`,
   )
   const mesures = await getRollMesures(rollRows.map((r) => Number(r.IDstock_fini)))
+  // The lot's laize utile (#1448), by the roll's sst line + lot like « Pièces
+  // du lot »: Malterre's measure, else the dyer's.
+  const laizes = new Map<number, number>()
+  if (rollRows.length) {
+    const ls = await mpsPg()<{ id: number; laize: number }[]>`
+      SELECT DISTINCT ON (f.idstock_fini) f.idstock_fini AS id,
+             COALESCE(NULLIF(s.laizeutile_tirelle, 0), NULLIF(s.laizeutile_sst, 0), 0)::float8 AS laize
+        FROM stock_fini f
+        JOIN suivilot s ON s.idligne_commande_sous_traitant = f.idref_commande_source AND trim(s.lot::text) = trim(f.lot::text)
+       WHERE f.idstock_fini = ANY(${rollRows.map((r) => Number(r.IDstock_fini))})
+       ORDER BY f.idstock_fini, s.idsuivilot DESC`
+    for (const l of ls) laizes.set(Number(l.id), Number(l.laize) || 0)
+  }
   const rolls: LineRoll[] = rollRows
     .map((r) => ({
       id: Number(r.IDstock_fini),
@@ -304,7 +318,7 @@ async function loadLine(ligneId: number, res: Response): Promise<LineContext | n
       mesures: mesuresEtiquette({
         metrage: Number(r.metrage) || 0, poids: Number(r.poids) || 0,
         nb_defauts: Number(r.nb_defauts) || 0, bonification_ml: Number(r.bonification_ml) || 0,
-      }, mesures.get(Number(r.IDstock_fini))),
+      }, mesures.get(Number(r.IDstock_fini)), laizes.get(Number(r.IDstock_fini)) ?? 0),
     }))
     .sort((a, b) => a.numero.localeCompare(b.numero, 'fr', { numeric: true }))
 

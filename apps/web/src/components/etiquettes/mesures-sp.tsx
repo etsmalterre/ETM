@@ -1,8 +1,9 @@
 // The rolls of a Simone Pérèle order line's « Étiquettes » tab (LIVA #1200).
-// Since LIVA #1449 every figure but the laize comes from the roll itself
+// Since LIVA #1449 every figure comes from the roll itself
 // (apps/api/src/lib/etiquettes-sp.ts `mesuresEtiquette`): brut = its métrage,
-// tare = its defects, net = brut − its bonification, poids by rule of three.
-// Only the laize is typed, saved as you type.
+// tare = its defects, net = brut − its bonification, poids by rule of three,
+// laize = its lot's laize utile (#1448). The laize is typed here only for a
+// lot that has none, saved as you type.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AlertCircle, Check, Loader2, Truck } from 'lucide-react'
@@ -18,6 +19,8 @@ export interface MesuresEtiquette {
   tare: number
   bonificationMl: number
   laizeCm: number | null
+  /** The laize is the lot's laize utile (Suivi lots, #1448): not typed here. */
+  laizeLot: boolean
   poids: number
   /** MATEL measured the roll by hand (before #1449). */
   matel: boolean
@@ -317,7 +320,7 @@ export function MesuresTable({ rolls, drafts, setLaize, selection }: {
         <tbody>
           {rolls.map((r) => {
             const m = r.mesures
-            const laize = drafts[r.id] ?? ''
+            const laize = m.laizeLot ? toText(m.laizeCm) : drafts[r.id] ?? ''
             const problems = rollProblems(m, laize)
             const isSel = selection.selected.has(r.id)
             return (
@@ -336,9 +339,11 @@ export function MesuresTable({ rolls, drafts, setLaize, selection }: {
                 <td className="px-1.5 py-1 text-right tabular-nums font-medium">{num(m.net, 1)}</td>
                 <td className="px-1.5 py-1 text-right tabular-nums">{num(m.poids, 2)}</td>
                 <td className="px-1 py-1">
-                  <input value={laize} inputMode="decimal" title="Laize nette entre lisières encollées, en cm"
+                  {m.laizeLot ? (
+                    <div className="px-1.5 text-right tabular-nums" title="Laize utile du lot (Qualité › Suivi lots)">{fmtNum(Number(m.laizeCm), 1)}</div>
+                  ) : <input value={laize} inputMode="decimal" title="Laize nette entre lisières encollées, en cm"
                     onChange={(e) => setLaize(r.id, e.target.value)}
-                    className={cn(inputCls, laize.trim() !== '' && toNum(laize) === null && 'border-destructive')} />
+                    className={cn(inputCls, laize.trim() !== '' && toNum(laize) === null && 'border-destructive')} />}
                 </td>
                 <td className="px-1 text-center">
                   {problems.length === 0

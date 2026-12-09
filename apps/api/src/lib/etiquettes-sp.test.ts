@@ -37,15 +37,19 @@ describe('defaultCommandeClient', () => {
 describe('mesuresEtiquette (LIVA #1449)', () => {
   // 3546/11 of order 3946: 109,8 Ml on MATEL's BL, 11 défauts, 6 Ml de bonification.
   const roll = { metrage: 109.8, poids: 21.6, nb_defauts: 11, bonification_ml: 6 }
+  it('takes the lot laize utile (#1448) over a typed one', () => {
+    expect(mesuresEtiquette(roll, { brut: null, net: null, laizeCm: 160, tare: null, poids: null }, 151.5)).toMatchObject({ laizeCm: 151.5, laizeLot: true })
+    expect(mesuresEtiquette(roll, { brut: null, net: null, laizeCm: 160, tare: null, poids: null }, 0)).toMatchObject({ laizeCm: 160, laizeLot: false })
+  })
   it('fills the label from the roll: brut, tare, net, poids by rule of three', () => {
     expect(mesuresEtiquette(roll, { brut: null, net: null, laizeCm: 160, tare: null, poids: null })).toEqual({
-      brut: 109.8, net: 103.8, tare: 11, bonificationMl: 6, laizeCm: 160, poids: 20.42, matel: false,
+      brut: 109.8, net: 103.8, tare: 11, bonificationMl: 6, laizeCm: 160, laizeLot: false, poids: 20.42, matel: false,
     })
     expect(mesuresEtiquette(roll, null).laizeCm).toBeNull()
   })
   it('keeps MATEL figures on a roll it measured before (its métrage is already the net)', () => {
     const m = mesuresEtiquette({ ...roll, metrage: 104.2, nb_defauts: 0, bonification_ml: 0 }, { brut: 106.5, net: 104.2, laizeCm: 160, tare: 5, poids: 21.7 })
-    expect(m).toEqual({ brut: 106.5, net: 104.2, tare: 5, bonificationMl: 2.3, laizeCm: 160, poids: 21.7, matel: true })
+    expect(m).toEqual({ brut: 106.5, net: 104.2, tare: 5, bonificationMl: 2.3, laizeCm: 160, laizeLot: false, poids: 21.7, matel: true })
   })
 })
 

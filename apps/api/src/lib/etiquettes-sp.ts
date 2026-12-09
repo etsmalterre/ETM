@@ -189,6 +189,8 @@ export interface MesuresEtiquette {
   tare: number
   bonificationMl: number
   laizeCm: number | null
+  /** The laize is the lot's laize utile (#1448), not typed. */
+  laizeLot: boolean
   poids: number
   /** MATEL's hand measures (a roll measured before #1449). */
   matel: boolean
@@ -201,13 +203,17 @@ export interface MesuresEtiquette {
 export function mesuresEtiquette(
   roll: { metrage: number; poids: number; nb_defauts: number; bonification_ml: number },
   saisie: RollMesure | null | undefined,
+  /** The lot's laize utile, cm (LIVA #1448: Malterre's measure, else the
+   *  dyer's); 0 / absent = not measured, the typed laize then stands. */
+  laizeUtileLot = 0,
 ): MesuresEtiquette {
-  const laize = Number(saisie?.laizeCm) > 0 ? Number(saisie!.laizeCm) : null
+  const laizeLot = laizeUtileLot > 0
+  const laize = laizeLot ? r2(laizeUtileLot) : Number(saisie?.laizeCm) > 0 ? Number(saisie!.laizeCm) : null
   if (saisie && Number(saisie.brut) > 0 && Number(saisie.net) > 0) {
     const brut = r2(Number(saisie.brut))
     const net = r2(Number(saisie.net))
     return {
-      brut, net, tare: Number(saisie.tare) || 0, bonificationMl: r2(Math.max(brut - net, 0)), laizeCm: laize,
+      brut, net, tare: Number(saisie.tare) || 0, bonificationMl: r2(Math.max(brut - net, 0)), laizeCm: laize, laizeLot,
       poids: Number(saisie.poids) > 0 ? r2(Number(saisie.poids)) : poidsNet(roll.poids, brut, net),
       matel: true,
     }
@@ -215,7 +221,7 @@ export function mesuresEtiquette(
   const brut = r2(Number(roll.metrage) || 0)
   const net = metrageNet(brut, roll.bonification_ml)
   return {
-    brut, net, tare: Number(roll.nb_defauts) || 0, bonificationMl: r2(brut - net), laizeCm: laize,
+    brut, net, tare: Number(roll.nb_defauts) || 0, bonificationMl: r2(brut - net), laizeCm: laize, laizeLot,
     poids: poidsNet(roll.poids, brut, net), matel: false,
   }
 }
