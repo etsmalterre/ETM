@@ -22,7 +22,7 @@ import {
   getConsolePermissions,
   isConsoleKey,
   setConsolePermissions,
-  toutesLesEntites,
+  tousLesMenus,
 } from '../lib/console-droits.js'
 
 export const permissionsAdminRouter: RouterType = Router()
@@ -49,7 +49,7 @@ permissionsAdminRouter.get('/me', async (req: Request, res: Response) => {
   const isAdmin = req.adminId !== undefined
   const effective = isEffectiveAdmin(req)
   const granted: string[] = effective
-    ? toutesLesEntites()
+    ? tousLesMenus()
     : await getConsolePermissions(req.userId)
   res.json({ isAdmin, isEffectiveAdmin: effective, granted })
 })

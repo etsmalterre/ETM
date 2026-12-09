@@ -170,9 +170,10 @@ each section keeps its app's rights.
   belongs to a company), a `poste` never enters, an `appareils` account holds nothing.
 - **Inside** (Vincent 2026-12-09, `lib/console-droits.ts`, migration `0110_console_droits`):
   the console has **its own store** (`permission.app = 'admin'`), on the ERPs' two-axis
-  model: an **entity** is a menu grant (`screen_console_etm|trm|expe`), each of its
-  **sections** a hide inside it (`hide_console_trm_rh_entretiens`); RH is two screens,
-  Employés and Entretiens, per company. Unlike an ERP's screen keys they are a **security
+  model over the console's own menus: a **menu** of its sidebar is a grant
+  (`screen_console_agents`, with its sidebar icon in the Écrans tree), each **entity** it
+  exists for a hide inside it (`hide_console_agents_expe`); RH's four screens are each
+  company's Employés and Entretiens (`hide_console_rh_trm_entretiens`). Unlike an ERP's screen keys they are a **security
   boundary**: `exigerConsole(sauf, [entity, ...sections])` on every console router, and RH
   per company (`lib/rh-acces.ts`: the router needs one RH screen, a fiche and its subtree
   Employés of its company, its Entretiens tab and every campaign Entretiens of theirs).
