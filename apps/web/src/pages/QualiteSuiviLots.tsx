@@ -727,6 +727,17 @@ export function QualiteSuiviLots() {
     suspended: isEditing || isLoading,
   })
 
+  // A deep-linked lot (?lot=) must also show in the LEFT list: scroll its card
+  // to the top once the list holds it (same rule as Clients › Commandes).
+  const deepLinkRef = useRef<number | null>(linkedLotId)
+  useEffect(() => {
+    const id = deepLinkRef.current
+    if (id === null || isLoading || !lots) return
+    deepLinkRef.current = null
+    if (!filtered.some((l) => l.IDsuivilot === id)) return
+    requestAnimationFrame(() => document.querySelector(`[data-suivilot="${id}"]`)?.scrollIntoView({ block: 'start' }))
+  }, [lots, isLoading, filtered])
+
   // ── Render ──────────────────────────────────────────────
   return (
     <>
@@ -1158,6 +1169,7 @@ function LotList({
             return (
               <div
                 key={row.IDsuivilot}
+                data-suivilot={row.IDsuivilot}
                 onClick={() => onSelect(row.IDsuivilot)}
                 className={cn(
                   'p-3 border rounded-lg cursor-pointer transition-all bg-white',
