@@ -121,12 +121,19 @@ Console Administration › Utilisateurs › EXPE. Seeded for the admins and Laet
   the automate « Notifications À faire partir » (below).
 - **Windows notifications (Web Push, Vincent 2026-12-09)**: a brick of the API for every app,
   Expe its first client. `lib/web-push.ts` (npm `web-push`, VAPID): table `push_abonnement`
-  (migration `0109_web_push`, one browser a person opted in, per app; whoever opts a browser
-  in last receives it; an endpoint answered 404 / 410 is deleted at the send) and
+  (migration `0109_web_push`, one browser a person opted in, per app, with the kinds switched
+  on there, `types`; whoever switches a kind on in a browser last receives it; a browser with
+  no kind left is deleted; an endpoint answered 404 / 410 is deleted at the send) and
   `push_notifie` (the dated fact « this subject was notified », one row per subject, never two
   notifications). Routes: one factory `routes/push.ts` mounted by each app behind its gate
-  (Expe: `/api/expe/push`: state, opt-in, opt-out, test), plus Expe's `POST /api/expe/push/veiller`
+  with its catalog of kinds (`types(req)`, the person's rights decide; Expe: `/api/expe/push`,
+  one kind `a_faire_partir`: state, the kinds on, test), plus Expe's `POST /api/expe/push/veiller`
   (runs the automate now: admin, or anyone outside production, since a dev API has no tick).
+  **The dialog is shared** (web `components/push/DialogueNotifications.tsx`, client
+  `lib/push.ts`, Vincent 2026-12-09: « très très simple », to reuse in every app): one card per
+  kind with its switch (mps_designer §35), the limits in the title's tooltip, « Tester ».
+  An app gives it its mount (`base`) and, for dev, its push worker; the app's own service
+  worker shows the payload `{ titre, corps, tag?, url?, icone? }` (Expe: `public/push-sw.js`).
   **The automate `notif-a-faire-partir`** (`lib/automates/notif-a-faire-partir`, every
   minute on the agents' tick, so production only; `actif` from its first state): what is new
   in `listerAFairePartir` becomes a notification; the first run records the stock silently

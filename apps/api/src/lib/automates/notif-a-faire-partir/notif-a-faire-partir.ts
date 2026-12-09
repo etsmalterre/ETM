@@ -30,7 +30,7 @@ import type { Issue } from '../catalog.js'
 import { listerAFairePartir, type DocumentAFairePartir, type TypeDoc } from '../../expe-transport.js'
 import {
   abonnements, clePubliquePush, envoyerPush, marquerNotifies, notifies,
-  type AbonnementPush, type BilanEnvoi, type MessagePush,
+  type AbonnementPush, type BilanEnvoi, type MessagePush, type TypePush,
 } from '../../web-push.js'
 import { expeUserCanOpenScreen } from '../../permissions-expe.js'
 import { membres } from '../../utilisateur-apps.js'
@@ -47,6 +47,22 @@ export const VERSIONS = [
 ] as const
 
 export const SUJET_AMORCE = 'amorce:a-faire-partir'
+
+/** Its card in Expe's « Notifications Windows » (switched on per browser). */
+export const TYPE_A_FAIRE_PARTIR: TypePush = {
+  cle: 'a_faire_partir',
+  titre: 'À faire partir',
+  description: 'Un avis, un avis divers ou un bon de transfert arrive dans À faire partir.',
+}
+
+/** The tabs of « À faire partir » this person may open. */
+export async function famillesVisibles(idutilisateur: number, admin: boolean): Promise<Famille[]> {
+  const out: Famille[] = []
+  for (const famille of ['expeditions', 'transferts'] as const) {
+    if (await expeUserCanOpenScreen(idutilisateur, admin, '/a-faire-partir', `/a-faire-partir/${famille}`)) out.push(famille)
+  }
+  return out
+}
 
 export type Famille = 'expeditions' | 'transferts'
 
@@ -108,9 +124,9 @@ export function messageDe(g: Groupe): MessagePush {
   }
 }
 
-/** The opted-in browsers of the people who may open each tab. */
+/** The browsers where « À faire partir » is on, of the people who may open each tab. */
 async function destinataires(): Promise<Record<Famille, AbonnementPush[]>> {
-  const tous = await abonnements('expe')
+  const tous = await abonnements('expe', { type: TYPE_A_FAIRE_PARTIR.cle })
   const out: Record<Famille, AbonnementPush[]> = { expeditions: [], transferts: [] }
   if (tous.length === 0) return out
   const ids = [...new Set(tous.map((a) => a.idutilisateur))]
@@ -125,9 +141,7 @@ async function destinataires(): Promise<Record<Famille, AbonnementPush[]>> {
     // Membership unknown (no table): the admins only, as lib/expe-acces.ts.
     if (!(membresExpe ? membresExpe.has(id) || admin : admin)) continue
     const siens = tous.filter((a) => a.idutilisateur === id)
-    for (const famille of ['expeditions', 'transferts'] as const) {
-      if (await expeUserCanOpenScreen(id, admin, '/a-faire-partir', `/a-faire-partir/${famille}`)) out[famille].push(...siens)
-    }
+    for (const famille of await famillesVisibles(id, admin)) out[famille].push(...siens)
   }
   return out
 }

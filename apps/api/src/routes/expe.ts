@@ -23,8 +23,9 @@
 //                             a transport, named by its avis. Key
 //                             `edit_transports` of Expe's own store
 //                             (lib/expe-envoi.ts)
-//   /push/…                   Windows notifications: this browser's opt-in and
-//                             its test (routes/push.ts, lib/web-push.ts)
+//   /push/…                   Windows notifications: the kinds on in this
+//                             browser and its test (routes/push.ts,
+//                             lib/web-push.ts)
 //   POST /push/veiller        run the automate « Notifications À faire partir »
 //                             now (lib/automates/notif-a-faire-partir): a dev or
 //                             worktree API has no tick. An admin, or any member
@@ -51,7 +52,7 @@ import { expeTransporteursRouter } from './expe-transporteurs.js'
 import { createPushRouter } from './push.js'
 import { SondageEnCoursError, sonder } from '../lib/agents/scheduler.js'
 import { cleTache } from '../lib/automates/execution.js'
-import { SLUG as SLUG_NOTIF_A_FAIRE_PARTIR } from '../lib/automates/notif-a-faire-partir/notif-a-faire-partir.js'
+import { SLUG as SLUG_NOTIF_A_FAIRE_PARTIR, TYPE_A_FAIRE_PARTIR, famillesVisibles } from '../lib/automates/notif-a-faire-partir/notif-a-faire-partir.js'
 
 export const expeRouter: RouterType = Router()
 
@@ -76,6 +77,8 @@ expeRouter.post('/push/veiller', async (req: Request, res: Response) => {
 })
 
 expeRouter.use('/push', createPushRouter('expe', {
+  // One kind today, for whoever may open a tab of « À faire partir ».
+  types: async (req) => ((await famillesVisibles(req.userId as number, isEffectiveAdmin(req))).length ? [TYPE_A_FAIRE_PARTIR] : []),
   test: {
     titre: 'Notifications Expéditions activées',
     corps: 'Une notification comme celle-ci arrivera quand un document entrera dans À faire partir.',

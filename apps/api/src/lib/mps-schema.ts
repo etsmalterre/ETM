@@ -3085,8 +3085,10 @@ ${grantApi('USAGE, SELECT', 'SEQUENCE transporteur_facture_journal_id_seq')}
     // lib/web-push.ts); Expe first: a Windows notification when a document
     // arrives in « À faire partir » (lib/automates/expe-a-faire-partir).
     //   - push_abonnement: one browser a person opted in, per app (the
-    //     PushSubscription of its service worker). An endpoint the push
-    //     service answers 404 / 410 to is deleted.
+    //     PushSubscription of its service worker), with the kinds of
+    //     notification switched on there (`types`, the app's catalog: Expe
+    //     'a_faire_partir'). An endpoint the push service answers 404 / 410
+    //     to is deleted.
     //   - push_notifie: the dated fact « this subject was notified » (one row
     //     per subject, never two notifications). `envoye` false: it was
     //     already there when the watch started (primed, never notified), or
@@ -3101,6 +3103,7 @@ CREATE TABLE push_abonnement (
   p256dh text NOT NULL,
   auth text NOT NULL,
   navigateur text NOT NULL DEFAULT '',
+  types text[] NOT NULL DEFAULT '{}',
   cree_le timestamptz NOT NULL DEFAULT now(),
   dernier_envoi_le timestamptz,
   UNIQUE (app, endpoint)

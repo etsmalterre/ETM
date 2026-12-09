@@ -7,7 +7,9 @@
 // subscribes with the public key, the browser gives an endpoint at its push
 // service (Google's for Chrome, Microsoft's for Edge), the API posts the
 // encrypted payload there. Table `push_abonnement` (migration 0109): one row
-// per browser and app, the person who opted in it last. An endpoint the push
+// per browser and app, the person who opted in it last, and the kinds of
+// notification switched on there (`types`: each app's catalog, given to
+// routes/push.ts; a browser with none left is deleted). An endpoint the push
 // service answers 404 / 410 to is gone (the person cleared it, the browser
 // dropped it): its row is deleted at that send.
 //
@@ -68,17 +70,30 @@ export interface AbonnementPush extends AbonnementNavigateur {
   idutilisateur: number
 }
 
-/** Opt this browser in for this person. A browser carries one subscription per
- *  app: whoever opts it in last receives its notifications. */
+/** A kind of notification a person switches on or off, one card of the dialog. */
+export interface TypePush {
+  /** Stored in push_abonnement.types, never renamed. */
+  cle: string
+  titre: string
+  description: string
+}
+
+/** The kinds switched on for this browser and person. None: the browser is
+ *  forgotten. A browser carries one subscription per app: whoever switches a
+ *  kind on there last receives its notifications. */
 export async function abonner(
-  app: AppPush, idutilisateur: number, a: AbonnementNavigateur, navigateur: string, sql: Sql = mpsPg(),
+  app: AppPush, idutilisateur: number, a: AbonnementNavigateur, navigateur: string, types: readonly string[], sql: Sql = mpsPg(),
 ): Promise<void> {
+  if (types.length === 0) {
+    await desabonner(app, idutilisateur, a.endpoint, sql)
+    return
+  }
   await sql`
-    INSERT INTO push_abonnement (app, idutilisateur, endpoint, p256dh, auth, navigateur)
-    VALUES (${app}, ${idutilisateur}, ${a.endpoint}, ${a.p256dh}, ${a.auth}, ${navigateur.slice(0, 300)})
+    INSERT INTO push_abonnement (app, idutilisateur, endpoint, p256dh, auth, navigateur, types)
+    VALUES (${app}, ${idutilisateur}, ${a.endpoint}, ${a.p256dh}, ${a.auth}, ${navigateur.slice(0, 300)}, ${sql.array(types as string[])})
     ON CONFLICT (app, endpoint) DO UPDATE
       SET idutilisateur = EXCLUDED.idutilisateur, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth,
-          navigateur = EXCLUDED.navigateur, cree_le = CASE
+          navigateur = EXCLUDED.navigateur, types = EXCLUDED.types, cree_le = CASE
             WHEN push_abonnement.idutilisateur = EXCLUDED.idutilisateur THEN push_abonnement.cree_le ELSE now() END`
 }
 
@@ -87,19 +102,24 @@ export async function desabonner(app: AppPush, idutilisateur: number, endpoint: 
   await sql`DELETE FROM push_abonnement WHERE app = ${app} AND endpoint = ${endpoint} AND idutilisateur = ${idutilisateur}`
 }
 
-/** Who this browser's notifications go to (null: nobody, the API does not know it). */
-export async function titulaire(app: AppPush, endpoint: string, sql: Sql = mpsPg()): Promise<number | null> {
-  const [r] = await sql<{ idutilisateur: string }[]>`
-    SELECT idutilisateur FROM push_abonnement WHERE app = ${app} AND endpoint = ${endpoint}`
-  return r ? Number(r.idutilisateur) : null
+/** Who this browser's notifications go to and which kinds (null: nobody, the
+ *  API does not know it). */
+export async function titulaire(app: AppPush, endpoint: string, sql: Sql = mpsPg()): Promise<{ idutilisateur: number; types: string[] } | null> {
+  const [r] = await sql<{ idutilisateur: string; types: string[] }[]>`
+    SELECT idutilisateur, types FROM push_abonnement WHERE app = ${app} AND endpoint = ${endpoint}`
+  return r ? { idutilisateur: Number(r.idutilisateur), types: r.types } : null
 }
 
-/** Every subscription of an app, or those of some people. */
-export async function abonnements(app: AppPush, idsUtilisateurs?: readonly number[], sql: Sql = mpsPg()): Promise<AbonnementPush[]> {
-  if (idsUtilisateurs && idsUtilisateurs.length === 0) return []
+/** The subscriptions of an app: some people's, those with a kind switched on. */
+export async function abonnements(
+  app: AppPush, f: { idsUtilisateurs?: readonly number[]; type?: string } = {}, sql: Sql = mpsPg(),
+): Promise<AbonnementPush[]> {
+  const ids = f.idsUtilisateurs
+  if (ids && ids.length === 0) return []
   const rows = await sql<{ id: string; idutilisateur: string; endpoint: string; p256dh: string; auth: string }[]>`
     SELECT id, idutilisateur, endpoint, p256dh, auth FROM push_abonnement
-     WHERE app = ${app} ${idsUtilisateurs ? sql`AND idutilisateur IN ${sql(idsUtilisateurs as number[])}` : sql``}
+     WHERE app = ${app} ${ids ? sql`AND idutilisateur IN ${sql(ids as number[])}` : sql``}
+       ${f.type ? sql`AND ${f.type} = ANY (types)` : sql``}
      ORDER BY id`
   return rows.map((r) => ({ id: Number(r.id), idutilisateur: Number(r.idutilisateur), endpoint: r.endpoint, p256dh: r.p256dh, auth: r.auth }))
 }

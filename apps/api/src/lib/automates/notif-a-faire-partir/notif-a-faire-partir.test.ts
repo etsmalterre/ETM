@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { familleDe, messageDe, regrouper, sujetDe, type DocNotifie } from './notif-a-faire-partir.js'
 import { abonnementPerdu, clesVapid } from '../../web-push.js'
+import { typesRetenus } from '../../../routes/push.js'
 
 const avis = (id: number, destinataire = 'Gant Maille', commande_numero: number | null = null): DocNotifie =>
   ({ type: 'avis', id, destinataire, commande_numero })
@@ -70,5 +71,13 @@ describe('web-push', () => {
     expect(abonnementPerdu(404)).toBe(true)
     expect(abonnementPerdu(429)).toBe(false)
     expect(abonnementPerdu(undefined)).toBe(false)
+  })
+
+  it('keeps the kinds asked that the person may receive', () => {
+    const permis = [{ cle: 'a', titre: '', description: '' }, { cle: 'b', titre: '', description: '' }]
+    expect(typesRetenus(['b', 'z'], permis)).toEqual(['b'])
+    expect(typesRetenus([], permis)).toEqual([])
+    expect(typesRetenus('a', permis)).toBeNull()
+    expect(typesRetenus([1], permis)).toBeNull()
   })
 })
