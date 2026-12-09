@@ -185,7 +185,7 @@ describe('#1313: which soumission a send was, and which answer counts', () => {
     ]
     const reponses = [{ nature: 'coloris' as const, accepte: false, commentaire: 'trop rouge', ts: '2026-10-05 08:00:00', par: 'Isabelle' }]
     // The refusal answered the first send; the re-dyed lot was submitted again on the 10th.
-    expect(faitSoumission('coloris', true, envois, reponses, null)).toEqual({ requise: true, envoyeeLe: '2026-10-10', reponse: null })
+    expect(faitSoumission('coloris', true, envois, reponses, null)).toMatchObject({ requise: true, envoyeeLe: '2026-10-10', reponse: null })
     expect(faitSoumission('stabilites', false, envois, reponses, null).envoyeeLe).toBe('2026-10-20')
     // A stabilités soumission before the lot's return from reprise was about the old lot.
     expect(faitSoumission('stabilites', true, envois, reponses, '2026-10-21').envoyeeLe).toBeNull()
@@ -280,22 +280,25 @@ describe('« Relancer le client »: 5 more working days after each relance (Vinc
     expect(urgenceCommande(etatCommande(cmd(soumis())), '2026-10-21')).toBe('late')
     const e = etatCommande(cmd(soumis(['2026-10-20'])))
     expect(e).toMatchObject({ etape: 'en_teinture', main: 'client', relance: '2026-10-27' })
-    expect(e.traitement!.attentes).toEqual([{ lot: 'MA109377', du: '2026-10-12', au: null, relanceLe: '2026-10-20' }])
+    expect(e.traitement!.attentes).toEqual([{ lot: 'MA109377', du: '2026-10-12', reponduLe: null, au: null, relanceDue: '2026-10-27' }])
     expect(urgenceCommande(e, '2026-10-21')).toBeNull()
     expect(urgenceCommande(e, '2026-10-27')).toBe('late')
   })
-  it('the client’s own delay does NOT restart: it counts from the soumission’s send, relances or not', () => {
+  it('the dyer’s wait counts from the soumission’s send, relances or not; the sortie projects it to the relance day', () => {
     const sans = etatCommande(cmd(soumis()))
     const avec = etatCommande(cmd(soumis(['2026-10-20'])))
-    // Wed 21/10: 7 working days since the send = 2 beyond its 5; the dyer is expected 22/10 instead of 20/10.
+    // Wed 21/10: 7 working days since the send, all given back to the dyer (Vincent 2026-12-09).
     for (const e of [sans, avec]) {
-      expect(calendrierTraitement(e.traitement!, '2026-10-21')).toMatchObject({ retardClient: 2, resteClient: 2, sortie: '2026-10-22', attente: { depuis: '2026-10-12', jours: 7, fin: '2026-10-19' } })
+      expect(calendrierTraitement(e.traitement!, '2026-10-21')).toMatchObject({ retardClient: 7, resteClient: 7, attente: { depuis: '2026-10-12', jours: 7, reponduLe: null } })
     }
+    // Not chased, its day passed: the wait projects to today. Chased 20/10: to the next relance day, Tue 27/10.
+    expect(calendrierTraitement(sans.traitement!, '2026-10-21')).toMatchObject({ sortie: '2026-10-29', attente: { fin: '2026-10-19' } })
+    expect(calendrierTraitement(avec.traitement!, '2026-10-21')).toMatchObject({ sortie: '2026-11-04', attente: { fin: '2026-10-27' } })
     // The lot « en rame » on that line is due with the same pushed day.
-    expect(tempsDesLignes(cmd(soumis(['2026-10-20'])), '2026-10-21').get(7)).toEqual({ depuis: '2026-10-05', echeance: '2026-10-22' })
-    // Answered Wed 28/10 after two relances: 12 working days = 7 of delay, all the client's.
+    expect(tempsDesLignes(cmd(soumis(['2026-10-20'])), '2026-10-21').get(7)).toEqual({ depuis: '2026-10-05', echeance: '2026-11-04' })
+    // Answered and passed on Wed 28/10 after two relances: 12 working days, all given back.
     const repondu = lot({ reception: null, idligne: 7, okRamerLe: '2026-10-28', coloris: { ...soum({ requise: true, le: '2026-10-12', accepte: true, reponseLe: '2026-10-28' }), relances: ['2026-10-20', '2026-10-27'] } })
-    expect(etatCommande(cmd(repondu)).traitement).toMatchObject({ retardClient: 7 })
+    expect(etatCommande(cmd(repondu)).traitement).toMatchObject({ retardClient: 12 })
   })
   it('faitSoumission keeps the relances of the CURRENT send only, by nature', () => {
     const envois = [
@@ -308,12 +311,21 @@ describe('« Relancer le client »: 5 more working days after each relance (Vinc
       { nature: 'coloris' as const, jour: '2026-10-20', ts: '2026-10-20 10:00:00.000' },
       { nature: 'stabilites' as const, jour: '2026-10-21', ts: '2026-10-21 10:00:00.000' },
     ]
-    expect(faitSoumission('coloris', true, envois, [], null, relances)).toEqual({ requise: true, envoyeeLe: '2026-10-12', reponse: null, relances: ['2026-10-20', '2026-10-27'] })
-    expect(faitSoumission('coloris', true, envois, [], null)).toEqual({ requise: true, envoyeeLe: '2026-10-12', reponse: null })
+    expect(faitSoumission('coloris', true, envois, [], null, relances)).toEqual({ requise: true, envoyeeLe: '2026-10-12', reponse: null, relances: ['2026-10-20', '2026-10-27'], relancePrevue: '2026-11-03' })
+    expect(faitSoumission('coloris', true, envois, [], null)).toEqual({ requise: true, envoyeeLe: '2026-10-12', reponse: null, relancePrevue: '2026-10-19' })
+  })
+  it('the relance day chosen with the latest mail wins; a mail before 0114 reads the setting’s days (Vincent 2026-12-09)', () => {
+    const envoi = { nature: 'coloris' as const, jour: '2026-10-12', ts: '2026-10-12 09:00:00.000', relancePrevue: '2026-10-21' }
+    expect(faitSoumission('coloris', true, [envoi], [], null).relancePrevue).toBe('2026-10-21')
+    // A relance carries its own next day; one without (before 0114) reads the setting, here 7 days.
+    const relance = { nature: 'coloris' as const, jour: '2026-10-21', ts: '2026-10-21 10:00:00.000', relancePrevue: '2026-10-23' }
+    expect(faitSoumission('coloris', true, [envoi], [], null, [relance]).relancePrevue).toBe('2026-10-23')
+    expect(faitSoumission('coloris', true, [{ ...envoi, relancePrevue: null }], [], null, [], 7).relancePrevue).toBe('2026-10-21')
+    expect(relanceClientDue(faitSoumission('coloris', true, [envoi], [], null))).toBe('2026-10-21')
   })
   it('⚠️ a soumission sent AGAIN restarts the client’s clock (why a relance is never stored as a soumission)', () => {
     // Sent 12/10, sent again 20/10 without an answer: the cycle reads the latest send, the 6 days already
-    // waited are lost — the client's delay on 28/10 is 1 working day instead of 7.
+    // waited are lost — the dyer's wait on 28/10 is 6 working days instead of 12.
     const envois = [
       { nature: 'coloris' as const, jour: '2026-10-12', ts: '2026-10-12 09:00:00.000' },
       { nature: 'coloris' as const, jour: '2026-10-20', ts: '2026-10-20 09:00:00.000' },
@@ -321,8 +333,8 @@ describe('« Relancer le client »: 5 more working days after each relance (Vinc
     const renvoye = faitSoumission('coloris', true, envois, [], null)
     expect(renvoye.envoyeeLe).toBe('2026-10-20')
     const e = etatCommande(cmd(lot({ reception: null, idligne: 7, coloris: renvoye })))
-    expect(calendrierTraitement(e.traitement!, '2026-10-28').retardClient).toBe(1)
-    expect(calendrierTraitement(etatCommande(cmd(soumis(['2026-10-20']))).traitement!, '2026-10-28').retardClient).toBe(7)
+    expect(calendrierTraitement(e.traitement!, '2026-10-28').retardClient).toBe(6)
+    expect(calendrierTraitement(etatCommande(cmd(soumis(['2026-10-20']))).traitement!, '2026-10-28').retardClient).toBe(12)
   })
 })
 
@@ -344,39 +356,47 @@ describe('etatCommande', () => {
     const tout = etatCommande(commande({ lots: [lot({ etat: 5, mesuresTeinturier: true, stabilites: soum({ le: '2026-10-20' }) })], ecruChezTeinturier: 0 }))
     expect(tout.traitement).toBeUndefined()
   })
-  it('coloris at the client: the hand is the client’s for 5 working days inside the dyer’s délai (9111, 2026-11-11)', () => {
+  it('coloris at the client: the hand is the client’s until the relance day, every day of it given back to the dyer (9111, 2026-11-11; 2026-12-09)', () => {
     // Bon Mon 05/10, délai Tue 20/10, coloris sent Mon 12/10, not received.
     const soumis = lot({ reception: null, idligne: 7, coloris: soum({ requise: true, le: '2026-10-12' }) })
     const c = commande({ delaiFaits: faitsDelai({ demandeLe: '2026-10-05' }), lignesOuvertes: [{ id: 7, delai: '2026-10-20' }], lots: [soumis], ecruChezTeinturier: 1 })
     const e = etatCommande(c)
     // The order waits on the client: chased once its 5 days are used, never the dyer meanwhile.
     expect(e).toMatchObject({ etape: 'en_teinture', main: 'client', relance: '2026-10-19' })
-    expect(e.traitement!.attentes).toEqual([{ lot: soumis.lot, du: '2026-10-12', au: null }])
-    // Wed 14/10: 5 dyer days (06→12), 2 client days (13, 14), 3 left of the client's 5 (15, 16, 19), then the délai.
+    expect(e.traitement!.attentes).toEqual([{ lot: soumis.lot, du: '2026-10-12', reponduLe: null, au: null, relanceDue: '2026-10-19' }])
+    // Wed 14/10: 5 dyer days (06→12), 2 client days (13, 14), 3 to the relance day (15, 16, 19); the dyer gets
+    // those 5 back: its 6 days left (20/10 → 27/10).
     const cal = calendrierTraitement(e.traitement!, '2026-10-14')
-    expect(cal.jours).toEqual(['sst', 'sst', 'sst', 'sst', 'sst', 'client', 'client', 'client_prevu', 'client_prevu', 'client_prevu', 'avenir'])
-    expect(cal).toMatchObject({ attente: { depuis: '2026-10-12', jours: 2 }, retardClient: 0, sortie: '2026-10-20' })
+    expect(cal.jours).toEqual(['sst', 'sst', 'sst', 'sst', 'sst', 'client', 'client', 'client_prevu', 'client_prevu', 'client_prevu', 'avenir', 'avenir', 'avenir', 'avenir', 'avenir', 'avenir'])
+    expect(cal).toMatchObject({ attente: { depuis: '2026-10-12', jours: 2, fin: '2026-10-19' }, retardClient: 2, sortie: '2026-10-27' })
     expect(urgenceCommande(e, '2026-10-16')).toBeNull()
     expect(urgenceCommande(e, '2026-10-19')).toBe('late')
-    // Still no answer Wed 21/10: 7 working days = 2 beyond the 5, the sortie slides by 2 — the client’s delay.
-    expect(calendrierTraitement(e.traitement!, '2026-10-21')).toMatchObject({ retardClient: 2, sortie: '2026-10-22' })
+    // Still no answer Wed 21/10: 7 working days, the sortie slides with them.
+    expect(calendrierTraitement(e.traitement!, '2026-10-21')).toMatchObject({ retardClient: 7, sortie: '2026-10-29' })
   })
-  it('the client answered late: its overrun pushes the dyer’s chase date, a timely answer does not', () => {
+  it('every day the dyer waited pushes its chase date, from the send to the « coloris validé » mail (2026-12-09)', () => {
     const base = { delaiFaits: faitsDelai({ demandeLe: '2026-10-05' }), ecruChezTeinturier: 1 }
-    // Sent 12/10, accepted 21/10 = 7 working days: 2 of delay, the dyer is expected 22/10 instead of 20/10.
+    // Sent 12/10, accepted and passed on 21/10 = 7 working days: the dyer is expected 29/10 instead of 20/10.
     const tard = etatCommande(commande({ ...base, lots: [lot({ reception: null, coloris: soum({ requise: true, le: '2026-10-12', accepte: true, reponseLe: '2026-10-21' }), okRamerLe: '2026-10-21' })] }))
-    expect(tard).toMatchObject({ main: 'teinturier', relance: '2026-10-22' })
-    expect(tard.traitement).toMatchObject({ retardClient: 2 })
+    expect(tard).toMatchObject({ main: 'teinturier', relance: '2026-10-29' })
+    expect(tard.traitement).toMatchObject({ retardClient: 7 })
     const cal = calendrierTraitement(tard.traitement!, '2026-10-21')
     expect(cal.jours.filter((j) => j === 'client')).toHaveLength(7)
-    expect(cal).toMatchObject({ attente: null, sortie: '2026-10-22' })
-    // The délai already moved by a report due to the client (2 days): not pushed a second time.
+    expect(cal).toMatchObject({ attente: null, sortie: '2026-10-29' })
+    // The délai already moved by a report due to the client (2 days): those are not given twice.
     const reporte = etatCommande(commande({ ...base, delai: '2026-10-22', lignesOuvertes: [{ id: 7, delai: '2026-10-22', reporteClient: 2 }], lots: [lot({ reception: null, idligne: 7, coloris: soum({ requise: true, le: '2026-10-12', accepte: true, reponseLe: '2026-10-21' }), okRamerLe: '2026-10-21' })] }))
-    expect(reporte).toMatchObject({ main: 'teinturier', relance: '2026-10-22' })
-    expect(calendrierTraitement(reporte.traitement!, '2026-10-21')).toMatchObject({ retardClient: 2, resteClient: 0, sortie: '2026-10-22' })
-    // Answered in 3 working days: nothing moves.
+    expect(reporte).toMatchObject({ main: 'teinturier', relance: '2026-10-29' })
+    expect(calendrierTraitement(reporte.traitement!, '2026-10-21')).toMatchObject({ retardClient: 7, resteClient: 5, sortie: '2026-10-29' })
+    // Answered in 3 working days: those 3 are given back too.
     const aTemps = etatCommande(commande({ ...base, lots: [lot({ reception: null, coloris: soum({ requise: true, le: '2026-10-12', accepte: true, reponseLe: '2026-10-15' }), okRamerLe: '2026-10-15' })] }))
-    expect(aTemps).toMatchObject({ main: 'teinturier', relance: '2026-10-20' })
+    expect(aTemps).toMatchObject({ main: 'teinturier', relance: '2026-10-23' })
+    // Answered, our « coloris validé » mail not sent yet: ours the next working day, the dyer still waits (no clock).
+    const aTransmettre = etatCommande(commande({ ...base, lots: [lot({ reception: null, coloris: soum({ requise: true, le: '2026-10-12', accepte: true, reponseLe: '2026-10-15' }) })] }))
+    expect(aTransmettre).toMatchObject({ main: 'nous', relance: '2026-10-16' })
+    expect(calendrierTraitement(aTransmettre.traitement!, '2026-10-16')).toMatchObject({ attente: { reponduLe: '2026-10-15', fin: '2026-10-16' }, retardClient: 4, sortie: '2026-10-26' })
+    // A refusal ends the wait the day it is given: the dyer dyes again on its délai pushed by those days.
+    const refuse = etatCommande(commande({ ...base, lots: [lot({ reception: null, coloris: soum({ requise: true, le: '2026-10-12', accepte: false, reponseLe: '2026-10-14' }) })] }))
+    expect(refuse).toMatchObject({ main: 'teinturier', relance: '2026-10-22' })
     // A lot of ANOTHER line waiting on the client does not hold the line the card follows.
     const autre = etatCommande(commande({ ...base, lignesOuvertes: [{ id: 7, delai: '2026-10-20' }, { id: 8, delai: '2026-10-27' }], lots: [lot({ reception: null, idligne: 8, coloris: soum({ requise: true, le: '2026-10-12' }) })] }))
     expect(autre).toMatchObject({ main: 'teinturier', relance: '2026-10-20' })
@@ -444,9 +464,10 @@ describe('etatCommande', () => {
     expect(e.lots.map((l) => l.etape)).toEqual(['attente_mesures', 'en_reprise'])
   })
   it('a lot open before any reception (coloris validé, en rame): still « en traitement » on the délai (9096, 2026-11-03)', () => {
-    const enRame = lot({ reception: null, coloris: soum({ requise: true, le: '2026-10-09', accepte: true }), okRamerLe: '2026-10-12' })
+    const enRame = lot({ reception: null, coloris: soum({ requise: true, le: '2026-10-09', accepte: true, reponseLe: '2026-10-12' }), okRamerLe: '2026-10-12' })
     const e = etatCommande(commande({ lots: [enRame], ecruChezTeinturier: 1 }))
-    expect(e).toMatchObject({ etape: 'en_teinture', main: 'teinturier', relance: '2026-10-20', solde: false })
+    // The délai pushed by the working day the dyer waited on the client (Fri 09 → Mon 12).
+    expect(e).toMatchObject({ etape: 'en_teinture', main: 'teinturier', relance: '2026-10-21', solde: false })
     expect(e.lots.map((l) => l.etape)).toEqual(['en_rame'])
     // The first reception opens the control phase.
     expect(etatCommande(commande({ lots: [enRame, lot({ lot: 'MA2', reception: '2026-10-21' })], ecruChezTeinturier: 1 })).etape).toBe('en_controle')
@@ -589,28 +610,29 @@ describe('a lot « en rame » is due with its line’s délai (Vincent 2026-11-2
     lot({ reception: null, idligne: 7, coloris: soum({ le: '2026-10-12', accepte: true, reponseLe: '2026-10-14' }), okRamerLe: '2026-10-14', ...p })
 
   it('the dyer’s time on a line runs from the bon to that line’s délai', () => {
+    // Its coloris asked Mon 12, passed on Wed 14: the two working days waited are the dyer's again.
     const temps = tempsDesLignes(commande({ ...base, lots: [enRame()] }), '2026-10-15')
-    expect(temps.get(7)).toEqual({ depuis: '2026-10-05', echeance: '2026-10-23' })
+    expect(temps.get(7)).toEqual({ depuis: '2026-10-05', echeance: '2026-10-27' })
     expect(temps.get(8)).toEqual({ depuis: '2026-10-05', echeance: '2026-10-30' })
   })
 
-  it('…pushed by what the client took beyond its five days on that line’s coloris, not by another line’s', () => {
-    // Asked Monday 12, answered Thursday 22: eight working days, three beyond the client’s five.
+  it('…pushed by every day the dyer waited on that line’s coloris, not by another line’s', () => {
+    // Asked Monday 12, answered and passed on Thursday 22: eight working days.
     const lent = enRame({ coloris: soum({ le: '2026-10-12', accepte: true, reponseLe: '2026-10-22' }), okRamerLe: '2026-10-22' })
     const temps = tempsDesLignes(commande({ ...base, lots: [lent] }), '2026-10-23')
-    expect(temps.get(7)!.echeance).toBe(plusJoursOuvres('2026-10-23', 3))
+    expect(temps.get(7)!.echeance).toBe(plusJoursOuvres('2026-10-23', 8))
     expect(temps.get(8)!.echeance).toBe('2026-10-30')
-    // A report already put those days on the délai: not pushed twice.
+    // A report already put three of those days on the délai: not pushed twice.
     const reporte = tempsDesLignes(commande({ ...base, lignesOuvertes: [{ id: 7, delai: '2026-10-23', reporteClient: 3 }], lots: [lent] }), '2026-10-23')
-    expect(reporte.get(7)!.echeance).toBe('2026-10-23')
+    expect(reporte.get(7)!.echeance).toBe(plusJoursOuvres('2026-10-23', 5))
   })
 
   it('the lot is chased on that day, and its window is the line’s: a BL on the last day is on time', () => {
     const c = avecTempsDesLignes(commande({ ...base, lots: [enRame()] }), '2026-10-15')
-    expect(c.lots[0].tempsLigne).toEqual({ depuis: '2026-10-05', echeance: '2026-10-23' })
-    expect(etatLot(c.lots[0])).toMatchObject({ etape: 'en_rame', main: 'teinturier', relance: '2026-10-23' })
-    // Fourteen working days from the bon to the délai — no longer three from the « coloris validé » mail.
-    expect(depuisEtape(c.lots[0])).toEqual({ depuis: '2026-10-05', delai: 14 })
+    expect(c.lots[0].tempsLigne).toEqual({ depuis: '2026-10-05', echeance: '2026-10-27' })
+    expect(etatLot(c.lots[0])).toMatchObject({ etape: 'en_rame', main: 'teinturier', relance: '2026-10-27' })
+    // Sixteen working days from the bon to the pushed délai — no longer three from the « coloris validé » mail.
+    expect(depuisEtape(c.lots[0])).toEqual({ depuis: '2026-10-05', delai: 16 })
   })
 
   it('a lot whose line carries no délai keeps the three days after the mail', () => {

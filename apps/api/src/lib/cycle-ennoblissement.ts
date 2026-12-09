@@ -42,13 +42,18 @@
 //     a_valider           nothing left to do: the responsable qualité validates
 //
 // Every step says whose move it is and when to chase: the relance is computed
-// from the step's own date, never typed. A soumission waits for the CLIENT: it
-// has RELANCE_J.soumis working days to answer, then it is ours to chase it
-// (« Relancer le client » on Suivi lots, an e-mail recorded in
-// relance_soumission, Vincent 2026-11-27) — and again that many days after each
-// relance. Our relances move only OUR next chase: the client's own delay
-// (depassementClient, the dyer's délai pushed by it) counts from the
-// soumission's send, whatever we did since. The DYER's controls of a received lot
+// from the step's own date, never typed. A soumission waits for the CLIENT until
+// the day of our relance, chosen ONCE when the mail leaves (Vincent 2026-12-09,
+// migration 0114: RELANCE_J.soumis (5) working days proposed,
+// changed at most to RELANCE_CLIENT_MAX_J, never afterwards: if we said we would
+// chase it that day, we chase it). Then it is ours to chase it (« Relancer le
+// client » on Suivi lots, an e-mail recorded in relance_soumission, Vincent
+// 2026-11-27), which sets the next day the same way. A soumission sent before
+// 0114 reads the computed day (`relanceClientDue`). Our relances move only OUR
+// next chase. The dyer gets back the WHOLE wait of a coloris asked before the
+// stenter (Vincent 2026-12-09, order 9186): from the send to the « coloris
+// validé » mail (or the answer, on a refusal) its délai is pushed day for day,
+// and while the answer is waited it has no clock (`calendrierTraitement`). The DYER's controls of a received lot
 // are chased the same way (« Relancer l'ennoblisseur », relance_controle, same
 // day): red once the control window is over, calm RELANCE_J.relance_controle
 // working days after each relance. Delays below are first estimates, to be
@@ -101,6 +106,10 @@ export interface SoumissionFait {
   /** The days we chased the client for this answer since that send (« Relancer
    *  le client », relance_soumission), sorted. 'YYYY-MM-DD'. Absent = never. */
   relances?: string[]
+  /** The day it is ours to chase the client again: the one chosen when the latest mail left (the send, or our
+   *  latest relance), else that mail + the setting's working days. Absent = the computed day
+   *  (`relanceClientDue`). 'YYYY-MM-DD' */
+  relancePrevue?: string
 }
 
 export const SANS_SOUMISSION: SoumissionFait = { requise: false, envoyeeLe: null, reponse: null }
@@ -160,7 +169,9 @@ export const RELANCE_J = {
    *  too (lib/delai-sst.ts RELANCE_SUIVANTE_J). */
   relance_controle: 2,
   /** The client answers a soumission; and, once we chased it, the days it gets
-   *  again before the next relance (Vincent 2026-11-27: « repartir pour 5 jours »). */
+   *  again before the next relance (Vincent 2026-11-27: « repartir pour 5 jours »).
+   *  Only the day proposed since 2026-12-09: the person sending the mail may move
+   *  it (at most RELANCE_CLIENT_MAX_J), never afterwards. */
   soumis: 5,
   /** The dyer rames the lot and ships it after the « coloris validé » — only when its line carries no délai:
    *  a lot « en rame » is due with its line's délai (`LotFait.tempsLigne`, Vincent 2026-11-26: the bon de
@@ -210,13 +221,39 @@ export function dernierContactClient(s: Pick<SoumissionFait, 'envoyeeLe' | 'rela
   return derniere && derniere > s.envoyeeLe ? derniere : s.envoyeeLe
 }
 
-/** When it is ours to chase the client for its answer: RELANCE_J.soumis working
- *  days after the latest of the send and our relances — calm in between, then
- *  due again, and so on. The client's own delay does not restart
- *  (depassementClient counts from the send). null = never sent. Pure. */
-export function relanceClientDue(s: Pick<SoumissionFait, 'envoyeeLe' | 'relances'>): string | null {
+/** The farthest relance day the person sending may choose: working days after the mail (Vincent 2026-12-09). */
+export const RELANCE_CLIENT_MAX_J = 10
+
+/** When it is ours to chase the client for its answer: the day chosen when the latest mail left (the send, then
+ *  each relance: `relancePrevue`), else RELANCE_J.soumis working days after the latest of the send and our
+ *  relances — calm in between, then due again, and so on. null = never sent. Pure. */
+export function relanceClientDue(s: Pick<SoumissionFait, 'envoyeeLe' | 'relances' | 'relancePrevue'>): string | null {
   const contact = dernierContactClient(s)
-  return contact ? plusJoursOuvres(contact, RELANCE_J.soumis) : null
+  if (!contact) return null
+  return s.relancePrevue ?? plusJoursOuvres(contact, RELANCE_J.soumis)
+}
+
+/** The relance day proposed when a mail to the client leaves on `jour`: `jours` working days after it. Pure. */
+export const relanceProposee = (jour: string, jours: number): string => plusJoursOuvres(jour, jours)
+
+/** The relance day of a mail to the client leaving on `jour`: the one chosen in the dialog, else the one proposed
+ *  (`jours`, the setting), with its refusal (null = valid). Pure. */
+export function relanceChoisie(jour: string, jours: number, choisie?: string | null): { date: string; refus: string | null } {
+  const date = choisie || relanceProposee(jour, jours)
+  return { date, refus: refusRelancePrevue(jour, date) }
+}
+
+/** What the dialog of a mail to the client proposes for its relance day, and the farthest day it accepts. Pure. */
+export const relanceDialogue = (jour: string, jours: number) => ({ proposee: relanceProposee(jour, jours), max: plusJoursOuvres(jour, RELANCE_CLIENT_MAX_J) })
+
+/** Refusal of a relance day chosen when a mail leaves on `jour`: after that day, at most RELANCE_CLIENT_MAX_J
+ *  working days after it. The message, or null when valid. Pure. */
+export function refusRelancePrevue(jour: string, date: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return 'Date de relance invalide.'
+  if (date <= jour) return 'La relance doit être après aujourd’hui.'
+  const max = plusJoursOuvres(jour, RELANCE_CLIENT_MAX_J)
+  if (date > max) return `La relance ne peut pas dépasser ${RELANCE_CLIENT_MAX_J} jours ouvrés (le ${max.slice(8, 10)}/${max.slice(5, 7)}).`
+  return null
 }
 
 /** When it is ours to chase the dyer for the controls of a received lot: the end
@@ -335,8 +372,8 @@ export function depuisEtape(l: LotFait, etape: EtapeLot = etapeLot(l)): { depuis
   if (relanceControle && relanceControleDue(l)! > plusJoursOuvres(r!, RELANCE_J.controle)) return { depuis: relanceControle, delai: RELANCE_J.relance_controle }
   if (CONTROLE_RECU.includes(etape) && r) return { depuis: r, delai: RELANCE_J.controle }
   // The client's window starts again at each relance: the days since we last asked.
-  if (etape === 'coloris_soumis' && l.coloris.envoyeeLe) return { depuis: dernierContactClient(l.coloris)!, delai: RELANCE_J.soumis }
-  if (etape === 'soumis' && l.stabilites.envoyeeLe) return { depuis: dernierContactClient(l.stabilites)!, delai: RELANCE_J.soumis }
+  if (etape === 'coloris_soumis' && l.coloris.envoyeeLe) return fenetreClient(l.coloris)
+  if (etape === 'soumis' && l.stabilites.envoyeeLe) return fenetreClient(l.stabilites)
   if (etape === 'ok_ramer_a_envoyer' && l.coloris.reponse) return { depuis: l.coloris.reponse.le.slice(0, 10), delai: RELANCE_J.nous }
   if (etape === 'en_rame') {
     // Due with its line: the dyer's days from the bon de commande to the line's délai, as its order counts them.
@@ -346,6 +383,12 @@ export function depuisEtape(l: LotFait, etape: EtapeLot = etapeLot(l)): { depuis
   }
   if (etape === 'refuse_client' && r) return { depuis: r, delai: RELANCE_J.nous }
   return null
+}
+
+/** The client's window on a soumission: from the latest mail to the chosen relance day. */
+function fenetreClient(s: SoumissionFait): { depuis: string; delai: number } {
+  const depuis = dernierContactClient(s)!
+  return { depuis, delai: Math.max(1, joursOuvresDepuis(depuis, relanceClientDue(s)!)) }
 }
 
 /** Working days from `depuis` to `today` ('YYYY-MM-DD'), the start day excluded. */
@@ -454,17 +497,20 @@ export interface EtatCommande {
 }
 
 /** The client answers a coloris soumission while the dyed matter waits at the
- *  dyer: sent → answered (Vincent 2026-11-11). The dyer's délai holds these
- *  working days (RELANCE_J.soumis, 5); the hand is the client's meanwhile. */
+ *  dyer (Vincent 2026-11-11). The dyer cannot finish the lot meanwhile: since
+ *  2026-12-09 (order 9186) it gets back EVERY working day of it, from the send to
+ *  the day it is told — the « coloris validé » mail, or the client's refusal. */
 export interface AttenteClient {
   lot: string
   /** The soumission sent, 'YYYY-MM-DD'. */
   du: string
   /** The client's answer, 'YYYY-MM-DD'. null = still waited. */
+  reponduLe: string | null
+  /** The end of the dyer's wait, 'YYYY-MM-DD': the « coloris validé » mail (accepted), or the answer (refused).
+   *  null = still waited — the client's answer, or our mail once it came. */
   au: string | null
-  /** Our latest relance of the client for this answer, 'YYYY-MM-DD' (absent = never
-   *  chased). It moves OUR next chase only: the client's delay counts from `du`. */
-  relanceLe?: string
+  /** The day it is ours to chase the client (`relanceClientDue`); null once it answered. */
+  relanceDue: string | null
 }
 
 export interface EtatTraitement {
@@ -476,34 +522,40 @@ export interface EtatTraitement {
   autres: string[]
   /** The coloris answers asked to the client on that line's lots, before their reception. */
   attentes: AttenteClient[]
-  /** Working days the client took beyond its 5 on the answers given: its own
-   *  delay on its order, never the dyer's. A still-waited answer adds its
-   *  overrun day by day (calendrierTraitement). */
+  /** Working days the dyer waited on the answers given (`AttenteClient`, the send
+   *  to `au`): its délai is pushed by them. A still-waited answer adds its days
+   *  (calendrierTraitement). */
   retardClient: number
   /** Working days already given back to the dyer by reports due to the client
    *  (the délai was moved, lib/report-delai-sst.ts): not pushed a second time. */
   reporteClient: number
 }
 
-/** Working days an answer took beyond the client's 5 (`fin` = the answer, or today). */
-export function depassementClient(a: AttenteClient, fin: string): number {
-  return Math.max(0, joursOuvresDepuis(a.du, fin) - RELANCE_J.soumis)
+/** Working days the dyer waited on an answer: the send excluded, `fin` (the end of the wait, or today) included. */
+export function joursAttenteClient(a: Pick<AttenteClient, 'du'>, fin: string): number {
+  return joursOuvresDepuis(a.du, fin)
 }
 
+const retardClientDe = (attentes: readonly AttenteClient[]) => attentes.reduce((n, a) => n + (a.au ? joursAttenteClient(a, a.au) : 0), 0)
+
 /** The coloris answers asked to the client on these lots before their reception: the client's time inside the
- *  dyer's. A coloris asked on rolls already received is the control's time, not the dyer's. */
+ *  dyer's. A coloris asked on rolls already received is the control's time, not the dyer's. The wait ends when
+ *  the dyer is told: the « coloris validé » mail (a lot received without it, before that mail existed: its
+ *  reception), or the client's refusal. */
 function attentesDe(lots: readonly LotFait[]): AttenteClient[] {
   return lots
     .filter((l) => !!l.coloris.envoyeeLe && (!l.reception || l.coloris.envoyeeLe < l.reception))
     .map((l) => {
-      const relanceLe = l.coloris.relances?.at(-1)
-      return { lot: l.lot, du: l.coloris.envoyeeLe!, au: l.coloris.reponse ? l.coloris.reponse.le.slice(0, 10) : null, ...(relanceLe ? { relanceLe } : {}) }
+      const r = l.coloris.reponse
+      const reponduLe = r ? r.le.slice(0, 10) : null
+      const au = !r ? null : r.accepte ? l.okRamerLe ?? l.reception ?? null : reponduLe
+      return { lot: l.lot, du: l.coloris.envoyeeLe!, reponduLe, au, relanceDue: r ? null : relanceClientDue(l.coloris) }
     })
     .sort((a, b) => a.du.localeCompare(b.du))
 }
 
 /** The dyer's time on each line not delivered yet that carries a délai: from the bon de commande to that délai
- *  pushed by the client's own delay on the line's coloris answers (`calendrierTraitement().sortie`, the day the
+ *  pushed by the client's wait on the line's coloris answers (`calendrierTraitement().sortie`, the day the
  *  order's card expects the dyer). What a lot « en rame » on that line is due by. Pure. */
 export function tempsDesLignes(c: CommandeFait, today: string): Map<number, { depuis: string | null; echeance: string; relancesRetard?: string[] }> {
   const out = new Map<number, { depuis: string | null; echeance: string; relancesRetard?: string[] }>()
@@ -512,12 +564,22 @@ export function tempsDesLignes(c: CommandeFait, today: string): Map<number, { de
     const attentes = attentesDe(c.lots.filter((l) => l.idligne === ligne.id))
     const t: EtatTraitement = {
       depuis, delai: ligne.delai, autres: [], attentes,
-      retardClient: attentes.reduce((n, a) => n + (a.au ? depassementClient(a, a.au) : 0), 0),
+      retardClient: retardClientDe(attentes),
       reporteClient: ligne.reporteClient ?? 0,
     }
     out.set(ligne.id, { depuis, echeance: calendrierTraitement(t, today).sortie, ...(c.relancesRetard?.length ? { relancesRetard: c.relancesRetard } : {}) })
   }
   return out
+}
+
+/** The working days the dyer waited on the client for the coloris of one line's lots, up to `fin` (the line's
+ *  first lot received, or today): what « Qualité de service » adds to the first délai promised before judging it
+ *  (lib/qualite-service-sst.ts, Vincent 2026-12-09). Pure. */
+export function joursAttenteLigne(c: Pick<CommandeFait, 'lots'>, idligne: number, fin: string): number {
+  return attentesDe(c.lots.filter((l) => l.idligne === idligne)).reduce((n, a) => {
+    const f = a.au && a.au < fin ? a.au : fin
+    return n + (f > a.du ? joursAttenteClient(a, f) : 0)
+  }, 0)
 }
 
 /** The facts of an order with, on each lot, the time of its line (`LotFait.tempsLigne`). Pure. */
@@ -536,7 +598,7 @@ function traitementDe(c: CommandeFait): EtatTraitement | undefined {
     delai: c.delai,
     autres: (c.delaisLignes ?? []).filter((d) => d > c.delai!),
     attentes,
-    retardClient: attentes.reduce((n, a) => n + (a.au ? depassementClient(a, a.au) : 0), 0),
+    retardClient: retardClientDe(attentes),
     reporteClient: Math.max(0, ...(c.lignesOuvertes ?? []).filter((l) => l.delai === c.delai).map((l) => l.reporteClient ?? 0)),
   }
 }
@@ -546,16 +608,19 @@ export type JourTraitement = 'sst' | 'client' | 'client_prevu' | 'avenir'
 
 export interface CalendrierTraitement {
   /** One entry per working day from the bon (excluded) to the sortie (included);
-   *  empty without a start date. `client_prevu` = what is left of the client's
-   *  5 days, `avenir` = the dyer's days to come. */
+   *  empty without a start date. `client_prevu` = the client's days until the
+   *  relance day, `avenir` = the dyer's days to come. */
   jours: JourTraitement[]
-  /** The answer still waited: since when, working days so far, and the last of the client's 5 days. */
-  attente: { lot: string; depuis: string; jours: number; fin: string } | null
-  /** The client's delay to date, the waited answer's overrun included. */
+  /** The wait not over: since when, working days so far, and the day it is expected to end (the relance day; today
+   *  once the client answered and our « coloris validé » mail is still to send, `reponduLe`). The dyer has no
+   *  clock meanwhile. */
+  attente: { lot: string; depuis: string; jours: number; fin: string; reponduLe: string | null } | null
+  /** The days the dyer waited on the client to date, the wait not over included. */
   retardClient: number
   /** …the part of it no report has put on the délai yet. */
   resteClient: number
-  /** The délai pushed by that part: when the dyer is expected. */
+  /** The délai pushed by the dyer's days of wait not yet reported — while a wait is not over, as if it ended on its
+   *  expected day: when the dyer is expected. */
   sortie: string
 }
 
@@ -565,10 +630,13 @@ const MAX_JOURS_CALENDRIER = 60
  *  the hand. Read from facts only (soumissions sent, answers recorded). Pure. */
 export function calendrierTraitement(t: EtatTraitement, today: string): CalendrierTraitement {
   const enAttente = t.attentes.find((a) => !a.au) ?? null
-  const retardClient = t.retardClient + (enAttente ? depassementClient(enAttente, today) : 0)
+  // The client's days still to come: up to the relance day, while its answer is waited.
+  const finAttente = enAttente && !enAttente.reponduLe ? enAttente.relanceDue ?? today : null
+  const finProjetee = finAttente && finAttente > today ? finAttente : today
+  const retardClient = t.retardClient + (enAttente ? joursAttenteClient(enAttente, today) : 0)
   const resteClient = Math.max(0, retardClient - t.reporteClient)
-  const sortie = resteClient > 0 ? plusJoursOuvres(t.delai, resteClient) : t.delai
-  const finAttente = enAttente ? plusJoursOuvres(enAttente.du, RELANCE_J.soumis) : null
+  const projete = Math.max(0, t.retardClient + (enAttente ? joursAttenteClient(enAttente, finProjetee) : 0) - t.reporteClient)
+  const sortie = projete > 0 ? plusJoursOuvres(t.delai, projete) : t.delai
   const jours: JourTraitement[] = []
   if (t.depuis && t.depuis < sortie) {
     for (let d = plusJoursOuvres(t.depuis, 1); d <= sortie && jours.length < MAX_JOURS_CALENDRIER; d = plusJoursOuvres(d, 1)) {
@@ -578,7 +646,9 @@ export function calendrierTraitement(t: EtatTraitement, today: string): Calendri
   }
   return {
     jours,
-    attente: enAttente ? { lot: enAttente.lot, depuis: enAttente.du, jours: joursOuvresDepuis(enAttente.du, today), fin: finAttente! } : null,
+    attente: enAttente
+      ? { lot: enAttente.lot, depuis: enAttente.du, jours: joursOuvresDepuis(enAttente.du, today), fin: finAttente ?? today, reponduLe: enAttente.reponduLe }
+      : null,
     retardClient,
     resteClient,
     sortie,
@@ -586,13 +656,14 @@ export function calendrierTraitement(t: EtatTraitement, today: string): Calendri
 }
 
 /** Whose move and when to chase while the dyer holds the order (en traitement,
- *  or a solde): the client while a coloris answer is waited (its 5 days, then
- *  ours to chase IT — never the dyer for a délai the client is eating — and
- *  again 5 days after each relance, `relanceClientDue`), else the dyer on its
- *  délai pushed by the client's delay. */
+ *  or a solde): the client while a coloris answer is waited (until the relance
+ *  day, then ours to chase IT — never the dyer for a délai the client is eating —
+ *  `relanceClientDue`), ours once it answered and the « coloris validé » mail is
+ *  still to send, else the dyer on its délai pushed by the days it waited. */
 function chasseTraitement(c: CommandeFait, t: EtatTraitement | undefined): { main: Main; relance: string | null; relancesRetard?: string[] } {
   const enAttente = t?.attentes.find((a) => !a.au)
-  if (enAttente) return { main: 'client', relance: relanceClientDue({ envoyeeLe: enAttente.du, relances: enAttente.relanceLe ? [enAttente.relanceLe] : [] }) }
+  if (enAttente?.reponduLe) return { main: 'nous', relance: plusJoursOuvres(enAttente.reponduLe, RELANCE_J.nous) }
+  if (enAttente) return { main: 'client', relance: enAttente.relanceDue }
   const reste = t ? Math.max(0, t.retardClient - t.reporteClient) : 0
   return {
     main: 'teinturier', relance: t && reste > 0 ? plusJoursOuvres(t.delai, reste) : c.delai,
@@ -758,10 +829,11 @@ function rang(sstatut: string | null): 0 | 1 | 2 {
   return 2
 }
 
-/** One soumission sent, as the reader assembles it. `ts` 'YYYY-MM-DD HH:MM:SS.mmm'. */
-export interface EnvoiSoumission { nature: NatureSoumission; jour: string; ts: string }
+/** One soumission sent, as the reader assembles it. `ts` 'YYYY-MM-DD HH:MM:SS.mmm'. `relancePrevue`: the relance
+ *  day chosen at the send (0114); absent before. */
+export interface EnvoiSoumission { nature: NatureSoumission; jour: string; ts: string; relancePrevue?: string | null }
 /** One relance of the client for an answer still waited (relance_soumission). */
-export interface RelanceSoumission { nature: NatureSoumission; jour: string; ts: string }
+export interface RelanceSoumission { nature: NatureSoumission; jour: string; ts: string; relancePrevue?: string | null }
 /** One answer of the client, its nature resolved. */
 export interface ReponseSoumission { nature: NatureSoumission; accepte: boolean; commentaire: string; ts: string; par: string }
 
@@ -770,9 +842,10 @@ const plusRecent = <T extends { ts: string }>(xs: T[]): T | null =>
 
 /** The lot's soumission of one nature, from its sends and the client's
  *  answers: the latest send still valid (not before `invalideAvant`, the day
- *  the lot came back reworked), the latest answer given after it, and our
+ *  the lot came back reworked), the latest answer given after it, our
  *  relances of the client since that send (an older one chased an older
- *  question). Pure. */
+ *  question), and the next relance day: the one chosen with the latest of those
+ *  mails, else that mail + `joursReponse` working days (RELANCE_J.soumis). Pure. */
 export function faitSoumission(
   nature: NatureSoumission,
   requise: boolean,
@@ -780,16 +853,23 @@ export function faitSoumission(
   reponses: ReponseSoumission[],
   invalideAvant: string | null,
   relances: RelanceSoumission[] = [],
+  joursReponse: number = RELANCE_J.soumis,
 ): SoumissionFait {
   const dernier = plusRecent(envois.filter((e) => e.nature === nature && (!invalideAvant || e.jour >= invalideAvant)))
   if (!dernier) return { requise, envoyeeLe: null, reponse: null }
   const rep = plusRecent(reponses.filter((r) => r.nature === nature && r.ts >= dernier.ts))
-  const jours = relances.filter((r) => r.nature === nature && r.ts >= dernier.ts).map((r) => r.jour).sort()
+  const siennes = relances.filter((r) => r.nature === nature && r.ts >= dernier.ts)
+  const jours = siennes.map((r) => r.jour).sort()
+  // The latest mail that counts as a contact (dernierContactClient: a relance the day of the send is not one).
+  const derniereRelance = plusRecent(siennes.filter((r) => r.jour > dernier.jour))
+  const contact = derniereRelance ?? dernier
+  const relancePrevue = contact.relancePrevue && contact.relancePrevue > contact.jour ? contact.relancePrevue : plusJoursOuvres(contact.jour, joursReponse)
   return {
     requise,
     envoyeeLe: dernier.jour,
     reponse: rep ? { accepte: rep.accepte, commentaire: rep.commentaire, le: rep.ts, par: rep.par } : null,
     ...(jours.length > 0 ? { relances: jours } : {}),
+    relancePrevue,
   }
 }
 
@@ -822,10 +902,11 @@ export async function lireCommandesEnnoblissement(ids: number[]): Promise<Map<nu
       WHERE idtype_doc = ${TYPE_DOC_SOUMISSION} AND idreference = ANY(${cmdIds}) AND COALESCE(invalide, 0) = 0
       GROUP BY idreference, notes, to_char(date, 'YYYY-MM-DD')`,
     // What each send was, since LIVA #1313 (lib/soumission-lot.ts).
-    sql<{ cmd: number; lot: string; nature: NatureSoumission; jour: string; ts: string }[]>`
+    sql<{ cmd: number; lot: string; nature: NatureSoumission; jour: string; ts: string; prevue: string | null }[]>`
       SELECT idcommande_sous_traitant AS cmd, lot, nature,
              to_char(envoyee_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour,
-             to_char(envoyee_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD HH24:MI:SS.MS') AS ts
+             to_char(envoyee_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD HH24:MI:SS.MS') AS ts,
+             to_char(relance_prevue, 'YYYY-MM-DD') AS prevue
       FROM soumission_lot WHERE idcommande_sous_traitant = ANY(${cmdIds})`,
     // The client's answers, recorded on Suivi lots (LIVA #1304; nature since #1313).
     sql<{ cmd: number; lot: string | null; nature: NatureSoumission | null; reponse: number; commentaire: string | null; ts: string; par: string | null }[]>`
@@ -838,10 +919,11 @@ export async function lireCommandesEnnoblissement(ids: number[]): Promise<Map<nu
              to_char(envoye_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD HH24:MI:SS.MS') AS ts
       FROM ok_a_ramer_envoi WHERE idcommande_sous_traitant = ANY(${cmdIds})`,
     // « Relancer le client »: our relances for an answer still waited (0087).
-    sql<{ cmd: number; lot: string; nature: NatureSoumission; jour: string; ts: string }[]>`
+    sql<{ cmd: number; lot: string; nature: NatureSoumission; jour: string; ts: string; prevue: string | null }[]>`
       SELECT idcommande_sous_traitant AS cmd, lot, nature,
              to_char(relance_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour,
-             to_char(relance_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD HH24:MI:SS.MS') AS ts
+             to_char(relance_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD HH24:MI:SS.MS') AS ts,
+             to_char(relance_prevue, 'YYYY-MM-DD') AS prevue
       FROM relance_soumission WHERE idcommande_sous_traitant = ANY(${cmdIds})`,
     // « Relancer l'ennoblisseur »: our relances for its controls (0088).
     sql<{ idsuivilot: number; jour: string }[]>`
@@ -996,7 +1078,7 @@ export async function lireCommandesEnnoblissement(ids: number[]): Promise<Map<nu
     if (!aDesChiffres(e.lot)) continue
     const k = `${e.cmd}:${cleLot(e.lot)}`
     connusDuJour.add(`${k}:${e.jour}`)
-    pousser(k, { nature: e.nature, jour: e.jour, ts: e.ts })
+    pousser(k, { nature: e.nature, jour: e.jour, ts: e.ts, relancePrevue: e.prevue })
   }
   for (const e of envoisMail) {
     const notes = e.notes ?? ''
@@ -1023,7 +1105,7 @@ export async function lireCommandesEnnoblissement(ids: number[]): Promise<Map<nu
   const relancesParCle = new Map<string, RelanceSoumission[]>()
   for (const r of relancesClient) {
     const k = `${r.cmd}:${cleLot(r.lot)}`
-    relancesParCle.set(k, [...(relancesParCle.get(k) ?? []), { nature: r.nature, jour: r.jour, ts: r.ts }])
+    relancesParCle.set(k, [...(relancesParCle.get(k) ?? []), { nature: r.nature, jour: r.jour, ts: r.ts, relancePrevue: r.prevue }])
   }
   const relancesControleParLot = new Map<number, string[]>()
   for (const r of relancesControle) relancesControleParLot.set(Number(r.idsuivilot), [...(relancesControleParLot.get(Number(r.idsuivilot)) ?? []), r.jour])

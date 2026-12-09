@@ -39,8 +39,9 @@ import type { Sql } from 'postgres'
 import { sendMail } from '../lib/gmail.js'
 import { getUserEmail } from '../lib/user-emails.js'
 import {
-  cleLot, depuisEtape, etapeLot, etatCommande, joursOuvresDepuis, lireCommandesEnnoblissement, prealableAttendu, prealablesDetail, relanceClientDue, relanceControleDue, urgenceLot, type Prealable, type EtapeLot, type LotFait, type SoumissionFait,
+  cleLot, depuisEtape, etapeLot, etatCommande, joursOuvresDepuis, lireCommandesEnnoblissement, prealableAttendu, prealablesDetail, relanceChoisie, relanceClientDue, relanceControleDue, relanceDialogue, RELANCE_J, urgenceLot, type Prealable, type EtapeLot, type LotFait, type SoumissionFait,
 } from '../lib/cycle-ennoblissement.js'
+import { aujourdhuiParis } from '../lib/echantillons.js'
 import { enregistrerOkRamer, enregistrerRelanceClient, mailRelanceClient, type LotARelancer, type NatureSoumission } from '../lib/soumission-lot.js'
 import { enregistrerRelanceControle, mailRelanceEnnoblisseur, type LotControleARelancer } from '../lib/relance-controle.js'
 import { findEligibleLots } from './commandes-sous-traitant.js'
@@ -1727,18 +1728,28 @@ suiviLotsRouter.get('/:id/relance-client/email-defaults', async (req: Request, r
       if (c.du_client && Number(c.soumission) === 1) selected.push(r)
       else suggestions.push(r)
     }
-    res.json({ recipients: { selected, suggestions }, ...mailRelanceClient(l), sousTraitantNom: l.client, numero: l.lot })
+    res.json({
+      recipients: { selected, suggestions }, ...mailRelanceClient(l), sousTraitantNom: l.client, numero: l.lot,
+      // The next relance day the dialog proposes, changeable now only (migration 0114).
+      relance: relanceDialogue(aujourdhuiParis(), RELANCE_J.soumis),
+    })
   } catch (err) {
     console.error('Error building relance client email defaults:', err)
     res.status(500).json({ error: 'Internal server error' })
   }
 })
 
+/** The relance mail, with the next relance day chosen in the dialog (0114; absent = the one proposed). */
+const relanceClientBody = okRamerBody.extend({ relance_le: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() })
+
 suiviLotsRouter.post('/:id/relance-client/email', async (req: Request, res: Response) => {
   try {
     if (!(await ensureResponsable(req, res))) return
-    const parsed = okRamerBody.safeParse(req.body)
+    const parsed = relanceClientBody.safeParse(req.body)
     if (!parsed.success) { res.status(400).json({ error: 'Validation failed', details: parsed.error.issues }); return }
+    // Checked before the mail leaves: the next day is written with the relance, once.
+    const relance = relanceChoisie(aujourdhuiParis(), RELANCE_J.soumis, parsed.data.relance_le)
+    if (relance.refus) { res.status(400).json({ error: 'relance_invalide', message: relance.refus }); return }
     const l = await lotRelanceClient(req, res)
     if (!l) return
     const nom = await nomUtilisateur(req.userId!)
@@ -1775,6 +1786,7 @@ suiviLotsRouter.post('/:id/relance-client/email', async (req: Request, res: Resp
     await enregistrerRelanceClient({
       nature: l.nature, idsuivilot: l.id, idcommande: l.cmd, lot: l.lot,
       par: { id: req.userId ?? 0, nom }, destinataires: [...parsed.data.to, ...(parsed.data.cc ?? [])],
+      relancePrevue: relance.date,
     })
     res.json({ ok: true, messageId })
   } catch (err) {

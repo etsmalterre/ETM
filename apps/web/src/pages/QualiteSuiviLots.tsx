@@ -965,7 +965,7 @@ export function QualiteSuiviLots() {
           loadDefaults={() => apiFetch(`/suivi-lots/${selectedId}/relance-client/email-defaults`)}
           onSend={async (p) => {
             await postEmail(`${API_URL}/suivi-lots/${selectedId}/relance-client/email`, p)
-            // The lot is calm again for 5 working days, here and on its dye order.
+            // The lot is calm again until the relance day chosen, here and on its dye order.
             invalidateLotQualityCaches(queryClient)
             queryClient.invalidateQueries({ queryKey: ['commande-sst-journal', cmdId] })
           }}

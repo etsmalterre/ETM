@@ -3196,6 +3196,22 @@ ALTER TABLE suivilot
   ADD COLUMN laizeutile_tirelle double precision DEFAULT 0;
 `,
   },
+  {
+    // The client's answer to a soumission (Vincent 2026-12-09, after MATEL's order 9186):
+    //   - relance_prevue: the day we will chase the client, chosen ONCE when the mail
+    //     leaves (the soumission, then each « Relancer le client »): the working days
+    //     RELANCE_J.soumis (5) proposed, changed at most to 10 working days. Never
+    //     changed afterwards (both tables stay append-only): if we said we would chase
+    //     it on that day, we chase it — moving the date would hide a red. NULL = sent
+    //     before 0114: the computed day (lib/cycle-ennoblissement.ts relanceClientDue).
+    //     The 5 days stay in code (Vincent the same day: no setting, changing the
+    //     date by hand at the send is enough).
+    name: '0114_relance_soumission_prevue',
+    sql: `
+ALTER TABLE soumission_lot ADD COLUMN relance_prevue date;
+ALTER TABLE relance_soumission ADD COLUMN relance_prevue date;
+`,
+  },
 ]
 
 export interface MigrationStatus {

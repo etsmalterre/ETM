@@ -419,6 +419,20 @@ send (`screen_notes.md` § 10). Working days beyond 5
 are the client's own delay (`retardClient`): printed, and the date the dyer is expected slides by as much (`sortie`),
 unless a report already moved the délai. Such a report is due to the **client** (third imputable of a LINE's report,
 migration 0074, pre-filled in the line form), and its days are taken off the delay the dyer carries (`retardClientReports`).
+**Revised 2026-12-09 (Vincent, MATEL order 9186)** — supersedes « beyond 5 » and « 5 working days » above:
+(1) **the relance day is chosen once, at the send** (soumission, then each « Relancer le client »), proposed at
++ `RELANCE_J.soumis` (5, in code: a setting was built and dropped the same day, « ça complique »), at most
+`RELANCE_CLIENT_MAX_J` = 10 working days, stored in `relance_prevue` of `soumission_lot` / `relance_soumission`
+(migration 0114, NULL on older rows = the computed day) and never editable afterwards (« sinon ce serait une
+manière d'enlever le rouge »); `relanceClientDue` reads it. (2) **ALL the client's wait is given back to the dyer**
+(`AttenteClient` = du → au: the « coloris validé » mail, the reception if none, the answer on a refusal;
+`retardClient` = every closed wait + the open one to today; `sortie` projects the open one to its relance day),
+minus what reports already put on the délai (`reporteClient`, never twice). (3) **Answered but not yet passed on**
+= ours (`chasseTraitement` main `nous`, relance = answer + `RELANCE_J.nous`). (4) The espace partenaire shows no
+clock while the answer is waited (`fenetreCommande` null) and the order carries `attenteReponse`
+(earliest lot's `soumisLe`, `reponseAttendueLe` = the chosen day). (5) Qualité de service judges the first promise
+pushed by the client's wait days (`joursClient`). Known limit: a coloris refused then submitted again reads only
+the latest send.
 To do: Clients › Commandes still reads the whole slip as « Retard ennoblisseur ».
 « En réception » existed 2026-10-30 → 11-02 and was merged into En contrôle (Vincent:
 the most important move is a lot's control). The list's search tags are the order steps

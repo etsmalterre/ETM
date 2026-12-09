@@ -234,6 +234,9 @@ export function SendEmailDialog({
   /** Set when the user sends a mail whose « points à signaler » paragraph
    *  was deleted: holds the send mode until they confirm or go back. */
   const [pendingSansPoints, setPendingSansPoints] = useState<{ programme: boolean } | null>(null)
+  /** The relance day of a mail to the client (EmailDefaults.relance): chosen
+   *  here, at the send, and never afterwards. */
+  const [relanceLe, setRelanceLe] = useState('')
 
   // ── Defaults fetch ───────────────────────────────────
   const {
@@ -309,6 +312,7 @@ export function SendEmailDialog({
     }
     setOptionalChecked(checked)
     setPreviewedId(pdfUrl ? 'server' : extraServerAttachments?.[0]?.id ?? null)
+    setRelanceLe(defaults.relance?.proposee ?? '')
     setHydrated(true)
   }, [open, defaults, hydrated, pdfUrl, extraServerAttachments, optionalServerAttachments])
 
@@ -338,6 +342,7 @@ export function SendEmailDialog({
     setSuccessMessage(null)
     setHydrated(false)
     setIsSending(false)
+    setRelanceLe('')
   }, [open])
 
   // ── Chip operations ──────────────────────────────────
@@ -504,6 +509,10 @@ export function SendEmailDialog({
       setErrorMessage(`L'adresse « ${invalide} » n'est pas valide`)
       return
     }
+    if (defaults?.relance && (!relanceLe || relanceLe > defaults.relance.max)) {
+      setErrorMessage(relanceLe ? `La relance ne peut pas dépasser le ${formatJour(defaults.relance.max)}.` : 'Choisissez le jour de la relance.')
+      return
+    }
     if (CORPS_RICHE.length + body.length > 20000) {
       setErrorMessage('Le message est trop long (20 000 caractères au plus, mise en forme comprise).')
       return
@@ -522,6 +531,7 @@ export function SendEmailDialog({
           visibleOptional.map((a) => [a.id, optionalChecked[a.id] === true]),
         ),
         ...(programme ? { programme: true } : {}),
+        ...(relanceLe ? { relanceLe } : {}),
       })
       setSuccessMessage(programme ? 'Envoi programmé' : 'Email envoyé avec succès')
       setTimeout(() => onClose(), 1200)
@@ -530,7 +540,7 @@ export function SendEmailDialog({
     } finally {
       setIsSending(false)
     }
-  }, [selectedRecipients, subject, cc, bcc, body, attachPdf, userAttachments, pdfUrl, onSend, onClose, visibleOptional, optionalChecked, defaults])
+  }, [selectedRecipients, subject, cc, bcc, body, attachPdf, userAttachments, pdfUrl, onSend, onClose, visibleOptional, optionalChecked, defaults, relanceLe])
 
   // Dev-only "Faux envoi" — short-circuits to vincent@etsmalterre.com with
   // dev_skip_send=true so the backend logs envoi_email + flips sstatut
@@ -554,6 +564,7 @@ export function SendEmailDialog({
         // effects (the RC journaled with a soumission, LIVA #1349); nothing is sent.
         optionalAttachments: Object.fromEntries(visibleOptional.map((a) => [a.id, optionalChecked[a.id] === true])),
         devSkipSend: true,
+        ...(relanceLe ? { relanceLe } : {}),
       })
       setSuccessMessage('Faux envoi enregistré (statut mis à jour, aucun email réel envoyé)')
       setTimeout(() => onClose(), 1200)
@@ -562,7 +573,7 @@ export function SendEmailDialog({
     } finally {
       setIsSending(false)
     }
-  }, [subject, body, onSend, onClose, visibleOptional, optionalChecked])
+  }, [subject, body, onSend, onClose, visibleOptional, optionalChecked, relanceLe])
 
   // ── Preview resolution ───────────────────────────────
   // Resolve what the right-pane viewer should render based on previewedId.
@@ -794,6 +805,22 @@ export function SendEmailDialog({
                       <CheckCircle2 className="h-4 w-4 flex-shrink-0 mt-0.5" />
                       <p className="flex-1">{successMessage}</p>
                     </div>
+                  )}
+                  {defaults?.relance && (
+                    <label className="flex items-center gap-2 text-sm" title="La relance du client tombera ce jour-là. Elle ne se change plus après l’envoi.">
+                      <CalendarClock className="h-4 w-4 text-accent flex-shrink-0" />
+                      <span className="font-medium">Prochaine relance le</span>
+                      <input
+                        type="date"
+                        value={relanceLe}
+                        min={lendemain()}
+                        max={defaults.relance.max}
+                        onChange={(e) => setRelanceLe(e.target.value)}
+                        disabled={isSending || !!successMessage}
+                        className="h-8 px-2.5 text-sm rounded-md border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring"
+                      />
+                      <span className="text-xs text-muted-foreground">non modifiable après l’envoi</span>
+                    </label>
                   )}
                   <div className="flex justify-end gap-2 items-center">
                     {secondaryAction && (
@@ -1083,4 +1110,16 @@ export function SendEmailDialog({
       </DialogContent>
     </Dialog>
   )
+}
+
+/** « 18/12 » from a YYYY-MM-DD day. */
+function formatJour(jour: string): string {
+  return `${jour.slice(8, 10)}/${jour.slice(5, 7)}`
+}
+
+/** Tomorrow, local day, YYYY-MM-DD: the earliest relance the server accepts. */
+function lendemain(): string {
+  const d = new Date()
+  d.setDate(d.getDate() + 1)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }

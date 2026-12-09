@@ -59,10 +59,14 @@ export function natureInferee(envoi: string, reception: string | null, demandees
 
 // ── « Relancer le client » (Vincent 2026-11-27) ──────────
 //
-// The client has RELANCE_J.soumis working days (5) to answer a soumission.
-// Beyond, the lot is red on Suivi lots; the relance is an e-mail sent from
-// there to the client's soumission contacts, recorded in relance_soumission.
-// It moves OUR next chase only (lib/cycle-ennoblissement.ts `relanceClientDue`).
+// The client answers a soumission until the relance day chosen when the mail
+// left (RELANCE_J.soumis = 5 working days proposed, at most
+// RELANCE_CLIENT_MAX_J; Vincent 2026-12-09, migration 0114). Beyond, the lot is
+// red on Suivi lots; the relance is an e-mail sent from there to the client's
+// soumission contacts, recorded in relance_soumission with the next relance day
+// chosen the same way. Neither day is ever changed afterwards: if we said we
+// would chase the client that day, we chase it (lib/cycle-ennoblissement.ts
+// `relanceClientDue`).
 
 /** What the relance mail names. Dates 'YYYY-MM-DD'. */
 export interface LotARelancer {
@@ -116,18 +120,19 @@ export async function enregistrerSoumission(opts: {
   idcommandeClient: number
   par: { id: number; nom: string }
   destinataires: string[]
+  /** The relance day chosen in the dialog (`refusRelancePrevue` checked), 'YYYY-MM-DD'. */
+  relancePrevue: string
 }): Promise<void> {
   await mpsPg()`
     INSERT INTO soumission_lot (nature, idcommande_sous_traitant, idligne_commande_sous_traitant, idsuivilot, lot,
-                                idcommande_client, envoyee_par_id, envoyee_par, destinataires)
+                                idcommande_client, envoyee_par_id, envoyee_par, destinataires, relance_prevue)
     VALUES (${opts.nature}, ${opts.idcommande}, ${opts.ligneId}, ${opts.idsuivilot}, ${opts.lot.trim()},
-            ${opts.idcommandeClient}, ${opts.par.id}, ${opts.par.nom}, ${opts.destinataires.join(', ')})`
+            ${opts.idcommandeClient}, ${opts.par.id}, ${opts.par.nom}, ${opts.destinataires.join(', ')}, ${opts.relancePrevue})`
 }
 
 /** « Relancer le client » (Vincent 2026-11-27): the relance e-mail left for a
  *  soumission whose answer is waited. The fact the cycle reads to push OUR next
- *  chase 5 working days further (lib/cycle-ennoblissement.ts `relanceClientDue`);
- *  the client's own delay never restarts. Table `relance_soumission` (0087),
+ *  chase to the day chosen with it (lib/cycle-ennoblissement.ts `relanceClientDue`). Table `relance_soumission` (0087),
  *  append-only — and never an envoi_email row of type 15, which is a soumission. */
 export async function enregistrerRelanceClient(opts: {
   nature: NatureSoumission
@@ -136,10 +141,12 @@ export async function enregistrerRelanceClient(opts: {
   lot: string
   par: { id: number; nom: string }
   destinataires: string[]
+  /** The next relance day chosen in the dialog (`refusRelancePrevue` checked), 'YYYY-MM-DD'. */
+  relancePrevue: string
 }): Promise<void> {
   await mpsPg()`
-    INSERT INTO relance_soumission (nature, idsuivilot, idcommande_sous_traitant, lot, relance_par_id, relance_par, destinataires)
-    VALUES (${opts.nature}, ${opts.idsuivilot}, ${opts.idcommande}, ${opts.lot.trim()}, ${opts.par.id}, ${opts.par.nom}, ${opts.destinataires.join(', ')})`
+    INSERT INTO relance_soumission (nature, idsuivilot, idcommande_sous_traitant, lot, relance_par_id, relance_par, destinataires, relance_prevue)
+    VALUES (${opts.nature}, ${opts.idsuivilot}, ${opts.idcommande}, ${opts.lot.trim()}, ${opts.par.id}, ${opts.par.nom}, ${opts.destinataires.join(', ')}, ${opts.relancePrevue})`
 }
 
 export async function enregistrerOkRamer(opts: {

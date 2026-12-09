@@ -19,6 +19,16 @@ import type { Sql } from 'postgres'
 import { mpsPg } from './mps-pg.js'
 import { cleLot } from './cycle-ennoblissement.js'
 
+/** A mail to the client in the journal: to whom, and the relance day chosen when it left (0114, Vincent 2026-12-09:
+ *  the person who sent it chose it, the entry says so). Pure. */
+export function detailMailClient(destinataires: string | null, relancePrevue: string | null): string | null {
+  const parts = [
+    destinataires ? `À ${destinataires}` : null,
+    relancePrevue ? `Relance prévue le ${relancePrevue.slice(8, 10)}/${relancePrevue.slice(5, 7)}/${relancePrevue.slice(0, 4)}` : null,
+  ].filter(Boolean)
+  return parts.length > 0 ? parts.join(' · ') : null
+}
+
 export type EvenementLot =
   | 'reception'
   | 'mesures_ennoblisseur'
@@ -164,8 +174,9 @@ export async function lireJournalLot(idsuivilot: number, sql: Sql = mpsPg()): Pr
   const [propres, soumissions, reponses, okRamer, rcs, dispenses, reprises, verdicts, labo, relancesClient, relancesControle] = await Promise.all([
     sql<{ evenement: string; detail: string | null; par: string | null; le: Date; source: string }[]>`
       SELECT evenement, detail, par, le, source FROM journal_lot WHERE idsuivilot = ${idsuivilot} ORDER BY le, id`,
-    sql<{ nature: string; lot: string; le: Date; par: string | null; destinataires: string | null; idsuivilot: number }[]>`
-      SELECT nature, lot, envoyee_le AS le, envoyee_par AS par, destinataires, idsuivilot FROM soumission_lot
+    sql<{ nature: string; lot: string; le: Date; par: string | null; destinataires: string | null; idsuivilot: number; prevue: string | null }[]>`
+      SELECT nature, lot, envoyee_le AS le, envoyee_par AS par, destinataires, idsuivilot,
+             to_char(relance_prevue, 'YYYY-MM-DD') AS prevue FROM soumission_lot
       WHERE idsuivilot = ${idsuivilot} OR (idcommande_sous_traitant = ${cmd} AND ${cmd} > 0)`,
     sql<{ nature: string | null; lot: string | null; reponse: number; commentaire: string | null; le: Date | null; jour: string | null; par: string | null; idsuivilot: number }[]>`
       SELECT nature, lot::text AS lot, COALESCE(reponse, 0)::int AS reponse, commentaire, saisi_le AS le,
@@ -189,8 +200,9 @@ export async function lireJournalLot(idsuivilot: number, sql: Sql = mpsPg()): Pr
     sql<{ termine_le: Date | null; jete_le: Date | null; a_jeter_depuis: Date | null; a_jeter_motif: string | null }[]>`
       SELECT termine_le, jete_le, a_jeter_depuis, a_jeter_motif FROM tirelle_labo WHERE idsuivilot = ${idsuivilot}`,
     // « Relancer le client »: the relance e-mails for a soumission's answer (lib/soumission-lot.ts, 0087).
-    sql<{ nature: string; le: Date; par: string | null; destinataires: string | null }[]>`
-      SELECT nature, relance_le AS le, relance_par AS par, destinataires FROM relance_soumission WHERE idsuivilot = ${idsuivilot}`,
+    sql<{ nature: string; le: Date; par: string | null; destinataires: string | null; prevue: string | null }[]>`
+      SELECT nature, relance_le AS le, relance_par AS par, destinataires,
+             to_char(relance_prevue, 'YYYY-MM-DD') AS prevue FROM relance_soumission WHERE idsuivilot = ${idsuivilot}`,
     // « Relancer l'ennoblisseur »: the relance e-mails for the dyer's controls (lib/relance-controle.ts, 0088).
     sql<{ le: Date; par: string | null; destinataires: string | null }[]>`
       SELECT relance_le AS le, relance_par AS par, destinataires FROM relance_controle WHERE idsuivilot = ${idsuivilot}`,
@@ -231,7 +243,7 @@ export async function lireJournalLot(idsuivilot: number, sql: Sql = mpsPg()): Pr
     out.push({
       le: iso(s.le), type: 'soumission',
       titre: s.nature === 'coloris' ? 'Coloris soumis au client' : 'Stabilités soumises au client',
-      detail: s.destinataires ? `À ${s.destinataires}` : null, par: s.par, auteur: s.par ? 'personne' : 'inconnu',
+      detail: detailMailClient(s.destinataires, s.prevue), par: s.par, auteur: s.par ? 'personne' : 'inconnu',
     })
   }
   for (const r of reponses) {
@@ -248,7 +260,7 @@ export async function lireJournalLot(idsuivilot: number, sql: Sql = mpsPg()): Pr
     out.push({
       le: iso(r.le), type: 'relance_client',
       titre: r.nature === 'coloris' ? 'Client relancé pour le coloris' : 'Client relancé pour les stabilités',
-      detail: r.destinataires ? `À ${r.destinataires}` : null, par: r.par, auteur: r.par ? 'personne' : 'inconnu',
+      detail: detailMailClient(r.destinataires, r.prevue), par: r.par, auteur: r.par ? 'personne' : 'inconnu',
     })
   }
   // Not in the partner's journal (lib/espace-partenaire-journal.ts, a closed list): it received the mail.

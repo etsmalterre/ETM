@@ -15,7 +15,7 @@ describe('qualité de service du partenaire', () => {
 
   it('maps an ETM line to the portal’s, article « REF - coloris »', () => {
     const l: LigneRespect = {
-      idcommande: 9146, idligne: 9135, reference: '029A', delaiPromis: '2026-12-04', commandeLe: '2026-11-05',
+      idcommande: 9146, idligne: 9135, reference: '029A', delaiPromis: '2026-12-04', joursClient: 0, commandeLe: '2026-11-05',
       dureeJours: 12, premiereReception: '2026-11-24', retard: 0, ecart: -8, enRetardOuvert: false,
     }
     expect(ligneService(l, '029A - 0612 marine')).toEqual({

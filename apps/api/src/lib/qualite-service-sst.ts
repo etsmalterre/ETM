@@ -13,7 +13,10 @@
 //      answer, else the capture-once `date_delai`, else `date_livraison`)
 //      against the first lot received (suivilot.date). A délai moved later
 //      for the client does not excuse the dyer, nor accuse it: only the first
-//      promise is judged.
+//      promise is judged — pushed, since 2026-12-09 (Vincent, order 9186), by
+//      every working day the dyer waited on Malterre's client for a coloris on
+//      that line (send → « coloris validé » mail, lib/cycle-ennoblissement.ts
+//      `joursAttenteLigne`): the same days its order's clock gives it back.
 //
 // Native PostgreSQL, flat reads merged in JS. Pure rules exported for tests.
 
@@ -21,6 +24,7 @@ import { mpsPg } from './mps-pg.js'
 import { DELAI_PREMIERE_DEMANDE_J, lireFaitsDelai, type FaitsDelai } from './delai-sst.js'
 import { fermetures as lireFermetures, standards, STANDARDS_DEFAUT } from './delais-standards.js'
 import { joursOuvresEntre as joursOuvresYmd, type Periode } from './jours-ouvres.js'
+import { joursAttenteLigne, lireCommandesEnnoblissement, plusJoursOuvres } from './cycle-ennoblissement.js'
 
 /** Working days from `a` to `b` (YYYY-MM-DD; b after a → positive): weekends, French holidays and the
  *  partner's closures out (lib/jours-ouvres.ts). Pure. */
@@ -63,7 +67,11 @@ export interface LigneRespect {
   idcommande: number
   idligne: number
   reference: string
+  /** The first délai promised. */
   delaiPromis: string
+  /** Working days the dyer waited on the client for a coloris on this line: the promise judged is
+   *  `delaiPromis` + these (2026-12-09). */
+  joursClient: number
   /** The order date (commande_sous_traitant.date_commande), YYYY-MM-DD */
   commandeLe: string | null
   /** Working days from the order to the first lot received (to today while open): the real délai, compared
@@ -79,6 +87,23 @@ export interface LigneRespect {
   enRetardOuvert: boolean
 }
 
+/** The promise judged: the first délai + the working days the dyer waited on the client (2026-12-09). Pure. */
+export const promesseJugee = (promis: string, joursClient: number): string => (joursClient > 0 ? plusJoursOuvres(promis, joursClient) : promis)
+
+/** The working days each line waited on the client for a coloris, up to its first lot received (or `aujourdhui`).
+ *  Lines of orders read through the dye cycle's own reader, never re-derived. */
+export async function joursClientDesLignes(lignes: readonly { cmd: number; id: number; recu: string | null }[], aujourdhui: string): Promise<Map<number, number>> {
+  const out = new Map<number, number>()
+  if (lignes.length === 0) return out
+  const faits = await lireCommandesEnnoblissement([...new Set(lignes.map((l) => l.cmd))])
+  for (const l of lignes) {
+    const c = faits.get(l.cmd)
+    const n = c ? joursAttenteLigne(c, l.id, l.recu ?? aujourdhui) : 0
+    if (n > 0) out.set(l.id, n)
+  }
+  return out
+}
+
 /** Working days from the promise to `fin` (the first lot received, or today while nothing came back), in the
  *  partner's calendar: `ecart` signed (negative = early), `retard` the same clamped at 0. Pure. */
 export function ecartDelai(promis: string, fin: string, fermetures: readonly Periode[] = []): { retard: number; ecart: number } {
@@ -92,12 +117,12 @@ export function ecartDelai(promis: string, fin: string, fermetures: readonly Per
  * The same expressions as the lines' query of `qualiteService` — change both together. Read by the espace
  * partenaire's order list (lib/espace-partenaire-commandes.ts), so an order says there what its dot says here.
  */
-export async function promessesDesLignes(idsLignes: readonly number[]): Promise<Map<number, { promis: string | null; recu: string | null }>> {
+export async function promessesDesLignes(idsLignes: readonly number[], aujourdhui: string): Promise<Map<number, { promis: string | null; recu: string | null }>> {
   const out = new Map<number, { promis: string | null; recu: string | null }>()
   const ids = [...new Set(idsLignes.filter((x) => x > 0))]
   if (ids.length === 0) return out
-  const rows = await mpsPg()<{ id: number; promis: string | null; recu: string | null; donne: string | null }[]>`
-    SELECT l.idligne_commande_sous_traitant AS id,
+  const rows = await mpsPg()<{ id: number; cmd: number; promis: string | null; recu: string | null; donne: string | null }[]>`
+    SELECT l.idligne_commande_sous_traitant AS id, l.idcommande_sous_traitant AS cmd,
            to_char(COALESCE(l.date_delai, l.date_livraison), 'YYYY-MM-DD') AS promis,
            to_char(s.premier, 'YYYY-MM-DD') AS recu,
            to_char(d.donne, 'YYYY-MM-DD') AS donne
@@ -110,7 +135,12 @@ export async function promessesDesLignes(idsLignes: readonly number[]): Promise<
                WHERE type = 'delai_recu' AND delai_donne IS NOT NULL AND idligne_commande_sous_traitant = ANY(${ids})
                ORDER BY idligne_commande_sous_traitant, le) d ON d.ligne = l.idligne_commande_sous_traitant
     WHERE l.idligne_commande_sous_traitant = ANY(${ids}) AND l.type = 2`
-  for (const r of rows) out.set(Number(r.id), { promis: r.donne ?? r.promis, recu: r.recu })
+  // The promise judged: pushed by the days the dyer waited on the client (2026-12-09).
+  const client = await joursClientDesLignes(rows.map((r) => ({ cmd: Number(r.cmd), id: Number(r.id), recu: r.recu })), aujourdhui)
+  for (const r of rows) {
+    const promis = r.donne ?? r.promis
+    out.set(Number(r.id), { promis: promis ? promesseJugee(promis, client.get(Number(r.id)) ?? 0) : null, recu: r.recu })
+  }
   return out
 }
 
@@ -236,16 +266,19 @@ export async function qualiteService(idsousTraitant: number, depuis: string, auj
   // Its closures, past ones included: a closed month is no délai (MATEL, August 2026).
   const fermes = (await lireFermetures([idsousTraitant], true)).get(idsousTraitant) ?? []
   const jo = (a: string, b: string) => joursOuvresEntre(a, b, fermes)
+  const client = await joursClientDesLignes(lignesRows.map((l) => ({ cmd: Number(l.cmd), id: Number(l.id), recu: l.recu })), aujourdhui)
   const lignes: LigneRespect[] = []
   for (const l of lignesRows) {
     const promis = l.donne ?? l.promis
     if (!promis) continue
-    const base = { idcommande: Number(l.cmd), idligne: Number(l.id), reference: (l.reference ?? '').trim(), delaiPromis: promis, commandeLe: l.commande }
+    const joursClient = client.get(Number(l.id)) ?? 0
+    const juge = promesseJugee(promis, joursClient)
+    const base = { idcommande: Number(l.cmd), idligne: Number(l.id), reference: (l.reference ?? '').trim(), delaiPromis: promis, joursClient, commandeLe: l.commande }
     const duree = (fin: string) => (l.commande ? Math.max(0, jo(l.commande, fin)) : null)
     if (l.recu) {
-      lignes.push({ ...base, dureeJours: duree(l.recu), premiereReception: l.recu, ...ecartDelai(promis, l.recu, fermes), enRetardOuvert: false })
-    } else if (!l.termine && !Number(l.soldee) && promis < aujourdhui) {
-      lignes.push({ ...base, dureeJours: duree(aujourdhui), premiereReception: null, ...ecartDelai(promis, aujourdhui, fermes), enRetardOuvert: true })
+      lignes.push({ ...base, dureeJours: duree(l.recu), premiereReception: l.recu, ...ecartDelai(juge, l.recu, fermes), enRetardOuvert: false })
+    } else if (!l.termine && !Number(l.soldee) && juge < aujourdhui) {
+      lignes.push({ ...base, dureeJours: duree(aujourdhui), premiereReception: null, ...ecartDelai(juge, aujourdhui, fermes), enRetardOuvert: true })
     }
   }
   lignes.sort((a, b) => (b.premiereReception ?? '9999').localeCompare(a.premiereReception ?? '9999') || b.idligne - a.idligne)

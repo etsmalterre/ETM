@@ -52,11 +52,16 @@
 //    the day ETM itself turns the order or the lot red. Waiting is never red. Never add the clocks that are not
 //    the partner's: Malterre's own steps and chase dates. ONE clock that is not the partner's IS told since
 //    2026-11-27 (Vincent, reversing « never the client's days on a soumission »): while the client's answer to a
-//    COLORIS soumission is waited, the lot says since when, the day the answer is expected (5 working days after
-//    the send, then after each relance of Malterre) and how many times Malterre chased (`attenteReponse`) — the
-//    partner's matter waits on it. Shown in neutral, never red: it is not the partner's to act on. Still never
-//    told: the client itself, who was written to, the stabilités soumission. The dyer's délai is pushed by what
-//    the client took beyond its 5: the resulting day is `sortie`. The bon de commande PDF is the document Malterre e-mails: it carries what was sent
+//    COLORIS soumission is waited, the lot says since when, the day the answer is expected (the relance day
+//    Malterre chose when the mail left: 5 working days by default, at most 10, set once — then the same after
+//    each relance) and how many times Malterre chased (`attenteReponse`) — the partner's matter waits on it.
+//    Shown in neutral, never red: it is not the partner's to act on. Still never told: the client itself, who was
+//    written to, the stabilités soumission. Since 2026-12-09 (Vincent, order 9186 of MATEL: red on its délai
+//    while the client had not answered, and one more day every day) the ORDER has no clock either while such an
+//    answer is waited on the line it follows, or the « coloris validé » mail is still Malterre's to send
+//    (`fenetreCommande`), and says the wait in the same words (`CommandeResume.attenteReponse`, optional). Once
+//    the dyer is told, its délai is pushed by EVERY working day it waited, from the send to that mail
+//    (lib/cycle-ennoblissement.ts `attentesDe`): the resulting day is `sortie`. The bon de commande PDF is the document Malterre e-mails: it carries what was sent
 //    (the partner's own prices included) and nothing is added to it here.
 //  - Since 2026-11-27 (Vincent: « mettre le document BL à disposition ») an order's page and a lot's page hand
 //    the partner its OWN delivery papers back (`documents`): the PDFs the BL agent filed on the order, and only
@@ -230,8 +235,11 @@ export interface CommandeResume {
   /** « REF - coloris » of each line. */
   articles: string[]
   /** The partner's clock at this step (a délai to give, the treatment up to its délai); null when the step is
-   *  not its own, or has no date. */
+   *  not its own, or has no date — and while the order waits on Malterre's client for a coloris. */
   fenetre: Fenetre | null
+  /** The coloris answer the order waits for (the earliest of its lots waiting on one, `attenteReponseLot`): shown in
+   *  neutral instead of the clock. Optional in the portal's contract (2026-12-09); null when nothing is waited. */
+  attenteReponse: AttenteReponse | null
   /** Once everything is back (« en contrôle », « terminée »): whether the délai was kept. null before that, or
    *  when nothing can be measured (no délai recorded, no lot). */
   respect: Respect | null
@@ -353,7 +361,8 @@ export interface Lot {
 export interface AttenteReponse {
   /** The day the coloris was submitted. */
   soumisLe: string
-  /** The day the answer is expected: 5 working days after the latest of the send and Malterre's relances. */
+  /** The day the answer is expected: the relance day Malterre chose when its latest mail left (the send, then each
+   *  relance; 5 working days by default). */
   reponseAttendueLe: string
   /** Malterre's latest relance; null = not chased yet. */
   relanceLe: string | null
@@ -500,8 +509,10 @@ export function fenetre(depuis: string, echeance: string, today: string, rougeLe
  *  - a délai to give: from the bon de commande to the day ETM expects the answer (lib/delai-sst.ts `echeanceDelai`:
  *    3 working days, or the day Malterre pushed it to); a line left without a délai on an order already under
  *    way is counted from the bon too;
- *  - en traitement: from the bon to its own délai, pushed by what Malterre's client took beyond its days on a
- *    coloris (`calendrierTraitement().sortie`) — red on that day, as the order is in ETM;
+ *  - en traitement: from the bon to its own délai, pushed by every working day it waited on a coloris answer
+ *    (`calendrierTraitement().sortie`) — red on that day, as the order is in ETM. No clock while it still waits
+ *    (`calendrierTraitement().attente`: the client's answer, or Malterre's « coloris validé » mail): waiting is
+ *    never red, and the day it is told the clock starts again with those days given back (Vincent 2026-12-09);
  *  - anything else is not the partner's time. */
 export function fenetreCommande(
   etape: EtapeCommandePartenaire, etat: Pick<EtatCommande, 'delai' | 'traitement'> | null, envoyee: string | null, today: string,
@@ -513,8 +524,9 @@ export function fenetreCommande(
   }
   if (etape === 'en_traitement' && etat?.traitement) {
     const depuis = etat.traitement.depuis ?? envoyee
-    const sortie = calendrierTraitement(etat.traitement, today).sortie
-    return depuis && depuis < sortie ? fenetre(depuis, sortie, today, true) : null
+    const cal = calendrierTraitement(etat.traitement, today)
+    if (cal.attente) return null
+    return depuis && depuis < cal.sortie ? fenetre(depuis, cal.sortie, today, true) : null
   }
   return null
 }
@@ -540,7 +552,8 @@ export function fenetreLot(fait: LotFait, etape: EtapeLotPartenaire, today: stri
 /** The wait for the answer to a coloris soumission, as the partner reads it (Vincent 2026-11-27): only while that
  *  answer is really waited — ETM's `coloris_soumis`; not `ok_ramer_a_envoyer`, where the answer came and the
  *  partner still reads « coloris soumis » until Malterre passes it on. The day expected is ETM's own chase date
- *  (`relanceClientDue`): the send + 5 working days, then each relance + 5. Pure. */
+ *  (`relanceClientDue`): the day chosen when the soumission left (the send + 5 working days by default), then the
+ *  one chosen at each relance. Pure. */
 export function attenteReponseLot(fait: LotFait, etape: EtapeLotPartenaire): AttenteReponse | null {
   if (etape !== 'coloris_soumis' || etapeLot(fait) !== 'coloris_soumis' || !fait.coloris.envoyeeLe) return null
   const relances = fait.coloris.relances ?? []
@@ -550,6 +563,15 @@ export function attenteReponseLot(fait: LotFait, etape: EtapeLotPartenaire): Att
     relanceLe: relances.at(-1) ?? null,
     relances: relances.length,
   }
+}
+
+/** The order's wait for a coloris answer, as the partner reads it: the one of its lots waiting longest (earliest
+ *  soumission). Pure. */
+export function attenteReponseCommande(lots: readonly { fait: LotFait; etape: EtapeLotPartenaire }[]): AttenteReponse | null {
+  return lots
+    .map((l) => attenteReponseLot(l.fait, l.etape))
+    .filter((a): a is AttenteReponse => !!a)
+    .sort((a, b) => a.soumisLe.localeCompare(b.soumisLe))[0] ?? null
 }
 
 /** The steps of a lot at which the partner may type its measures: once it finishes the lot (coloris validé, or
@@ -870,6 +892,7 @@ interface Vue {
   entete: Entete
   etape: EtapeCommandePartenaire
   fenetre: Fenetre | null
+  attenteReponse: AttenteReponse | null
   respect: Respect | null
   actions: string[]
   lignes: LigneVue[]
@@ -902,7 +925,7 @@ async function vues(idSousTraitant: number, idCommande?: number, lotsDepuis?: st
   const lignesOuvertes = lignes.filter((l) => ouvertes.includes(l.cmd))
   // The délai kept or not is the orders' business: the list of lots does not read it.
   const [promesses, fermes] = lotsDepuis ? [new Map<number, { promis: string | null; recu: string | null }>(), [] as Periode[]] : await Promise.all([
-    promessesDesLignes(lignes.map((l) => l.id)),
+    promessesDesLignes(lignes.map((l) => l.id), aujourdhui()),
     lireFermetures([idSousTraitant], true).then((m) => m.get(idSousTraitant) ?? []),
   ])
   // The quality actions an order still in hand is under (Vincent 2026-11-26: the dyer must know from the day the
@@ -938,6 +961,7 @@ async function vues(idSousTraitant: number, idCommande?: number, lotsDepuis?: st
     if (etape === 'terminee' && horsFenetre(entete)) continue // finished without being closed, out of the window
     out.push({
       entete, etape, lignes: lignesV, lots, fenetre: fenetreCommande(etape, etat, entete.envoyee, aujourdhui()),
+      attenteReponse: etape === 'terminee' ? null : attenteReponseCommande(lots),
       // Judged once everything is back: before that the partner's clock (`fenetre`) says where it stands.
       respect: etape === 'en_controle' || etape === 'terminee'
         ? respectCommande(ls.map((l) => promesses.get(l.id) ?? { promis: null, recu: null }), fermes) : null,
@@ -965,6 +989,7 @@ function resume(v: Vue, noms: Map<number, { reference: string; coloris: string }
     lotsAVous: v.etape === 'terminee' ? 0 : v.lots.filter((l) => LOT_A_VOUS.has(l.etape)).length,
     articles: [...new Set(v.lignes.map((l) => article(noms.get(l.row.id)?.reference ?? '', noms.get(l.row.id)?.coloris ?? '')).filter(Boolean))],
     fenetre: v.fenetre,
+    attenteReponse: v.attenteReponse,
     respect: v.respect,
     actionsQualite: v.actions,
   }

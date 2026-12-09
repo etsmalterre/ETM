@@ -80,7 +80,8 @@ import {
 import { sstDeleteBlocker } from '../lib/sst-delete.js'
 import { isRectiligneType, LINE_TYPE_RECTILIGNE } from '../lib/sst-line-kind.js'
 import { etapeTricotage, etatsTricotage, familleOfTypeSst, parseFamille, tricoteurIds, type EtatTricotage, type SstFamille, type TricotagePhase } from '../lib/sst-tricotage.js'
-import { calendrierTraitement, cleLot, delaiDepasse, etatCommande, joursOuvresDepuis, lireCommandesEnnoblissement, urgenceCommande, urgenceDemandeeDe, type EtapeCommande, type EtapeLot, type EtatCommande } from '../lib/cycle-ennoblissement.js'
+import { aujourdhuiParis } from '../lib/echantillons.js'
+import { calendrierTraitement, cleLot, delaiDepasse, etatCommande, joursOuvresDepuis, lireCommandesEnnoblissement, relanceChoisie, relanceDialogue, RELANCE_J, urgenceCommande, urgenceDemandeeDe, type EtapeCommande, type EtapeLot, type EtatCommande } from '../lib/cycle-ennoblissement.js'
 import { raisonCommandeSst, tricobotAttend, type CompteurTricobotSst, type FaitsRaisonSst } from '../lib/raison-commande-sst.js'
 import {
   loadRectiligneRefLabels,
@@ -4376,7 +4377,8 @@ commandesSousTraitantRouter.get('/:id/soumission/email-defaults', async (req: Re
     if (!params) { res.status(400).json({ error: 'Missing or invalid lot params' }); return }
     const defaults = await buildSoumissionEmailDefaults(id, params)
     if (!defaults) { res.status(404).json({ error: 'Lot not eligible for this commande' }); return }
-    res.json(defaults)
+    // The relance day the dialog proposes, changeable now only (migration 0114).
+    res.json({ ...defaults, relance: relanceDialogue(aujourdhuiParis(), RELANCE_J.soumis) })
   } catch (err) {
     console.error('Error building soumission email defaults:', err)
     res.status(500).json({ error: 'Internal server error' })
@@ -4401,6 +4403,8 @@ const soumissionEmailBody = z.object({
   nature: z.enum(['coloris', 'stabilites']).optional(),
   /** The client's RC ticked in the dialog (LIVA #1349); attached only when it applies. */
   attach_rc: z.boolean().optional(),
+  /** The day we will chase the client, chosen in the dialog (0114); absent = the one proposed. Never changed after. */
+  relance_le: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   // Dev-only — see emailBody for semantics.
   dev_skip_send: z.boolean().optional(),
 })
@@ -4422,6 +4426,9 @@ commandesSousTraitantRouter.post('/:id/soumission/email', async (req: Request, r
     }
     const refus = refusLotSuffixe(parsed.data.lot)
     if (refus) { res.status(400).json({ error: 'lot_suffixe', message: refus }); return }
+    // Checked before anything leaves: the day is written with the soumission, once.
+    const relance = relanceChoisie(aujourdhuiParis(), RELANCE_J.soumis, parsed.data.relance_le)
+    if (relance.refus) { res.status(400).json({ error: 'relance_invalide', message: relance.refus }); return }
     const lotParams: SoumissionLotParams = {
       IDref_fini: parsed.data.ref_fini,
       IDColoris: parsed.data.coloris,
@@ -4553,6 +4560,7 @@ commandesSousTraitantRouter.post('/:id/soumission/email', async (req: Request, r
         idcommandeClient: lotParams.IDcommande_client,
         par: { id: req.userId, nom: await nomUtilisateur(req.userId) },
         destinataires: allRecipients,
+        relancePrevue: relance.date,
       })
     } catch (err) {
       console.error(`Soumission journal failed for commande=${id} lot=${lotParams.lot}:`, err)

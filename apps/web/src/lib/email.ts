@@ -32,6 +32,11 @@ export interface EmailDefaults {
    *  pre-ticked when the client's inclureRapportQualite flag is set). When
    *  absent, the dialog falls back to the caller-side `defaultChecked`. */
   optional_attachments?: Array<{ id: string; default_checked: boolean }>
+  /** A mail to the client that waits for its answer (soumission, « Relancer le
+   *  client »): the relance day proposed (YYYY-MM-DD) and the farthest one the
+   *  server accepts. The dialog shows a « Relance le » date; the day chosen is
+   *  written with the mail, once, and cannot be moved afterwards. */
+  relance?: { proposee: string; max: string }
   /** What the client must be told about this document (BL: roll observations
    *  shown on the BL, Ml non facturés — LIVA #1266). The server already wrote
    *  them into `body` under POINTS_A_SIGNALER_TITRE; the dialog asks for a
@@ -75,6 +80,8 @@ export interface SendPayload {
   /** Set when the user clicked the dialog's « Programmer » button (prop
    *  `programmer`) instead of Envoyer: the caller schedules the send. */
   programme?: boolean
+  /** The relance day chosen in the dialog (EmailDefaults.relance), YYYY-MM-DD. */
+  relanceLe?: string
 }
 
 /** Split a comma/semicolon/newline-separated recipient string into trimmed,
@@ -126,6 +133,7 @@ export async function postEmail(
   if (payload.bcc.length > 0) body.bcc = payload.bcc
   if (opts?.includeAttachPdf) body.attach_pdf = payload.attachPdf
   if (payload.devSkipSend) body.dev_skip_send = true
+  if (payload.relanceLe) body.relance_le = payload.relanceLe
 
   if (payload.userAttachments.length > 0) {
     body.extra_attachments = await Promise.all(

@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { SANS_SOUMISSION, type EtapeLot, type LotFait } from './cycle-ennoblissement.js'
+import {
+  SANS_SOUMISSION, etatCommande, etatLot, plusJoursOuvres, relanceChoisie, urgenceCommande, urgenceLot,
+  type CommandeFait, type EtapeLot, type LotFait, type SoumissionFait,
+} from './cycle-ennoblissement.js'
 import {
   article, debutDouzeMois, etapeCommandePartenaire, etapeLignePartenaire, etapeLotPartenaire, lotsVus, LOT_A_VOUS,
   deuxMoisAvant, fenetre, fenetreCommande, fenetreLot, LOT_MESURABLE, mesuresDuLot, mesuresMalterre, sansMouvementDepuis, tolerancesRef,
-  respectCommande, libelleDefaut, attenteReponseLot, defautsDuBl,
+  respectCommande, libelleDefaut, attenteReponseLot, attenteReponseCommande, defautsDuBl,
 } from './espace-partenaire-commandes.js'
 import { CONTROLES_PAR_DEFAUT, type ControlesRef } from './controles-lot.js'
 
@@ -45,9 +48,9 @@ describe('the partner’s time at a step', () => {
     const traitement = { depuis: '2026-11-02', delai: '2026-11-25', autres: [], attentes: [], retardClient: 0, reporteClient: 0 }
     expect(fenetreCommande('en_traitement', { traitement }, '2026-11-02', '2026-11-24')).toMatchObject({ depuis: '2026-11-02', echeance: '2026-11-25', depassee: false })
     expect(fenetreCommande('en_traitement', { traitement }, '2026-11-02', '2026-11-25')!.depassee).toBe(true)
-    // What the client took beyond its five days on a coloris is not the dyer's: its délai is pushed by it.
-    const avecClient = { ...traitement, attentes: [{ lot: 'MA1', du: '2026-11-09', au: '2026-11-18' }], retardClient: 2 }
-    expect(fenetreCommande('en_traitement', { traitement: avecClient }, '2026-11-02', '2026-11-25')).toMatchObject({ echeance: '2026-11-27', depassee: false })
+    // The days the dyer waited on a coloris answer are given back: its délai is pushed by them (6: 11/11 is a holiday).
+    const avecClient = { ...traitement, attentes: [{ lot: 'MA1', du: '2026-11-09', reponduLe: '2026-11-18', au: '2026-11-18', relanceDue: null }], retardClient: 6 }
+    expect(fenetreCommande('en_traitement', { traitement: avecClient }, '2026-11-02', '2026-11-25')).toMatchObject({ echeance: plusJoursOuvres('2026-11-25', 6), depassee: false })
     expect(fenetreCommande('en_traitement', {}, '2026-11-02', '2026-11-25')).toBeNull()
     expect(fenetreCommande('en_controle', { traitement }, '2026-11-02', '2026-11-25')).toBeNull()
     expect(fenetreCommande('terminee', { traitement }, '2026-11-02', '2026-11-25')).toBeNull()
@@ -307,5 +310,64 @@ describe('article', () => {
   it('reads « REF - coloris »', () => {
     expect(article('029A', ' 0912 NOIR ')).toBe('029A - 0912 NOIR')
     expect(article('186D', '')).toBe('186D')
+  })
+})
+
+describe('order 9186 of MATEL: no clock while the client answers, every day of it given back (Vincent 2026-12-09)', () => {
+  // Line 9175 due Wed 2026-12-09, bon sent Wed 2026-11-25; lot MA109919's coloris submitted Wed 2026-12-02.
+  const coloris = (p: Partial<SoumissionFait> = {}): SoumissionFait => ({ requise: true, envoyeeLe: '2026-12-02', reponse: null, ...p })
+  const lot = (p: Partial<LotFait> = {}): LotFait => ({
+    lot: 'MA109919', idsuivilot: 1, idligne: 9175, etat: 5, reception: null, mesuresTeinturier: false, tirelleMesuree: false,
+    coloris: coloris(), stabilites: SANS_SOUMISSION, ...p,
+  })
+  const commande = (l: LotFait): CommandeFait => ({
+    est_soldee: false, rangStatut: 2, delai: '2026-12-09', delaisLignes: ['2026-12-09'],
+    delaiFaits: { demandeLe: '2026-11-25', dateNotif: null, relances: [], reports: [], reponduLe: '2026-11-26' },
+    lignesOuvertes: [{ id: 9175, delai: '2026-12-09' }], lots: [l], ecruChezTeinturier: 1,
+  })
+  const horloge = (l: LotFait, today: string) => fenetreCommande('en_traitement', etatCommande(commande(l)), '2026-11-25', today)
+  const lotVu = (l: LotFait) => ({ fait: l, etape: 'coloris_soumis' as const })
+
+  it('read on 9/12 and 10/12, no answer: neutral for MATEL — no clock, the wait told instead', () => {
+    expect(horloge(lot(), '2026-12-09')).toBeNull()
+    expect(horloge(lot(), '2026-12-10')).toBeNull()
+    expect(attenteReponseCommande([lotVu(lot())])).toEqual({ soumisLe: '2026-12-02', reponseAttendueLe: '2026-12-09', relanceLe: null, relances: 0 })
+    // For Malterre, the client is to chase on 9/12 (that is ours), never the dyer.
+    expect(etatCommande(commande(lot()))).toMatchObject({ main: 'client', relance: '2026-12-09' })
+  })
+
+  it('answered 11/12 and passed on the same day: the seven working days come back, MATEL is due 18/12', () => {
+    const repondu = lot({
+      coloris: coloris({ reponse: { accepte: true, commentaire: '', le: '2026-12-11 10:00:00.000' } }), okRamerLe: '2026-12-11',
+    })
+    expect(horloge(repondu, '2026-12-11')).toMatchObject({ depuis: '2026-11-25', echeance: '2026-12-18', depassee: false })
+    expect(etatCommande(commande(repondu))).toMatchObject({ main: 'teinturier', relance: '2026-12-18' })
+    expect(attenteReponseCommande([{ fait: repondu, etape: 'coloris_valide' }])).toBeNull()
+  })
+
+  it('answered 11/12, the « coloris validé » mail not sent: still no clock for MATEL, the mail is ours', () => {
+    const aTransmettre = lot({ coloris: coloris({ reponse: { accepte: true, commentaire: '', le: '2026-12-11 10:00:00.000' } }) })
+    expect(horloge(aTransmettre, '2026-12-11')).toBeNull()
+    expect(etatCommande(commande(aTransmettre))).toMatchObject({ main: 'nous', relance: '2026-12-14' })
+  })
+
+  it('a relance day chosen at the send: the client’s day, ours to chase only then, the same day told to MATEL', () => {
+    // Chosen 7 working days out (Fri 11/12) instead of the 5 proposed.
+    const choisi = lot({ coloris: coloris({ relancePrevue: '2026-12-11' }) })
+    expect(urgenceLot(choisi, '2026-12-10')).toBeNull()
+    expect(urgenceLot(choisi, '2026-12-11')).toEqual({ niveau: 'rouge', raison: 'Relancer le client aujourd’hui' })
+    expect(urgenceCommande(etatCommande(commande(choisi)), '2026-12-10')).toBeNull()
+    expect(urgenceCommande(etatCommande(commande(choisi)), '2026-12-11')).toBe('late')
+    expect(etatLot(choisi)).toMatchObject({ relance: '2026-12-11', fenetre: { depuis: '2026-12-02', delai: 7 } })
+    expect(attenteReponseCommande([lotVu(choisi)])!.reponseAttendueLe).toBe('2026-12-11')
+  })
+
+  it('the relance day: 5 working days proposed, any day up to 10 accepted, nothing after nor before tomorrow', () => {
+    expect(relanceChoisie('2026-12-02', 5)).toEqual({ date: '2026-12-09', refus: null })
+    expect(relanceChoisie('2026-12-02', 5, '2026-12-11')).toEqual({ date: '2026-12-11', refus: null })
+    expect(relanceChoisie('2026-12-02', 5, '2026-12-16').refus).toBeNull()
+    expect(relanceChoisie('2026-12-02', 5, '2026-12-17').refus).toMatch(/10 jours ouvrés/)
+    expect(relanceChoisie('2026-12-02', 5, '2026-12-02').refus).toMatch(/après aujourd’hui/)
+    expect(relanceChoisie('2026-12-02', 5, '12/12/2026').refus).toMatch(/invalide/)
   })
 })

@@ -211,11 +211,12 @@ interface TraitementCycle {
   autres: string[]
   /** One entry per working day from the bon to the sortie: who held the hand
    *  (API calendrierTraitement). client = waiting for a coloris answer,
-   *  client_prevu = what is left of the client's 5 days. */
+   *  client_prevu = the days left until the relance day chosen at the send. */
   jours: ('sst' | 'client' | 'client_prevu' | 'avenir')[]
   /** The coloris answer still waited from the client. */
-  attente: { lot: string; depuis: string; jours: number; fin: string } | null
-  /** Working days the client took beyond its 5: its own delay, never the dyer's. */
+  attente: { lot: string; depuis: string; jours: number; fin: string; reponduLe: string | null } | null
+  /** Working days the client held its coloris answer (2026-12-09: all of them, given
+   *  back to the dyer): its own delay, never the dyer's. */
   retardClient: number
   /** …the part no report has put on the délai yet. */
   resteClient: number
@@ -225,8 +226,6 @@ interface TraitementCycle {
   joursSst: number
   joursRestants: number
 }
-/** Working days the client gets to answer a soumission (API RELANCE_J.soumis). */
-const REPONSE_CLIENT_J = 5
 
 /** Tricotage: where the order stands inside its status (API etapeTricotage). */
 interface EtapeTricotage {
@@ -2200,7 +2199,7 @@ function LignesSection({
     // The client's late coloris answer is known: a report of this line's délai starts as its own.
     const t = commande.cycle?.traitement
     if (t && t.resteClient > 0 && l.date_livraison === t.delai.replace(/-/g, '')) {
-      setReportForm({ imputable: 'client', motif: `Réponse coloris du client : ${t.resteClient} j ouvré${t.resteClient > 1 ? 's' : ''} au-delà des ${REPONSE_CLIENT_J} prévus` })
+      setReportForm({ imputable: 'client', motif: `Réponse coloris du client : ${t.resteClient} j ouvré${t.resteClient > 1 ? 's' : ''} pour répondre` })
     } else if (l.reprise) {
       // A lot of the line is in reprise: pushing the délai is the expected gesture, its
       // motif starts as the reprise's. Who it is due to stays the person's call.
@@ -2748,7 +2747,7 @@ function LineCard({
                 </span>
               )}
               {retardClient > 0 && (
-                <span className="font-medium text-violet-700" title="Jours ouvrés pris par le client au-delà de ses 5 pour répondre au coloris : son retard, pas celui du sous-traitant">
+                <span className="font-medium text-violet-700" title="Jours ouvrés pris par le client pour répondre au coloris : son retard, pas celui du sous-traitant">
                   {(livreeLe || attente || overdue >= 1 || reprise || retard > 0) && <span className="text-muted-foreground font-normal">· </span>}
                   client +{retardClient} j
                 </span>
@@ -7742,9 +7741,9 @@ function LotEnCours({ lot: l }: { lot: LotCycle }) {
  *  dyer's time from the bon de commande to the earliest open line's délai, one
  *  segment per working day coloured by WHO HELD THE HAND — sky the dyer, violet
  *  the client answering a coloris soumission (the dyed matter waits at the dyer;
- *  pale violet = what is left of its 5 days), grey the days to come. The client's
- *  days beyond 5 are its own delay: printed, and the date the dyer is expected
- *  slides by as much. Read from facts (API calendrierTraitement), nothing typed.
+ *  pale violet = the days left until the relance day chosen at the send), grey the
+ *  days to come. Every day the client held the answer is its own delay (2026-12-09):
+ *  printed, and the date the dyer is expected slides by as much. Read from facts (API calendrierTraitement), nothing typed.
  *  Colour = the order's own (API urgenceCommande, the list card's); the délai
  *  stays each line's — later lines are only named. No Ml: the line cards carry
  *  what came back. */
@@ -7757,9 +7756,8 @@ function TraitementBloc({ traitement, niveau, solde, mainClient, retardAPart }: 
   /** The order waits on the client (a coloris answer): the chase is the client's. */
   mainClient: boolean
 }) {
-  const { jours, attente, retardClient, resteClient, joursRestants: restants } = traitement
+  const { jours, attente, joursRestants: restants } = traitement
   const jjmm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
-  const decale = resteClient > 0
   const teinte = niveau === 'rouge' ? 'red' : niveau === 'ambre' ? 'amber' : null
   // A dyer's alert tints the dyer's days; the client's days stay violet whoever is chased.
   const sstClass = retardAPart ? 'bg-sky-500' : !mainClient && teinte === 'red' ? 'bg-red-500' : !mainClient && teinte === 'amber' ? 'bg-amber-500' : 'bg-sky-500'
@@ -7778,7 +7776,6 @@ function TraitementBloc({ traitement, niveau, solde, mainClient, retardAPart }: 
           <p className="text-base font-semibold leading-snug">{solde ? 'Solde chez l’ennoblisseur' : 'En traitement'}</p>
           <p className="text-xs text-muted-foreground">
             Sortie prévue le {formatHfsqlDate(traitement.sortie.replace(/-/g, ''))}
-            {decale && <span className="text-violet-700"> ({jjmm(traitement.delai)} + {resteClient} j client)</span>}
           </p>
         </div>
         <div className="flex-shrink-0 text-right">
@@ -7805,7 +7802,7 @@ function TraitementBloc({ traitement, niveau, solde, mainClient, retardAPart }: 
             {clientVu && (
               <span className="inline-flex items-center gap-1">
                 <span className="h-1.5 w-1.5 rounded-full bg-violet-500" />Client {traitement.joursClient} j
-                {attente && <span>sur {REPONSE_CLIENT_J}</span>}
+                {attente && !attente.reponduLe && <span>· relance le {jjmm(attente.fin)}</span>}
               </span>
             )}
           </p>
@@ -7820,16 +7817,11 @@ function TraitementBloc({ traitement, niveau, solde, mainClient, retardAPart }: 
           // the list card and in the line's délai corner — not a third time here (Vincent 2026-11-11).
           : null
         const autres = traitement.autres.length > 0
-        if (!texte && !autres && retardClient === 0) return null
+        if (!texte && !autres) return null
         return (
           <div className="mt-1.5 space-y-0.5 text-xs">
             {texte && (
               <p className={cn(teinte === 'red' ? 'text-red-700 font-medium' : 'text-amber-700 font-medium')}>{texte}</p>
-            )}
-            {retardClient > 0 && (
-              <p className="font-medium text-violet-700">
-                Réponse du client : +{retardClient} j ouvré{retardClient > 1 ? 's' : ''} au-delà de ses {REPONSE_CLIENT_J}, son retard sur sa commande
-              </p>
             )}
             {autres && (
               <p className="text-muted-foreground">
