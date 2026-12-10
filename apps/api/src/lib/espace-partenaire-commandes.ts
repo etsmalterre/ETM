@@ -399,7 +399,7 @@ export interface PieceLot {
 
 /** Everything the partner reads of one lot's quality. */
 export interface LotDetail extends LotPartenaire {
-  /** null when the reference asks Malterre no control. `coloris`: against the rond 0, null = not judged. */
+  /** null when the reference asks Malterre no control. `coloris`: against the bib, null = not judged. */
   controleMalterre: { mesures: MesureMalterre[]; coloris: 'conforme' | 'ecart' | null } | null
   pieces: PieceLot[]
   /** The rolls' mean rendement and the band they are judged by. */

@@ -3,7 +3,7 @@
 //
 //   Contrôle ennoblisseur  the dyer's laize, poids, stabilités and vrillage (suivilot *_sst)
 //   Contrôle Malterre      our laize, poids, stabilités and vrillage on the tirelle (*_tirelle),
-//                          + the coloris against the rond 0 on a dyed fini (lib/coloris-lot.ts, #1332)
+//                          + the coloris against the bib on a dyed fini (lib/coloris-lot.ts, #1332)
 //
 // Since #1345 (2026-11-02, Pierrot: « nous ne faisions pas les retraits sur les
 // bords côtes », lots MA109555 / MA109549 blocked) the reference says WHICH
@@ -54,7 +54,7 @@ export interface MesuresLot {
   /** Malterre only: allongement H / L, NULL / absent = not measured (lib/allongement.ts). */
   allongementH?: number | null
   allongementL?: number | null
-  /** Malterre only: the coloris is owed (dyed fini, not the rond 0) and not given yet. */
+  /** Malterre only: the coloris is owed (dyed fini) and not given yet. */
   colorisManquant?: boolean
 }
 

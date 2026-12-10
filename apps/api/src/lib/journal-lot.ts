@@ -121,7 +121,7 @@ export async function noterMesures(idsuivilot: number, avant: MesuresLot | null,
     const v = apres.coloris_tirelle
     await noterLot({
       idsuivilot, evenement: 'coloris_malterre', par,
-      detail: v === 'conforme' ? 'Conforme au rond 0' : v === 'ecart' ? 'Écart avec le rond 0' : 'Effacé',
+      detail: v === 'conforme' ? 'Conforme au bib' : v === 'ecart' ? 'Écart avec le bib' : 'Effacé',
     })
   }
 }

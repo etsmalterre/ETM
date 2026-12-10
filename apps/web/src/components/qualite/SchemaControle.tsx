@@ -14,7 +14,7 @@ const LEGENDES: Record<SchemaKind, { titre: string; texte: string }> = {
   stabH: { titre: 'Stabilité hauteur', texte: 'Retrait dans la hauteur après lavage, en % (négatif = le tissu rétrécit).' },
   stabL: { titre: 'Stabilité largeur', texte: 'Retrait dans la largeur après lavage, en % (négatif = le tissu rétrécit).' },
   vrillage: { titre: 'Vrillage', texte: 'Les colonnes de mailles se décalent sur le côté entre le haut et le bas de la tirelle. Conforme jusqu’à 5 %.' },
-  // No sentence: the hover already names the rond 0 and lists the last lots (Vincent 2026-11-02).
+  // No sentence: the hover already names the bib and lists the last lots (Vincent 2026-11-02).
   coloris: { titre: 'Coloris', texte: '' },
 }
 
@@ -127,9 +127,10 @@ function Dessin({ kind }: { kind: SchemaKind }) {
     case 'coloris':
       return (
         <>
-          <circle cx={50} cy={55} r={24} className="fill-zinc-300 stroke-primary" strokeWidth={1.5} />
+          {/* the bib: the lab's small dyed square, validated by the client */}
+          <rect x={27} y={32} width={46} height={46} rx={3} className="fill-zinc-300 stroke-primary" strokeWidth={1.5} />
           <circle cx={110} cy={55} r={24} className="fill-zinc-200 stroke-primary" strokeWidth={1.5} />
-          <text x={50} y={97} textAnchor="middle" className="fill-muted-foreground text-[10px]">rond 0</text>
+          <text x={50} y={97} textAnchor="middle" className="fill-muted-foreground text-[10px]">bib</text>
           <text x={110} y={97} textAnchor="middle" className="fill-muted-foreground text-[10px]">ce lot</text>
           <Fleche x1={72} y1={55} x2={88} y2={55} />
         </>

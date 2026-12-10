@@ -60,7 +60,9 @@ export interface LotLabo {
   mesures: MesuresTirelle
   tolerances: Tolerances
   hors: Record<'laize' | 'laizeutile' | 'poids' | 'stabh' | 'stabl' | 'vrillage' | 'allongementh' | 'allongementl' | 'coloris', boolean | null>
-  rond0: { lot: string; date: string | null; estCeLot: boolean } | null
+  /** The coloris's client-validated bib (its étude coloris); null = ETM knows
+   *  none (the binder's) or not a dyed fini. Absent on an older API. */
+  bib?: { etude: number; date: string | null } | null
   emplacement: string
   /** The lot's observations — the same field as Qualité › Suivi lots in ETM. */
   observations: string

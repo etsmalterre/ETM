@@ -252,7 +252,7 @@ interface SuiviLotDetail {
   laizeUtile_tirelle?: number
   /** The fiche's laize utile min · max; 0 = no bound. */
   laize_utile_tolerance?: { min: number; max: number }
-  /** Malterre's coloris check against the rond 0 (LIVA #1332). Absent on an older API. */
+  /** Malterre's coloris check against the bib (LIVA #1332). Absent on an older API. */
   coloris_tirelle?: 'conforme' | 'ecart' | null
   coloris_controle?: ColorisControle
   /** Where the lab tablet (apps/tirelle) stands on the lot; null = not in the lab. */
@@ -310,11 +310,11 @@ interface LotColoris {
 }
 
 interface ColorisControle {
-  /** The lot owes the check: dyed fini and not the rond 0. */
+  /** The lot owes the check: every lot of a dyed fini. */
   demande: boolean
-  /** The first lot of this ref + coloris: its round is the reference in the binder. */
-  rond0: { idsuivilot: number; lot: string; date: string | null } | null
-  est_rond0: boolean
+  /** The coloris's client-validated bib (its étude coloris); null = not in
+   *  ETM, the binder's. Absent on an older API. */
+  bib?: { idetude_col: number; acceptee_le: string | null } | null
   /** Last lots of the ref + coloris, newest first. */
   historique: LotColoris[]
 }
@@ -2882,7 +2882,7 @@ function ControlesCartes({
             <KVAllongement label="Allong. L" titre="Allongement en largeur" field="allongementL_tirelle" detailVal={detail.allongementL_tirelle ?? null} tol={tolAllong?.l} isEditing={isEditing} edit={edit} onEditField={onEditField} />
           </>
         )}
-        {detail.coloris_controle && (detail.coloris_controle.demande || detail.coloris_controle.est_rond0) && (
+        {detail.coloris_controle?.demande && (
           <KVColoris controle={detail.coloris_controle} detailVal={detail.coloris_tirelle ?? null} isEditing={isEditing} edit={edit} onEditField={onEditField} />
         )}
         {detail.labo && (
@@ -3200,9 +3200,10 @@ function KVAllongement({
 }
 
 /** Malterre's coloris check (LIVA #1332): Laetitia's round of the tirelle
- *  against the rond 0 of the ref + coloris in the binder — Conforme or Écart,
- *  the why in the observations. The rond 0 lot owes nothing: its round IS the
- *  reference. Hover: the drawing + the binder as ETM sees it. */
+ *  against the BIB of the ref + coloris (the client-validated square of its
+ *  étude coloris, 2026-12-10) — Conforme or Écart, the why in the
+ *  observations. Every lot owes it, the first one too. Hover: the drawing,
+ *  the bib's étude and the last lots' verdicts. */
 function KVColoris({
   controle,
   detailVal,
@@ -3218,24 +3219,21 @@ function KVColoris({
 }) {
   const current = isEditing && edit ? (edit.coloris_tirelle || null) : detailVal
   const sansValeur = useContext(CarteSansValeur) && !(isEditing && !!edit)
-  const r0 = controle.rond0
+  const bib = controle.bib ?? null
   const classeur = (
     <div className="w-[220px]">
       <SchemaControle kind="coloris" />
       <p className="mt-1 text-[11px] font-normal">
-        {r0
-          ? `Rond 0 : lot ${r0.lot || '—'}${r0.date ? ` du ${formatHfsqlDate(r0.date.replace(/-/g, ''))}` : ''}`
-          : 'Rond 0 inconnu (coloris du lot non renseigné).'}
+        {bib
+          ? `Bib : étude n° ${bib.idetude_col}${bib.acceptee_le ? `, accepté le ${formatHfsqlDate(bib.acceptee_le.replace(/-/g, ''))}` : ''}`
+          : 'Bib non retrouvé dans ETM : celui du classeur.'}
       </p>
       {controle.historique.length > 0 && (
         <div className="mt-2 border-t border-border/60 pt-1.5 space-y-0.5">
           <p className="text-[10px] uppercase tracking-wide text-muted-foreground font-semibold">Derniers lots</p>
           {controle.historique.map((h) => (
             <div key={h.idsuivilot} className="flex items-center justify-between gap-2 text-[11px] font-normal">
-              <span className="tabular-nums truncate">
-                {h.lot || '—'}
-                {h.idsuivilot === r0?.idsuivilot && <span className="ml-1 text-amber-700 font-medium">rond 0</span>}
-              </span>
+              <span className="tabular-nums truncate">{h.lot || '—'}</span>
               <span className={cn(
                 h.verdict === 'conforme' && 'text-green-700',
                 h.verdict === 'ecart' && 'text-destructive',
@@ -3257,39 +3255,33 @@ function KVColoris({
         {/* Empty value slot, as wide as the measures', so the verdict centres on the gauges above. */}
         {!sansValeur && <span className={cn('flex-shrink-0', isEditing ? 'w-[96px]' : 'w-[58px]')} />}
         <div className="flex-1 min-w-0 pl-1 flex justify-center">
-        {controle.est_rond0 ? (
-          <span className="text-xs text-amber-700 font-medium">Rond 0 de la réf. - coloris</span>
+        {isEditing && edit ? (
+          <span className="flex-shrink-0 inline-flex rounded-md border border-input bg-white overflow-hidden">
+            {([['conforme', 'Conforme'], ['ecart', 'Écart']] as const).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                // A second click on the active choice clears it (not compared yet).
+                onClick={() => onEditField('coloris_tirelle', edit.coloris_tirelle === k ? '' : k)}
+                className={cn(
+                  'px-2.5 h-7 text-xs transition-colors',
+                  k === 'ecart' && 'border-l border-input',
+                  edit.coloris_tirelle === k
+                    ? (k === 'conforme' ? 'bg-green-600 text-white font-medium' : 'bg-destructive text-white font-medium')
+                    : 'text-muted-foreground hover:bg-accent/10',
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </span>
+        ) : current ? (
+          <span className="flex-shrink-0 inline-flex items-center gap-1.5 text-sm">
+            <ConformMarker conform={current === 'conforme'} />
+            {current === 'conforme' ? 'Conforme' : 'Écart'}
+          </span>
         ) : (
-          <>
-            {isEditing && edit ? (
-              <span className="flex-shrink-0 inline-flex rounded-md border border-input bg-white overflow-hidden">
-                {([['conforme', 'Conforme'], ['ecart', 'Écart']] as const).map(([k, label]) => (
-                  <button
-                    key={k}
-                    type="button"
-                    // A second click on the active choice clears it (not compared yet).
-                    onClick={() => onEditField('coloris_tirelle', edit.coloris_tirelle === k ? '' : k)}
-                    className={cn(
-                      'px-2.5 h-7 text-xs transition-colors',
-                      k === 'ecart' && 'border-l border-input',
-                      edit.coloris_tirelle === k
-                        ? (k === 'conforme' ? 'bg-green-600 text-white font-medium' : 'bg-destructive text-white font-medium')
-                        : 'text-muted-foreground hover:bg-accent/10',
-                    )}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </span>
-            ) : current ? (
-              <span className="flex-shrink-0 inline-flex items-center gap-1.5 text-sm">
-                <ConformMarker conform={current === 'conforme'} />
-                {current === 'conforme' ? 'Conforme' : 'Écart'}
-              </span>
-            ) : (
-              <span className="flex-shrink-0 text-xs italic text-muted-foreground">à comparer</span>
-            )}
-          </>
+          <span className="flex-shrink-0 text-xs italic text-muted-foreground">à comparer</span>
         )}
         </div>
       </div>

@@ -89,7 +89,7 @@ for (const r of rows) {
     if (tir) ajouts.push({ id, evenement: 'mesures_malterre', detail: tir, ...par })
     if ('coloris_tirelle' in b && (avant?.coloris_tirelle ?? null) !== apres.coloris_tirelle) {
       const v = apres.coloris_tirelle
-      ajouts.push({ id, evenement: 'coloris_malterre', detail: v === 'conforme' ? 'Conforme au rond 0' : v === 'ecart' ? 'Écart avec le rond 0' : 'Effacé', ...par })
+      ajouts.push({ id, evenement: 'coloris_malterre', detail: v === 'conforme' ? 'Conforme au bib' : v === 'ecart' ? 'Écart avec le bib' : 'Effacé', ...par })
     }
     continue
   }

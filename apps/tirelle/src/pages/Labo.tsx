@@ -534,26 +534,6 @@ function Erreur({ e }: { e: unknown }) {
   )
 }
 
-function InfoRond0({ lot }: { lot: LotLabo }) {
-  const r0 = lot.rond0
-  if (r0?.estCeLot) {
-    return (
-      <p className="rounded-lg bg-gold/15 border border-gold/40 px-3 py-1.5 text-sm">
-        <strong>Premier lot de ce coloris :</strong> son rond devient le rond 0 du classeur.
-      </p>
-    )
-  }
-  if (!r0) {
-    return <p className="text-sm text-muted-foreground">Aucun rond 0 connu dans ETM pour ce coloris : comparez avec le classeur.</p>
-  }
-  return (
-    <p className="text-sm text-muted-foreground">
-      Sortez le <strong className="text-foreground">rond 0</strong> : lot <strong className="tabular-nums text-foreground">{r0.lot}</strong>
-      {r0.date && <> du {jour(r0.date)}</>}, rangez le nouveau à côté.
-    </p>
-  )
-}
-
 // ── Before the wash ─────────────────────────────────────
 
 function AvantLavage({ lot, correction = false, onAnnuler, onFait }: {
@@ -620,7 +600,6 @@ function AvantLavage({ lot, correction = false, onAnnuler, onFait }: {
       {(correction || !mesureRond) && (
         <Consigne icone={correction ? Pencil : Scissors}>
           <p>{correction ? 'Correction des mesures avant lavage : le lot reste en contrôles après lavage.' : decoupe}</p>
-          {!demande('coloris') && lot.rond0?.estCeLot && <InfoRond0 lot={lot} />}
         </Consigne>
       )}
       {/* One row: the round's measures beside its coloris, as tall as each
@@ -658,7 +637,13 @@ function AvantLavage({ lot, correction = false, onAnnuler, onFait }: {
           </Tache>
         )}
         {demande('coloris') && (
-              <Tache n={++n} titre="Comparer le coloris au rond 0" fait={!!coloris}>
+              <Tache n={++n} titre="Comparer le coloris au bib" fait={!!coloris}
+                droite={lot.bib && (
+                  <span className="text-sm text-muted-foreground">
+                    Étude n° <strong className="tabular-nums text-foreground">{lot.bib.etude}</strong>
+                    {lot.bib.date && <> · validé le {jour(lot.bib.date)}</>}
+                  </span>
+                )}>
                 {/* The two buttons grow to the measures' height: big targets. */}
                 <div className="flex-1 grid grid-cols-2 gap-3">
                   {([['conforme', 'Conforme', CheckCircle2], ['ecart', 'Écart', AlertTriangle]] as const).map(([v, libelle, Icone]) => (

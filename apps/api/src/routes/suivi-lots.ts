@@ -55,7 +55,7 @@ import { etatLaboDuLot } from '../lib/tirelle-labo.js'
 import { lireJournalLot, lireMesuresCotes, noterLot, noterMesures } from '../lib/journal-lot.js'
 import { lireSaisieStab, StabInvalide, valeurStab } from '../lib/stabilites.js'
 import { AllongementInvalide, lireSaisieAllongement, valeurAllongement, type ChampAllongement } from '../lib/allongement.js'
-import { colorisAControler, colorisDemande, historiqueColoris, lireVerdictColoris, rondsZero, rondZeroDe } from '../lib/coloris-lot.js'
+import { bibs, colorisDemande, historiqueColoris, lireVerdictColoris } from '../lib/coloris-lot.js'
 
 export const suiviLotsRouter: RouterType = Router()
 
@@ -747,16 +747,14 @@ suiviLotsRouter.get('/:id', async (req: Request, res: Response) => {
         }
       })()),
 
-      // Coloris against the rond 0 (LIVA #1332, lib/coloris-lot.ts).
+      // Coloris against the bib (LIVA #1332, lib/coloris-lot.ts).
       coloris_tirelle: lireVerdictColoris((await mpsPg()<{ v: string | null }[]>`
         SELECT coloris_tirelle AS v FROM suivilot WHERE idsuivilot = ${id}`)[0]?.v),
       coloris_controle: await (async () => {
-        if (!colorisDemande(avecTeinture)) return { demande: false, rond0: null, est_rond0: false, historique: [] }
-        const r0 = rondZeroDe(await rondsZero([{ ref: IDref_fini, coloris: IDref_fini_colori }]), IDref_fini, IDref_fini_colori)
+        if (!colorisDemande(avecTeinture)) return { demande: false, bib: null, historique: [] }
         return {
-          demande: colorisAControler(avecTeinture, id, r0),
-          rond0: r0,
-          est_rond0: r0?.idsuivilot === id,
+          demande: true,
+          bib: (await bibs([IDref_fini_colori])).get(IDref_fini_colori) ?? null,
           historique: await historiqueColoris(IDref_fini, IDref_fini_colori),
         }
       })(),

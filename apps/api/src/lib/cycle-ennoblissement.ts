@@ -69,7 +69,7 @@ import { urgenceDemandee, urgencesLignes, type UrgenceLigne } from './urgence-ss
 import { lireRelancesRetard, retardCalme } from './relance-retard-sst.js'
 import { natureInferee, naturesDemandees, type NatureSoumission } from './soumission-lot.js'
 import { CONTROLES_PAR_DEFAUT, controlesDeRef, mesuresManquantes, type ControlesRef } from './controles-lot.js'
-import { colorisAControler, rondsZero, rondZeroDe, type RondZero } from './coloris-lot.js'
+import { colorisAControler } from './coloris-lot.js'
 
 export type EtapeLot =
   | 'coloris_soumis'
@@ -1038,13 +1038,9 @@ export async function lireCommandesEnnoblissement(ids: number[]): Promise<Map<nu
       FROM ref_fini WHERE idref_fini = ANY(${refsLots})`
     for (const r of rows) { controlesParRef.set(Number(r.id), controlesDeRef(r)); teinteParRef.set(Number(r.id), Number(r.avec_teinture)) }
   }
-  // The coloris control (#1332) skips the rond 0, the first lot of a ref + coloris.
-  const rond0 = await rondsZero(lots.map((s) => ({ ref: Number(s.idref_fini), coloris: Number(s.idref_fini_colori) })))
-  const colorisManquant = (s: (typeof lots)[number], ref: number) => {
-    if (s.coloris_tirelle) return false
-    const r0: RondZero | null = rondZeroDe(rond0, ref, Number(s.idref_fini_colori))
-    return colorisAControler(teinteParRef.get(ref) ?? 0, Number(s.idsuivilot), r0)
-  }
+  // The coloris control (#1332): every lot of a dyed fini, against its bib.
+  const colorisManquant = (s: (typeof lots)[number], ref: number) =>
+    !s.coloris_tirelle && colorisAControler(teinteParRef.get(ref) ?? 0)
   /** The control facts of one suivilot row. */
   const controlesDuLot = (s: (typeof lots)[number]) => {
     const ref = Number(s.idref_fini) > 0 ? Number(s.idref_fini) : Number(ligneParId.get(Number(s.ligne))?.idref_fini)

@@ -8,7 +8,8 @@
 //     it) out of each tirelle, weighs the round, measures the laize (hors tout,
 //     and on the few references that ask it the laize utile between the glued
 //     lisières, #1448), compares
-//     the round with the « rond 0 » of the ref + coloris in the binder, and on
+//     the round with the BIB of the ref + coloris (the client-validated square
+//     of the étude coloris, lib/coloris-lot.ts), and on
 //     the references that ask it stretches a 10 cm strip both ways beside a
 //     ruler: the allongement H / L in % (lib/allongement.ts, 2026-11-10);
 //   - the squares are washed and dried, as many at once as she likes;
@@ -41,7 +42,7 @@ import {
   type ControlesRef,
   type MesuresDemandees,
 } from './controles-lot.js'
-import { colorisAControler, rondsZero, rondZeroDe, lireVerdictColoris, type VerdictColoris } from './coloris-lot.js'
+import { bibs, colorisAControler, lireVerdictColoris, type VerdictColoris } from './coloris-lot.js'
 import { horsBornes, horsRetrait } from './analyse-qualite.js'
 import { VRILLAGE_MAX, lireSaisieVrillage, VrillageInvalide } from './vrillage.js'
 import { lireSaisieStab, StabInvalide, valeurStab } from './stabilites.js'
@@ -205,8 +206,9 @@ export interface LotLabo {
   mesures: MesuresTirelle
   tolerances: Tolerances
   hors: HorsTolerance
-  /** The binder's reference round: null when the lot is not a dyed fini. */
-  rond0: { lot: string; date: string | null; estCeLot: boolean } | null
+  /** The coloris's client-validated bib (its étude coloris): null when the lot
+   *  is not a dyed fini or ETM knows no bib for it (then: the binder's). */
+  bib: { etude: number; date: string | null } | null
   emplacement: string
   /** The lot's free observations — the very field of Qualité › Suivi lots. */
   observations: string
@@ -315,7 +317,7 @@ export async function lireLotsLabo(opts: { ids?: number[] } = {}, sql: Sql = mps
   })), sql)
 
   const today = aujourdhui()
-  const rond0 = await rondsZero(rows.map((r) => ({ ref: num(r.ref), coloris: num(r.coloris_id) })))
+  const bibParColoris = await bibs(rows.map((r) => num(r.coloris_id)))
   const passes = await passesCourantes(rows.map((r) => Number(r.idsuivilot)), sql)
   const precedentes = await mesuresPassesPrecedentes(rows.filter((r) => passes.has(Number(r.idsuivilot))).map((r) => Number(r.idsuivilot)), sql)
 
@@ -329,7 +331,7 @@ export async function lireLotsLabo(opts: { ids?: number[] } = {}, sql: Sql = mps
     // A reference « sans contrôle Malterre » asks nothing of the lab.
     if (!controles.malterre) continue
     const colorisId = num(r.coloris_id)
-    const r0 = rondZeroDe(rond0, ref, colorisId)
+    const bib = bibParColoris.get(colorisId) ?? null
     const avecTeinture = teinte(ref)
     const mesures: MesuresTirelle = {
       laize: num(r.laize_tirelle),
@@ -342,7 +344,7 @@ export async function lireLotsLabo(opts: { ids?: number[] } = {}, sql: Sql = mps
       allongementl: valeurAllongement(r.allongementl_tirelle),
       coloris: lireVerdictColoris(r.coloris_tirelle),
     }
-    const colorisDu = controles.malterre && colorisAControler(avecTeinture, id, r0)
+    const colorisDu = controles.malterre && colorisAControler(avecTeinture)
     const demandees = controles.mesures.malterre
     const manque = mesuresManquantes(
       { laize: mesures.laize, laizeUtile: mesures.laizeutile, poids: mesures.poids, stabH: mesures.stabh, stabL: mesures.stabl, vrillage: mesures.vrillage,
@@ -380,7 +382,7 @@ export async function lireLotsLabo(opts: { ids?: number[] } = {}, sql: Sql = mps
       mesures,
       tolerances,
       hors: horsTolerance(mesures, tolerances),
-      rond0: avecTeinture > 0 && r0 ? { lot: r0.lot, date: r0.date, estCeLot: r0.idsuivilot === id } : null,
+      bib: avecTeinture > 0 && bib ? { etude: bib.idetude_col, date: bib.acceptee_le } : null,
       emplacement: (r.emplacement ?? '').trim(),
       observations: (r.observations ?? '').trim(),
       clients: clients.get(id) ?? [],
@@ -511,7 +513,7 @@ async function toucherLabo(sql: Sql, id: number): Promise<void> {
 
 /** Before the wash (on the round): laize hors tout, laize utile (when the
  *  reference asks it, #1448), poids, allongement H / L (a 10 cm
- *  strip, when the reference asks it), coloris vs the rond 0. Every
+ *  strip, when the reference asks it), coloris vs the bib. Every
  *  measure the reference asks here is required; a later call corrects them.
  *  Once given, the lot moves to « après lavage » on its own. An écart of
  *  coloris carries its why into the lot's observations, like on Suivi lots
