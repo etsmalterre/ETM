@@ -3,7 +3,7 @@
 // it with its own props). Built on the canonical 3-panel MasterDetailLayout:
 // searchable user list on the left in three sections (Personnes / Postes /
 // Appareils d'atelier — `type_compte`), a header + a Classeur-style
-// master-tabbed centre (Profil = email / photo / signature cards, Écrans,
+// master-tabbed centre (Profil = email / signature cards, Écrans,
 // Permissions, Notifications, Appareils), the account (password, sessions,
 // apps) on the right. A station account shows only what applies to it:
 // Écrans, Permissions, Appareils — no profile, no password, no e-mails. An
@@ -27,6 +27,10 @@
 // resolve to the host app's src — navigation (Écrans tab), PermissionsContext — while the
 // account components are imported relatively, from ETM.
 //
+// The person's photo is its RH fiche's (Vincent 2026-12-10: managed in RH
+// only): shown on the list cards and in the Compte panel, never edited here
+// (API lib/compte-photo.ts, components/comptes/PhotoCompte.tsx).
+//
 // Permissions are toggled inline (no edit mode). Each toggle immediately PUTs
 // the new grant set to <permissionsPath>/users/:id and refreshes the list.
 
@@ -35,17 +39,16 @@ import { Navigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   Search, Loader2, AlertCircle, Shield, Check, Mail, Save, Bell,
-  Image as ImageIcon, PenLine, Trash2, User as UserIcon, ChevronDown,
+  PenLine, Trash2, User as UserIcon, ChevronDown,
   Monitor, MonitorSmartphone, Smartphone, Copy, Plus, type LucideIcon,
 } from 'lucide-react'
-import { apiFetch, API_URL } from '@/lib/api'
+import { apiFetch } from '@/lib/api'
 import { useAppCode, useUser, type AppCode } from '@/contexts/UserContext'
 import { usePermissions } from '@/contexts/PermissionsContext'
 import { MasterDetailLayout } from '@/components/layout/MasterDetailLayout'
 import { useAutoSelectFirst } from '@/hooks/useAutoSelectFirst'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Avatar } from '@/components/ui/avatar'
 import { SignaturePreview } from '@/components/ui/signature-preview'
 import { SearchableCombobox } from '@/components/ui/popover-select'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -55,6 +58,7 @@ import { cn } from '@/lib/utils'
 import { CompteSidebar, COMPTES_KEY, type Compte, type TypeCompte } from '../components/comptes/CompteSidebar'
 import { NouveauCompteDialog } from '../components/comptes/NouveauCompteDialog'
 import { AppareilsTab } from '../components/comptes/AppareilsTab'
+import { PhotoCompte } from '../components/comptes/PhotoCompte'
 
 // ── Types ──────────────────────────────────────────────
 
@@ -97,8 +101,6 @@ interface UserProfileRow {
   hasLegacySignature: boolean
   /** Rendered signature HTML (template, data-URI logo) or legacy HTML */
   signatureHtml: string | null
-  hasPhoto: boolean
-  photoVersion: number | null
 }
 
 export interface PermissionKeyDef {
@@ -177,10 +179,6 @@ export interface DroitsApp {
 export interface EcransArbre {
   menus: MainMenuItem[]
   personneParPersonne: ReadonlySet<string>
-}
-
-function userPhotoUrl(userId: number, photoVersion: number | null): string {
-  return `${API_URL}/user-profiles/users/${userId}/photo?v=${photoVersion ?? 0}`
 }
 
 // Maps the lowercase pc value to a human-readable role label (same as picker).
@@ -323,7 +321,7 @@ export function SettingsUtilisateurs({
     return map
   }, [emails])
 
-  // Per-user photo + HTML signature (admin-managed, JSON side-store).
+  // Per-user HTML signature (admin-managed, JSON side-store).
   const { data: profiles } = useQuery<UserProfileRow[]>({
     queryKey: ['user-profiles'],
     queryFn: () => apiFetch<UserProfileRow[]>('/user-profiles/users'),
@@ -652,9 +650,12 @@ function UserList({
               {compte && compte.typeCompte !== 'personne' ? (
                 <IconeCompte type={compte.typeCompte} taille="sm" />
               ) : (
-                <div className="h-8 w-8 rounded-full bg-gold flex items-center justify-center text-gold-foreground text-xs font-bold flex-shrink-0">
-                  {initials(u)}
-                </div>
+                <PhotoCompte
+                  id={u.IDutilisateur}
+                  photoVersion={compte?.photoVersion}
+                  initiales={initials(u)}
+                  className="h-8 w-8 text-xs"
+                />
               )}
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
@@ -703,13 +704,9 @@ function DetailHeader({ user, compte }: { user: PermissionUser | null; compte: C
   return (
     <div className="flex-shrink-0 pt-0.5">
       <div className="flex items-center gap-3">
-        {compte && compte.typeCompte !== 'personne' ? (
-          <IconeCompte type={compte.typeCompte} taille="lg" />
-        ) : (
-          <div className="h-12 w-12 rounded-full bg-gold flex items-center justify-center text-gold-foreground font-heading font-bold shadow-sm">
-            {initials(user)}
-          </div>
-        )}
+        {/* A person: the name alone (its photo is on its card and in the
+            Compte panel, Vincent 2026-12-10); a poste or appareils keeps its icon. */}
+        {compte && compte.typeCompte !== 'personne' && <IconeCompte type={compte.typeCompte} taille="lg" />}
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-heading font-bold tracking-tight truncate">
@@ -889,8 +886,6 @@ function DetailBody({
               isSaving={isSavingEmail}
               saveError={emailSaveError}
             />
-
-            <PhotoEditor user={user} profile={profile} />
 
             <SignatureEditor
               user={user}
@@ -1511,128 +1506,6 @@ function EmailEditor({
           <p className="text-xs text-destructive flex items-center gap-1">
             <AlertCircle className="h-3 w-3" />
             {saveError}
-          </p>
-        )}
-      </div>
-    </div>
-  )
-}
-
-// ── Photo editor card ─────────────────────────────────
-// Admin picks an image file → immediate upload (multipart, raw fetch — the
-// shared apiFetch forces a JSON Content-Type). Photo is stored on disk
-// server-side; the ?v=<photoVersion> query string busts caches after upload.
-
-const MAX_PHOTO_BYTES = 5 * 1024 * 1024
-
-function PhotoEditor({ user, profile }: { user: PermissionUser; profile: UserProfileRow | null }) {
-  const { user: viewer } = useUser()
-  const queryClient = useQueryClient()
-  const fileRef = useRef<HTMLInputElement | null>(null)
-  const [uploadError, setUploadError] = useState<string | null>(null)
-
-  const userId = user.IDutilisateur
-  const hasPhoto = profile?.hasPhoto ?? false
-
-  const invalidate = () => {
-    queryClient.invalidateQueries({ queryKey: ['user-profiles'] })
-    // Editing one's own photo must refresh the header avatar too.
-    if (viewer && viewer.IDutilisateur === userId) {
-      queryClient.invalidateQueries({ queryKey: ['user-profile-me'] })
-    }
-  }
-
-  const uploadMut = useMutation({
-    mutationFn: async (file: File) => {
-      const fd = new FormData()
-      fd.append('photo', file)
-      const res = await fetch(`${API_URL}/user-profiles/users/${userId}/photo`, {
-        method: 'PUT',
-        body: fd,
-        credentials: 'include',
-      })
-      if (!res.ok) throw new Error(`Erreur HTTP ${res.status}`)
-      return res.json()
-    },
-    onSuccess: invalidate,
-    onError: (err) => setUploadError(err instanceof Error ? err.message : 'Erreur'),
-  })
-
-  const deleteMut = useMutation({
-    mutationFn: () => apiFetch(`/user-profiles/users/${userId}/photo`, { method: 'DELETE' }),
-    onSuccess: invalidate,
-  })
-
-  const handlePick = (file: File | undefined) => {
-    if (!file) return
-    setUploadError(null)
-    if (file.size > MAX_PHOTO_BYTES) {
-      setUploadError("L'image dépasse la limite de 5 Mo.")
-      return
-    }
-    uploadMut.mutate(file)
-  }
-
-  return (
-    <div className="rounded-lg border border-border/60 bg-white shadow-sm">
-      <div className="px-4 py-2 border-b border-border/60 bg-zinc-100/80 rounded-t-lg flex items-center gap-2">
-        <ImageIcon className="h-3.5 w-3.5 text-accent" />
-        <p className="text-xs font-bold text-primary uppercase tracking-wide">Photo</p>
-      </div>
-      <div className="p-4 space-y-2">
-        <div className="flex items-center gap-4">
-          <Avatar
-            className="h-16 w-16 text-lg"
-            src={hasPhoto ? userPhotoUrl(userId, profile?.photoVersion ?? null) : undefined}
-            alt={displayName(user)}
-            fallback={initials(user)}
-          />
-          <div className="flex items-center gap-2">
-            <input
-              ref={fileRef}
-              type="file"
-              accept="image/jpeg,image/png,image/webp,image/gif"
-              className="hidden"
-              onClick={(e) => { (e.target as HTMLInputElement).value = '' }}
-              onChange={(e) => handlePick(e.target.files?.[0])}
-            />
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={uploadMut.isPending}
-              onClick={() => fileRef.current?.click()}
-            >
-              {uploadMut.isPending ? (
-                <><Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />Envoi…</>
-              ) : (
-                <><ImageIcon className="h-3.5 w-3.5 mr-1.5" />Choisir une photo…</>
-              )}
-            </Button>
-            {hasPhoto && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="text-destructive hover:text-destructive"
-                disabled={deleteMut.isPending}
-                onClick={() => deleteMut.mutate()}
-              >
-                {deleteMut.isPending ? (
-                  <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
-                ) : (
-                  <Trash2 className="h-3.5 w-3.5 mr-1.5" />
-                )}
-                Supprimer la photo
-              </Button>
-            )}
-          </div>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          Affichée dans l'en-tête de l'application et dans « Mon profil ». Formats acceptés : JPG, PNG, WebP, GIF (5 Mo max).
-        </p>
-        {uploadError && (
-          <p className="text-xs text-destructive flex items-center gap-1">
-            <AlertCircle className="h-3 w-3" />
-            {uploadError}
           </p>
         )}
       </div>

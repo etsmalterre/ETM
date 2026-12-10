@@ -36,6 +36,8 @@ export interface Employe {
    *  the API (apps/api/src/lib/rh-arrets.ts); null when there is none, and for
    *  someone who left. Never derive it here. */
   arretEnCours: { id: number; dateFin: string } | null
+  /** The ERP account this fiche is, or null. Linked, the fiche's photo is the
+   *  account's (API lib/rh-compte.ts). */
   idutilisateur: number | null
   /** The bonnetier of the workshop this fiche is, or null. Linked, the fiche's
    *  photo is the one of the atelier, the pointeuse and the TRS (API
@@ -67,6 +69,16 @@ export interface BonnetierRh {
   prenom: string
   nom: string
   archive: boolean
+  fiche: { id: number; nom: string } | null
+}
+
+/** A person account a fiche can be linked to (GET /rh/comptes), with the
+ *  fiche that already holds it: one fiche per account. */
+export interface CompteRh {
+  id: number
+  prenom: string
+  nom: string
+  inactif: boolean
   fiche: { id: number; nom: string } | null
 }
 

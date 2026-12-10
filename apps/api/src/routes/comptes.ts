@@ -29,6 +29,7 @@ import { annulerCodePoste, codesPosteEnAttente, genererCodePoste } from '../lib/
 import { listerAppareils, listerCodes, typeAppareil } from '../lib/appareils-atelier.js'
 import { selectBonnetiers } from '../lib/production-trm.js'
 import { APPS, appsDe, appsParUtilisateur, ecrireApps, oublierApps, refusApps, type AppCode } from '../lib/utilisateur-apps.js'
+import { photosComptes } from '../lib/compte-photo.js'
 import { appDeLAppareil, refusAppsDuType, TYPES_COMPTE, type TypeCompte } from '../lib/types-compte.js'
 
 export const comptesRouter: RouterType = Router()
@@ -55,7 +56,12 @@ interface LigneCompte {
 const iso = (d: Date | null) => d?.toISOString() ?? null
 
 /** `apps` null = membership unknown (migration 0004 pending): both apps. */
-function versJson(r: LigneCompte, apps: Map<number, AppCode[]> | null, telephones: Map<number, Telephones>) {
+function versJson(
+  r: LigneCompte,
+  apps: Map<number, AppCode[]> | null,
+  telephones: Map<number, Telephones>,
+  photo: (id: number) => number | null,
+) {
   const tel = telephones.get(r.idutilisateur)
   return {
     IDutilisateur: r.idutilisateur,
@@ -77,13 +83,19 @@ function versJson(r: LigneCompte, apps: Map<number, AppCode[]> | null, telephone
      *  Utilisateurs lists an appareils account (lib/types-compte.ts). */
     appsAppareils: tel ? [...tel.apps].sort() : [],
     apps: apps ? apps.get(r.idutilisateur) ?? [] : APPS,
+    /** The `?v=` of /user-profiles/users/:id/photo, null = no photo: its RH
+     *  fiche's, else the stored one (lib/compte-photo.ts). Utilisateurs shows
+     *  it on its cards without asking each account. */
+    photoVersion: photo(r.idutilisateur),
   }
 }
 
 /** One account as JSON, or null when it does not exist. */
 async function unCompte(id: number) {
   const [c] = await lister(id)
-  return c ? versJson(c, await appsParUtilisateur(), await telephonesParCompte()) : null
+  if (!c) return null
+  const [apps, telephones, photo] = await Promise.all([appsParUtilisateur(), telephonesParCompte(), photosComptes()])
+  return versJson(c, apps, telephones, photo)
 }
 
 interface Telephones { nombre: number; apps: Set<'etm' | 'trm'> }
@@ -142,8 +154,8 @@ const emailSchema = z.string().trim().toLowerCase().max(200)
 comptesRouter.get('/', async (req, res) => {
   if (!requireAdmin(req, res)) return
   try {
-    const [apps, telephones] = await Promise.all([appsParUtilisateur(), telephonesParCompte()])
-    res.json((await lister()).map((c) => versJson(c, apps, telephones)))
+    const [apps, telephones, photo] = await Promise.all([appsParUtilisateur(), telephonesParCompte(), photosComptes()])
+    res.json((await lister()).map((c) => versJson(c, apps, telephones, photo)))
   } catch (err) {
     console.error('Error listing comptes:', err)
     res.status(500).json({ error: 'Internal server error' })

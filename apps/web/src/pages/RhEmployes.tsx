@@ -11,7 +11,9 @@
 // fiche names its bonnetier (Identité, edit mode, « Bonnetier »): its photo is
 // then the one of the atelier, the pointeuse and the TRS, and a fiche without
 // a photo takes the bonnetier's existing one when the two are linked (API
-// lib/rh-bonnetier.ts).
+// lib/rh-bonnetier.ts). Any fiche names its ERP account (« Compte », same
+// place, 2026-12-10): its photo is then the account's, in the header and in
+// Utilisateurs (API lib/rh-compte.ts).
 //
 // One screen for both companies (2026-12-03). The company comes from the
 // console: its entity selector, under the logo, and the route
@@ -87,6 +89,7 @@ import {
   photoUrl,
   todayIso,
   type BonnetierRh,
+  type CompteRh,
   type Employe,
   type OngletFiche,
   type SocieteRh,
@@ -113,6 +116,8 @@ interface Draft {
   urgenceTelephone: string
   /** The bonnetier this fiche is, 0 = none (Tricotage Malterre fiches only). */
   idbonnetier: number
+  /** The ERP account this fiche is, 0 = none. */
+  idutilisateur: number
 }
 
 function draftDe(e: Employe): Draft {
@@ -132,6 +137,7 @@ function draftDe(e: Employe): Draft {
     urgenceNom: e.coordonnees?.urgenceNom ?? '',
     urgenceTelephone: e.coordonnees?.urgenceTelephone ?? '',
     idbonnetier: e.idbonnetier ?? 0,
+    idutilisateur: e.idutilisateur ?? 0,
   }
 }
 
@@ -251,6 +257,7 @@ function RhEmployesScreen({ societe }: { societe: SocieteRh }) {
           // The bonnetier link is a Tricotage Malterre field: an ETS Malterre
           // fiche does not send it, and the API leaves it as it is.
           ...(detail?.societe === 'trm' ? { idbonnetier: draft.idbonnetier || null } : {}),
+          idutilisateur: draft.idutilisateur || null,
         }),
       })
     },
@@ -259,6 +266,7 @@ function RhEmployesScreen({ societe }: { societe: SocieteRh }) {
     onSuccess: () => {
       invalidate()
       queryClient.invalidateQueries({ queryKey: ['rh', 'bonnetiers'] })
+      queryClient.invalidateQueries({ queryKey: ['rh', 'comptes'] })
       setIsEditing(false)
     },
     onError: (err: Error & { body?: { message?: string; issues?: Array<{ path: string[] }> } }) => {
@@ -816,6 +824,7 @@ function IdentiteTab({ employe, isEditing, draft, onDraft, onPhotoChanged, autoF
             <Field label="Poste">
               <input className={inputClass} value={draft.poste} onChange={(e) => onDraft('poste', e.target.value)} placeholder="Ex. Accueil et expéditions" />
             </Field>
+            <CompteField employeId={employe.id} value={draft.idutilisateur} onChange={(id) => onDraft('idutilisateur', id)} />
             {employe.societe === 'trm' && (
               <BonnetierField employeId={employe.id} value={draft.idbonnetier} onChange={(id) => onDraft('idbonnetier', id)} />
             )}
@@ -845,6 +854,45 @@ function IdentiteTab({ employe, isEditing, draft, onDraft, onPhotoChanged, autoF
       )}
       <CoordonneesCards employe={employe} isEditing={isEditing} draft={draft} onDraft={onDraft} />
     </>
+  )
+}
+
+/** Which ERP account this fiche is (edit mode, both companies). Offered: the
+ *  person accounts no other fiche holds, the active ones first. Mounted in
+ *  edit mode only, so the list is read on demand. */
+function CompteField({ employeId, value, onChange }: {
+  employeId: number
+  value: number
+  onChange: (id: number) => void
+}) {
+  const { data: comptes, isLoading } = useQuery<CompteRh[]>({
+    queryKey: ['rh', 'comptes'],
+    queryFn: () => apiFetch('/rh/comptes'),
+  })
+  const options = useMemo(
+    () => (comptes ?? [])
+      .filter((c) => !c.fiche || c.fiche.id === employeId)
+      .map((c) => ({
+        id: c.id,
+        primary: [c.prenom, c.nom].filter(Boolean).join(' ') || `Compte ${c.id}`,
+        secondary: c.inactif ? 'désactivé' : undefined,
+      })),
+    [comptes, employeId],
+  )
+  return (
+    <Field label="Compte">
+      <PopoverSelect
+        options={options}
+        value={value}
+        onChange={onChange}
+        emptyLabel="Aucun"
+        mutedSecondary
+        disabled={isLoading}
+      />
+      <p className="text-[11px] text-muted-foreground">
+        La photo de cette fiche est alors celle du compte dans l’ERP.
+      </p>
+    </Field>
   )
 }
 

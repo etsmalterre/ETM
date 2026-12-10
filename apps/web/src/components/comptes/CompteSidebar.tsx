@@ -24,6 +24,7 @@ import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { apiFetch } from '@/lib/api'
 import { APP_NAMES, messageErreur, useAppCode, type AppMembre } from '@/contexts/UserContext'
 import { cn } from '@/lib/utils'
+import { PhotoCompte } from './PhotoCompte'
 
 /** personne = a person; poste = a PC that uses an app (its Écrans /
  *  Permissions apply); appareils = phones / pointeuses running their own app,
@@ -59,6 +60,9 @@ export interface Compte {
   appsAppareils?: Array<'etm' | 'trm'>
   /** The apps it belongs to — each app's Utilisateurs screen lists its members. */
   apps: AppMembre[]
+  /** Its photo's `?v=`, null = none: the RH fiche's (API lib/compte-photo.ts).
+   *  Optional: an API older than this field shows initials. */
+  photoVersion?: number | null
 }
 
 const APP_ORDER: AppMembre[] = ['etm', 'trm', 'expe', 'admin']
@@ -87,6 +91,10 @@ export const COMPTES_KEY = ['comptes'] as const
 
 const inputClass = 'w-full h-8 px-2.5 text-sm rounded-md border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring'
 const cardClass = 'p-3 rounded-lg border bg-card shadow-sm'
+
+function initialesCompte(c: Compte): string {
+  return `${(c.prenom?.trim() ?? '')[0] ?? ''}${(c.nom?.trim() ?? '')[0] ?? ''}`.toUpperCase() || '?'
+}
 
 function fmtDateHeure(iso: string | null): string {
   if (!iso) return '—'
@@ -224,6 +232,18 @@ function CompteTab({ compte }: { compte: Compte }) {
         <p className="text-xs font-semibold text-muted-foreground mb-2 flex items-center gap-1.5">
           <UserCog className="h-3.5 w-3.5" />Identification
         </p>
+        {/* A person's photo, read-only: managed in RH (Vincent 2026-12-10). */}
+        {compte.typeCompte === 'personne' && (
+          <div className="flex justify-center mb-3">
+            <PhotoCompte
+              id={compte.IDutilisateur}
+              photoVersion={compte.photoVersion}
+              initiales={initialesCompte(compte)}
+              alt={[compte.prenom, compte.nom].filter(Boolean).join(' ')}
+              className="h-24 w-24 text-2xl shadow-sm"
+            />
+          </div>
+        )}
         <div className="space-y-2">
           <div className="space-y-1">
             <label className="text-xs font-medium text-muted-foreground">Identifiant de connexion</label>

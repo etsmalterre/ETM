@@ -276,48 +276,9 @@ export async function setUserDashboards(
   await saveUserProfiles({ ...file, users: nextUsers })
 }
 
-/** Store a user's photo on disk and record its metadata. Replaces any
- *  previous photo (deleting the old file when the extension changed). */
-export async function setUserPhoto(
-  userId: number,
-  buffer: Buffer,
-  ext: PhotoExt,
-): Promise<{ updatedAt: number }> {
-  const file = await loadUserProfiles()
-  const key = String(userId)
-  const previous = file.users[key]?.photo
-
-  await fs.mkdir(PHOTOS_DIR, { recursive: true })
-  await fs.writeFile(path.join(PHOTOS_DIR, `${userId}.${ext}`), buffer)
-  if (previous && previous.ext !== ext) {
-    await fs.unlink(path.join(PHOTOS_DIR, `${userId}.${previous.ext}`)).catch(() => {})
-  }
-
-  const updatedAt = Date.now()
-  const nextUsers = { ...file.users }
-  nextUsers[key] = { ...nextUsers[key], photo: { ext, updatedAt } }
-  await saveUserProfiles({ ...file, users: nextUsers })
-  return { updatedAt }
-}
-
-/** Delete a user's photo (file + metadata). No-op when none exists. */
-export async function clearUserPhoto(userId: number): Promise<void> {
-  const file = await loadUserProfiles()
-  const key = String(userId)
-  const previous = file.users[key]?.photo
-  if (previous) {
-    await fs.unlink(path.join(PHOTOS_DIR, `${userId}.${previous.ext}`)).catch(() => {})
-  }
-  const nextUsers = { ...file.users }
-  const entry: UserProfileEntry = { ...nextUsers[key] }
-  delete entry.photo
-  if (isEmptyEntry(entry)) {
-    delete nextUsers[key]
-  } else {
-    nextUsers[key] = entry
-  }
-  await saveUserProfiles({ ...file, users: nextUsers })
-}
+// The photos stored here are READ-ONLY since 2026-12-10: the account's photo
+// is its RH fiche's (lib/compte-photo.ts); a photo stored here still shows for
+// an account no fiche is linked to, and nothing writes one any more.
 
 /** Absolute path + metadata of a user's photo file, or null when none. */
 export async function getUserPhotoPath(

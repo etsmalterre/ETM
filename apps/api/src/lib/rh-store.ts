@@ -273,6 +273,12 @@ export const MIGRATIONS: string[] = [
    );
    CREATE INDEX IF NOT EXISTS entretien_annexe_entretien ON entretien_annexe (identretien);
    CREATE INDEX IF NOT EXISTS entretien_annexe_participant ON entretien_annexe (idparticipant);`,
+  // Slot 13: the ERP account a fiche is (2026-12-10, lib/rh-compte.ts): one
+  // fiche per account at most, like the bonnetier (slot 11). Linked, the
+  // fiche's photo is the account's everywhere (lib/compte-photo.ts). The
+  // column is the fiche's own since slot 1. Idempotent.
+  `CREATE UNIQUE INDEX IF NOT EXISTS employe_idutilisateur ON employe (idutilisateur)
+     WHERE idutilisateur IS NOT NULL;`,
 ]
 
 function db(): Sql {
@@ -354,6 +360,8 @@ export interface Employe {
    *  its planned end; null when there is none, and for someone who left.
    *  Computed at read time, never stored. */
   arretEnCours: { id: number; dateFin: string } | null
+  /** The ERP account (`mps.utilisateur`) this fiche is, or null. Linked, the
+   *  fiche's photo is the account's everywhere (lib/rh-compte.ts). */
   idutilisateur: number | null
   /** `mps.bonnetier.IDbonnetier` of the bonnetier this fiche is, or null. Linked,
    *  the fiche's photo is the one of the workshop (lib/rh-bonnetier.ts). */
@@ -496,8 +504,9 @@ export interface ChampsEmploye {
   email: string
   dateEmbauche: string | null
   dateNaissance: string | null
-  /** Omitted = the ERP account link is left as it is; null clears it. The fiche
-   *  no longer shows nor sends it since 2026-12-04. */
+  /** Omitted = the ERP account link is left as it is; null clears it. Back on
+   *  the fiche (« Compte ») since 2026-12-10: the caller checks it first
+   *  (lib/rh-compte-lien.ts). */
   idutilisateur?: number | null
   /** Omitted = the bonnetier link is left as it is; null clears it. The caller
    *  checks it first and follows it up (lib/rh-bonnetier-lien.ts). */
@@ -615,6 +624,31 @@ export async function ecrireLienBonnetier(id: number, idbonnetier: number | null
 export function estLienDejaPris(err: unknown): boolean {
   const e = err as { code?: string; constraint_name?: string } | null
   return e?.code === '23505' && e.constraint_name === 'employe_idbonnetier'
+}
+
+// ── The ERP account a fiche is (lib/rh-compte.ts) ──
+
+export interface FicheCompte {
+  idEmploye: number
+  idUtilisateur: number
+  prenom: string
+  nom: string
+  /** null = the fiche has no photo. */
+  photoMaj: Date | null
+}
+
+/** Every fiche linked to an ERP account. Names and the photo's date, never its bytes. */
+export async function listerFichesComptes(): Promise<FicheCompte[]> {
+  const s = await conn()
+  const rows = await s<{ id: number; idutilisateur: number; prenom: string; nom: string; photo_maj: Date | null }[]>`
+    SELECT id, idutilisateur, prenom, nom, photo_maj FROM employe WHERE idutilisateur IS NOT NULL`
+  return rows.map((r) => ({ idEmploye: r.id, idUtilisateur: r.idutilisateur, prenom: r.prenom, nom: r.nom, photoMaj: r.photo_maj }))
+}
+
+/** The unique index refused a second fiche for one account (two saves at once). */
+export function estCompteDejaPris(err: unknown): boolean {
+  const e = err as { code?: string; constraint_name?: string } | null
+  return e?.code === '23505' && e.constraint_name === 'employe_idutilisateur'
 }
 
 // ── Documents (ordinary files of a fiche, lib/rh-documents.ts) ──

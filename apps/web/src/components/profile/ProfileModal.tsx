@@ -1,7 +1,8 @@
 // "Mon profil" modal — view-only summary of the logged-in user's profile:
-// prénom/nom (from the user context), email (user-emails store), photo and
-// rendered HTML signature (user-profiles store). Editing happens exclusively
-// in Paramètres › Utilisateurs (admin only).
+// prénom/nom (from the user context), email (user-emails store), photo (the
+// account's RH fiche's, managed in RH only: API lib/compte-photo.ts) and
+// rendered HTML signature (user-profiles store). The rest is edited in
+// Paramètres › Utilisateurs (admin only).
 
 import { useQuery } from '@tanstack/react-query'
 import { CircleUser, Loader2 } from 'lucide-react'

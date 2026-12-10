@@ -19,8 +19,9 @@
 //   PUT    /api/rh/employes/:id
 //   DELETE /api/rh/employes/:id
 //   PUT    /api/rh/employes/:id/depart   { dateDepart }    « Archiver » (a date) / « Désarchiver » (null)
-//   GET|PUT|DELETE /api/rh/employes/:id/photo    linked to a bonnetier, it is the workshop's photo too
+//   GET|PUT|DELETE /api/rh/employes/:id/photo    linked to a bonnetier or an account, it is their photo too
 //   GET    /api/rh/bonnetiers                              the bonnetiers a fiche can be linked to, with who holds each
+//   GET    /api/rh/comptes                                 the ERP person accounts a fiche can be linked to, idem
 //   GET    /api/rh/employes/:id/documents                 never the bytes
 //   POST   /api/rh/employes/:id/documents    multipart    `fichier` + `libelle` (+ `categorie` = contrat, else an ordinary document)
 //   GET    /api/rh/employes/:id/documents/:did            the file
@@ -99,12 +100,15 @@ import {
   chaineComplete,
   RectificatifInvalide,
   SOCIETES_RH,
+  estCompteDejaPris,
   type SocieteRh,
   estLienDejaPris,
 } from '../lib/rh-store.js'
 import { oublierLiensPhoto, photoDeFiche } from '../lib/bonnetier-photo.js'
 import { apresLien, listerBonnetiersRh, refusApresConflit, refusLien } from '../lib/rh-bonnetier-lien.js'
 import { messageRefusLien, type RefusLien } from '../lib/rh-bonnetier.js'
+import { listerComptesRh, refusCompte, refusCompteApresConflit } from '../lib/rh-compte-lien.js'
+import { messageRefusCompte, type RefusCompte } from '../lib/rh-compte.js'
 import { TYPES_EVENEMENT, verifierChaine } from '../lib/rh-suivi.js'
 import { MESSAGE_DEPART_AVANT_EMBAUCHE, aujourdhuiParis, refusDepart } from '../lib/rh-depart.js'
 import {
@@ -243,9 +247,9 @@ const UpdateSchema = z.object({
   email: z.union([z.literal(''), z.string().trim().email().max(200)]),
   dateEmbauche: DATE,
   dateNaissance: DATE,
-  // Optional since 2026-12-04: « Compte ETM » left the fiche (Vincent: « retire
-  // la carte compte etm »). Omitted = the link is left as it is; a number or
-  // null still writes it (a console bundle from before, the import script).
+  // The ERP account this fiche is (2026-12-10, lib/rh-compte.ts): back on the
+  // fiche as « Compte », its photo is the account's. Optional: omitted = the
+  // link is left as it is (a console bundle from before), null = unlinked.
   idutilisateur: z.number().int().positive().nullable().optional(),
   // The bonnetier this fiche is (2026-12-05, lib/rh-bonnetier.ts). Optional:
   // omitted = the link is left as it is (a console bundle from before, an ETS
@@ -280,6 +284,11 @@ function refuserDepart(res: Response): void {
     message: MESSAGE_DEPART_AVANT_EMBAUCHE,
     issues: [{ path: ['dateDepart'], message: MESSAGE_DEPART_AVANT_EMBAUCHE }],
   })
+}
+
+/** 409 when another fiche holds the account, 400 when it does not exist. */
+function refuserCompte(res: Response, refus: RefusCompte): void {
+  res.status(refus.code === 'compte_deja_lie' ? 409 : 400).json({ error: refus.code, message: messageRefusCompte(refus) })
 }
 
 /** 409 when another fiche holds the bonnetier, 400 when it does not exist. */
@@ -317,20 +326,39 @@ rhRouter.put('/employes/:id', h(async (req, res) => {
       return
     }
   }
+  // The same for the ERP account.
+  const compte = parsed.data.idutilisateur
+  const compteChange = compte !== undefined && compte !== actuel.idutilisateur
+  if (compteChange && compte !== null) {
+    const refus = await refusCompte(id, compte)
+    if (refus) {
+      refuserCompte(res, refus)
+      return
+    }
+  }
   try {
     if (!(await modifierEmploye(id, parsed.data, req.personneRh!.cle))) {
       res.status(404).json({ error: 'Not found' })
       return
     }
   } catch (err) {
-    // Two saves at once took the same bonnetier: the unique index kept one.
+    // Two saves at once took the same bonnetier or account: the unique index kept one.
     if (lienChange && lien !== null && estLienDejaPris(err)) {
       refuserLien(res, await refusApresConflit(id, lien))
+      return
+    }
+    if (compteChange && compte !== null && estCompteDejaPris(err)) {
+      refuserCompte(res, await refusCompteApresConflit(id, compte))
       return
     }
     throw err
   }
   await journaliser(req.personneRh!.cle, 'modification_employe', String(id))
+  if (compteChange) {
+    // The header and Utilisateurs now show this fiche's photo (or the stored one).
+    oublierLiensPhoto()
+    await journaliser(req.personneRh!.cle, 'lien_compte', `${id}:${compte ?? 'efface'}`)
+  }
   if (lienChange) {
     // A fiche without a photo adopts its bonnetier's: the answer below carries it.
     const adoptee = await apresLien(id, lien, req.personneRh!.cle)
@@ -343,6 +371,12 @@ rhRouter.put('/employes/:id', h(async (req, res) => {
 // with the fiche that already holds it (one fiche per bonnetier).
 rhRouter.get('/bonnetiers', h(async (_req, res) => {
   res.json(await listerBonnetiersRh())
+}))
+
+// The ERP person accounts, for the fiche's « Compte » field: each with the
+// fiche that already holds it (one fiche per account).
+rhRouter.get('/comptes', h(async (_req, res) => {
+  res.json(await listerComptesRh())
 }))
 
 // The departure date alone: « Archiver » sends a date, « Désarchiver » null.

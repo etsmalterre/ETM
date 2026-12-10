@@ -27,6 +27,7 @@ import sharp from 'sharp'
 import { queryRaw } from './hfsql-auto.js'
 import { ecrirePhotoSiAbsente, lirePhoto, listerFichesBonnetiers, rhConfigure } from './rh-store.js'
 import { etagPhoto, sourcePhoto, type LienPhoto, type SourcePhoto } from './rh-bonnetier.js'
+import { oublierLiensComptes } from './compte-photo.js'
 
 /** Resized photos, keyed by source, version and size: a photo changed in RH
  *  has a new version, hence a new key, and the old one ages out. */
@@ -68,9 +69,11 @@ async function liensPhoto(): Promise<Map<number, LienPhoto> | null> {
   return entree.valeur
 }
 
-/** To call after any RH write that moves a link or a fiche's photo. */
+/** To call after any RH write that moves a link or a fiche's photo. Also
+ *  forgets the accounts' links (lib/compte-photo.ts): one call for both. */
 export function oublierLiensPhoto(): void {
   liens = null
+  oublierLiensComptes()
 }
 
 export async function sourcePhotoBonnetier(id: number): Promise<SourcePhoto> {
