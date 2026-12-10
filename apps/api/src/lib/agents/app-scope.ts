@@ -5,7 +5,7 @@
 // and pilots a job. The routers are mounted once per app (index.ts):
 // /api/agents-ia + /api/automates for ETM, /api/agents-ia-trm +
 // /api/automates-trm for TRM, /api/agents-ia-expe + /api/automates-expe for
-// Expe (2026-11-23; no agent of its own yet).
+// Expe (2026-11-23; its first agent « Factures transport », 2026-12-10).
 //
 // An agent or automate without `app` is ETM's. Moving one to the other app is a
 // one-word change in its catalog entry: its slug, state and runs stay put.

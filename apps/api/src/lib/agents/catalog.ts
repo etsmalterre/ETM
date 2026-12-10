@@ -44,6 +44,12 @@ import type { Contexte } from './bl-ennoblisseur.js'
 import { deLApp, type AppIa } from './app-scope.js'
 import { COMPETENCES_FLUX, type CompetenceDef } from './flux-ennoblisseur/competences-flux.js'
 import {
+  FACTURES_TRANSPORT_SLUG,
+  FACTURES_TRANSPORT_VERSION_INITIALE,
+  resultatFactureTransport,
+  sonder as sonderFacturesTransport,
+} from './factures-transport/agent.js'
+import {
   PLANNING_ATELIER_SLUG,
   PLANNING_ATELIER_VERSION_INITIALE,
   PLANNING_ATELIER_PROMPT_LIVRE,
@@ -379,6 +385,54 @@ export const AGENTS: readonly AgentDef[] = [
       const r = resultatPlanning(run)
       // The Exécutions table's three columns: week, who launched it, créneaux written.
       return { bordereau: r.numeroSemaine ? `S${r.numeroSemaine}` : null, commande: run.lancePar?.nom ?? null, nbPieces: r.creneaux?.length ?? null }
+    },
+  },
+  {
+    slug: FACTURES_TRANSPORT_SLUG,
+    app: 'expe',
+    nom: 'Factures transport',
+    titreRun: (run) => {
+      const r = resultatFactureTransport(run)
+      return r.lue?.numero ? `Facture ${r.lue.numero}` : 'Facture illisible'
+    },
+    description:
+      'Lit la facture d’un transporteur quand Laetitia l’ajoute dans Expe › Transporteurs › Factures, quel que soit le transporteur et la présentation de sa facture : l’en-tête, une ligne par envoi (récépissé, jour, destinataire, département, poids, montant), le gasoil, les contributions et les totaux, et ce qu’il a remarqué en lisant. Les contrôles (prix de la grille du jour, prix à notre poids, totaux recalculés) sont faits par le code, jamais par le modèle.',
+    declenchement: { type: 'ecran', ecran: 'Expe › Transporteurs › Factures' },
+    declencheur:
+      'Jamais tout seul : « Ajouter une facture » (ou un PDF déposé) dans Expe › Transporteurs › Factures. Il lit le PDF par OCR puis le modèle en recopie les données. Plus tard, le Triage lui transmettra les factures des transporteurs reçues sur contact@.',
+    ecritures: [
+      'La facture lue dans Expe › Transporteurs › Factures : son en-tête, ses lignes, son pied, et ses remarques dans la carte Tricobot.',
+    ],
+    abstention:
+      'Il recopie ce qui est imprimé, sans rien calculer ni deviner. Une facture qu’il n’a pas pu lire (OCR ou modèle indisponible), ou lue quand l’agent est à l’arrêt, est enregistrée sans lignes : Tricobot le dit et elle se saisit à la main. Une facture sans numéro, sans ligne ou un avoir reste « à vérifier ».',
+    evaluation: {
+      reussite: 'Lue juste : la facture a été marquée vérifiée sans que rien de sa lecture soit corrigé.',
+      echec: 'Lue faux : avant de la marquer vérifiée, une personne a corrigé l’en-tête, une ligne ou le pied (« Corriger »). Les changements sont relevés automatiquement.',
+      guide: {
+        question: 'Ai-je dû corriger ce que Tricobot a lu avant de marquer la facture vérifiée ? Non → réussite. Oui → échec, les changements sont relevés.',
+        exemples: {
+          reussite: 'Mazet 61118041 : 5 envois, gasoil et totaux lus au centime, rien à corriger.',
+          echec: 'Il a pris le poids taxé pour le poids réel sur toutes les lignes.',
+        },
+        remarques: [
+          'La note se donne dans Expe en marquant la facture vérifiée, jamais ici.',
+          'Rapprocher une ligne d’un transport n’est pas de la lecture : cela ne compte pas.',
+          'Un écart de prix avec la grille n’est pas une erreur de lecture : c’est ce que la facture dit.',
+        ],
+      },
+    },
+    pointsEvaluables: false,
+    modes: {
+      off: 'Les factures ajoutées ne sont pas lues : elles se saisissent à la main.',
+      actif: 'Lit chaque facture ajoutée dans Expe › Transporteurs › Factures.',
+    },
+    versionInitiale: FACTURES_TRANSPORT_VERSION_INITIALE,
+    modeles: MODELES_MISTRAL,
+    sonder: sonderFacturesTransport,
+    ligne: (run) => {
+      const r = resultatFactureTransport(run)
+      // The Exécutions table's three columns: invoice, who added it, lines read.
+      return { bordereau: r.lue?.numero || null, commande: run.lancePar?.nom ?? null, nbPieces: r.lue?.lignes.length ?? null }
     },
   },
 ]

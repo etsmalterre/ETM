@@ -3006,7 +3006,7 @@ ${grantApi('USAGE, SELECT', 'SEQUENCE transporteur_localite_id_seq')}
   {
     // Expe › Transporteurs › Factures (Vincent 2026-12-08, lib/expe-factures.ts):
     // a carrier's invoice, dropped as a PDF, read by Tricobot (a deterministic
-    // reader per format, Mazet only: lib/lecteur-facture-mazet.ts) or typed,
+    // reader per format, Mazet only, removed 2026-12-10 for the agent of 0119) or typed,
     // then checked line by line against the transports and the grid.
     //   - transporteur_facture: its head and foot as read (or corrected), its
     //     PDF, `lecteur` ('mazet', '' = typed), `verifiee_le` the fact « a
@@ -3323,6 +3323,20 @@ CREATE TABLE envoi_colis (
 ${grantApi('SELECT, INSERT, UPDATE, DELETE', 'prospect_echantillons, prospect_echantillons_ligne')}
 ${grantApi('USAGE, SELECT', 'SEQUENCE prospect_echantillons_id_seq, prospect_echantillons_ligne_id_seq')}
 ${grantApi('SELECT, INSERT, UPDATE', 'envoi_colis')}
+`,
+  },
+  {
+    // Expe's agent « Factures transport » (Vincent 2026-12-10,
+    // lib/agents/factures-transport/): Tricobot reads a carrier's invoice with
+    // the model, whatever the carrier; it replaced the Mazet reader.
+    //   - remarques: what he noticed while reading, one sentence each.
+    //   - agent_run: the run of the reading ('' = typed, or read before the
+    //     agent), scored when the invoice is marked « Vérifiée ».
+    // lecteur: 'tricobot' from now on ('mazet' stays on the invoices it read).
+    name: '0119_expe_facture_agent',
+    sql: `
+ALTER TABLE transporteur_facture ADD COLUMN remarques jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE transporteur_facture ADD COLUMN agent_run text NOT NULL DEFAULT '';
 `,
   },
 ]

@@ -27,8 +27,8 @@ describe('Expe rights', () => {
     for (const k of allExpeMenuAccessKeys()) expect(isExpeScreenAccessKey(k)).toBe(true)
   })
 
-  it('has no agent nor automate of its own yet, one tâche planifiée, and takes none from the ERPs', () => {
-    expect(agentsDe('expe')).toEqual([])
+  it('has one agent (Factures transport), no automate, one tâche planifiée, and takes none from the ERPs', () => {
+    expect(agentsDe('expe').map((a) => a.slug)).toEqual(['factures-transport'])
     expect(automatesDe('expe', 'automate')).toEqual([])
     expect(automatesDe('expe', 'tache').map((a) => a.slug)).toEqual(['notif-a-faire-partir'])
   })
