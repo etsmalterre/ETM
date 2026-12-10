@@ -42,7 +42,12 @@ export const CATEGORIES: readonly Categorie[] = [
   { cle: 'sous_traitant', libelle: 'Échange sous-traitant', description: 'Échange avec un ennoblisseur ou un sous-traitant hors BL et facture : point du jour, plan de charge, question sur un lot.', cible: 'bl-ennoblisseur' },
   { cle: 'fournisseur', libelle: 'Fournisseur', description: 'Achat de fil ou de fournitures : confirmation de commande, offre, délai, livraison d’un fournisseur.' },
   { cle: 'transport', libelle: 'Transport', description: 'Enlèvement, suivi d’expédition, information d’un transporteur (hors facture).' },
-  { cle: 'facture_fournisseur', libelle: 'Facture fournisseur', description: 'Facture, avis de prélèvement ou relance d’un fournisseur, transporteur ou prestataire (hors sous-traitants).' },
+  { cle: 'facture_fournisseur', libelle: 'Facture fournisseur', description: 'Facture, relevé, avis de prélèvement ou relance d’un fournisseur ou prestataire (hors sous-traitants et transporteurs).' },
+  // Since v3 (2026-12-10): the carriers' invoices apart, the ones Expe › Transporteurs checks.
+  // No hand-off yet: Expe's agent « Factures transport » (factures-transport/agent.ts) only
+  // reads what is added from its screen for now. Mazet and Cognard are asked to write to
+  // contact@ (Vincent 2026-12-10). The versions before v3 put these in facture_fournisseur.
+  { cle: 'facture_transport', libelle: 'Facture transport', description: 'Facture, avoir, relevé ou relance d’un transporteur (Mazet, Cognard, DPD, Dachser…).' },
   { cle: 'administratif', libelle: 'Administratif', description: 'Social, paie, banque, assurance, impôts, organismes (URSSAF, CAF, mutuelle…).' },
   { cle: 'interne', libelle: 'Interne', description: 'Message d’une personne d’ETS Malterre ou du groupe.' },
   { cle: 'indesirable', libelle: 'Indésirable', description: 'Publicité, newsletter, invitation, notification sans action à mener.' },

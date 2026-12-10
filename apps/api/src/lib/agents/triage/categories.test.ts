@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { categorie, CATEGORIES, libelleGmail, normaliserCategories } from './categories.js'
-import { TRIAGE_PROMPT_V1, TRIAGE_PROMPT_V2, TRIAGE_PROMPT_V3, TRIAGE_SCHEMA } from './prompt.js'
+import { CHANGEMENTS_V3, TRIAGE_PROMPT_V1, TRIAGE_PROMPT_V2, TRIAGE_PROMPT_V3, TRIAGE_SCHEMA } from './prompt.js'
 
 describe('categories', () => {
   it('unknown keys dropped, duplicates removed, order kept, « autre » when empty', () => {
@@ -19,7 +19,12 @@ describe('categories', () => {
     expect(CATEGORIES.some((c) => /^(spam|inbox|trash|sent|draft|important|starred)$/i.test(c.libelle))).toBe(false)
   })
   it('the prompt defines every category and the schema enumerates them all', () => {
-    for (const p of [TRIAGE_PROMPT_V1, TRIAGE_PROMPT_V2, TRIAGE_PROMPT_V3]) for (const c of CATEGORIES) expect(p).toContain(`- ${c.cle} :`)
+    for (const c of CATEGORIES) expect(TRIAGE_PROMPT_V3).toContain(`- ${c.cle} :`)
+    // Before v3, every category but facture_transport (born with v3).
+    for (const p of [TRIAGE_PROMPT_V1, TRIAGE_PROMPT_V2]) {
+      for (const c of CATEGORIES) if (c.cle !== 'facture_transport') expect(p).toContain(`- ${c.cle} :`)
+      expect(p).not.toContain('- facture_transport :')
+    }
     expect(TRIAGE_SCHEMA.properties.categories.items.enum).toEqual(CATEGORIES.map((c) => c.cle))
   })
 })
@@ -46,10 +51,22 @@ describe('prompt v2', () => {
   })
 })
 
-describe('prompt v3 (2026-11-04, cde TAD 8922)', () => {
-  it('is v2 plus one fact: TAD’s shipment BL is transport, its mise à dispo stays the BL', () => {
-    expect(TRIAGE_PROMPT_V3).toContain('Chez TAD, seule la mise à disposition')
-    expect(TRIAGE_PROMPT_V3).toContain('→ transport.')
-    expect(TRIAGE_PROMPT_V3.replace(/ Chez TAD, seule[^\n]*→ transport\./, '')).toBe(TRIAGE_PROMPT_V2)
+describe('prompt v3 (2026-12-10)', () => {
+  it('is v2 with its passages rewritten, each one once', () => {
+    let p = TRIAGE_PROMPT_V3
+    for (const [avant, apres] of CHANGEMENTS_V3) {
+      expect(p.split(apres).length - 1).toBe(1)
+      p = p.replace(apres, avant)
+    }
+    expect(p).toBe(TRIAGE_PROMPT_V2)
+  })
+  it('sends TAD’s shipment BL to the BL agent and to transport, carriers’ invoices to facture_transport', () => {
+    expect(TRIAGE_PROMPT_V3).toContain('→ bl_ennoblisseur et transport')
+    expect(TRIAGE_PROMPT_V3).not.toContain('seule la mise à disposition')
+    expect(TRIAGE_PROMPT_V3).toContain('- facture_transport : facture')
+    expect(TRIAGE_PROMPT_V3).toContain('PAS des ennoblisseurs ni des transporteurs')
+  })
+  it('adds no em dash', () => {
+    for (const [, apres] of CHANGEMENTS_V3) expect(apres).not.toMatch(/[—–]/)
   })
 })

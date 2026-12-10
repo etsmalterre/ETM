@@ -61,21 +61,65 @@ export const TRIAGE_PROMPT_V2 = remplacer(
   '4. Un message écrit par une personne d’ETS Malterre est interne, seul — sauf s’il TRANSFÈRE un BL ou une facture d’ennoblisseur en pièce jointe : il reste alors bl_ennoblisseur / facture_sous_traitant (c’est le document qui compte). Sa réponse dans un fil de BL ou de facture (« Re: BL métrages … ») sans nouveau document joint est interne.',
 )
 
-/** v3 (2026-11-04) = v2 + one fact about TAD: its mise à disposition closes
- *  the dyeing (the BL agent reads it), its « BON DE LIVRAISON - CDE » is the
- *  shipment to the client after our request: transport (cde 8922, three false
- *  alerts of the BL agent). A generic wording (« the document that closes the
- *  dyer's operation », with the dyer's habit given in the input by the code)
- *  was replayed first on 173 real mails: it moved none of the 6 TAD shipments
- *  and sent 14 MATEL « RE: Point du » to bl_ennoblisseur. This wording, on the
- *  125 dyers' mails: the 6 moved, nothing else (two MATEL replies differ as
- *  v2 differs from itself). Another dyer that sends a mise à disposition gets
- *  its own sentence here. */
-export const TRIAGE_PROMPT_V3 = remplacer(
-  TRIAGE_PROMPT_V2,
-  'n’est PAS un BL → sous_traitant.',
-  'n’est PAS un BL → sous_traitant. Chez TAD, seule la mise à disposition (« MISE A DISPO - OF N° … ») est un BL : son « BON DE LIVRAISON - CDE : … » annonce l’expédition au client de pièces déjà mises à disposition → transport.',
-)
+/** One passage of v2 and what v3 writes instead (exported for the tests). */
+export const CHANGEMENTS_V3: ReadonlyArray<readonly [string, string]> = [
+  // TAD's « BON DE LIVRAISON - CDE » goes to the BL agent (v5 checks it against the
+  // mise à dispo and files it, 346472 on 04/12) AND is the shipment to the client:
+  // transport too (Vincent 2026-12-10). The first v3 (2026-11-04, never published)
+  // sent it to transport alone. A supplier's delivery note is no dyer's BL
+  // (Safilin 17/11, Aquafil / Weber & Heusser 30/11).
+  [
+    'n’est PAS un BL → sous_traitant.',
+    'n’est PAS un BL → sous_traitant. Chez TAD, la mise à disposition (« MISE A DISPO - OF N° … ») et le « BON DE LIVRAISON - CDE : … » sont tous deux des BL (voir la règle 3). Cette catégorie est réservée aux teinturiers : le bon de livraison d’un fournisseur de fil ou de fournitures n’en est jamais un → fournisseur.',
+  ],
+  // Almer's shipping documents read as suivi_client (07/12).
+  [
+    '- fournisseur : achat de fil ou de fournitures : confirmation de commande, offre, délai ou livraison d’un fournisseur.',
+    '- fournisseur : achat de fil ou de fournitures : confirmation de commande, offre, délai ou livraison d’un fournisseur, y compris son bon de livraison, ses documents d’expédition et ses certificats. Un échange avec un fournisseur n’est jamais un suivi_client.',
+  ],
+  // Rule 3: TAD's shipment BL is its one exception. Said in the bl_ennoblisseur line, it was
+  // also read on a MATEL BL (109677, replay of 10/12).
+  [
+    'La première est la principale.',
+    'La première est la principale. Exception propre à TAD : son « BON DE LIVRAISON - CDE : … » est un BL qui annonce aussi l’expédition au client de pièces déjà mises à disposition → bl_ennoblisseur et transport. Un BL de MATEL ou de Bontemps reste bl_ennoblisseur seul, même s’il cite un transporteur ou un numéro de suivi.',
+  ],
+  ['- transport : enlèvement, suivi d’expédition, information ou changement de contact d’un transporteur — sauf ses factures.',
+    '- transport : enlèvement, suivi d’expédition, information ou changement de contact d’un transporteur, sauf ses factures (→ facture_transport). Un suivi d’expédition (numéros de suivi, enlèvement à organiser) reste transport quel que soit l’expéditeur : un ennoblisseur, un client ou un fournisseur.'],
+  // HP Instant Ink's relevés and prélèvements read as indesirable (8 corrections), and
+  // the carriers' invoices get a category of their own (Expe checks them, Vincent 2026-12-10).
+  [
+    '- facture_fournisseur : facture QU’ON NOUS ADRESSE, avis de prélèvement, relance de paiement d’un fournisseur, d’un transporteur (DSV, DPD, Dachser, Lachal…), d’un opérateur ou d’un prestataire (Orange, Free, Google…) — même une simple notification « votre facture est disponible » — PAS des ennoblisseurs, et jamais un client (un client qui parle de factures → facturation_client).',
+    '- facture_fournisseur : facture QU’ON NOUS ADRESSE, relevé, avis de prélèvement ou confirmation de paiement, relance de paiement d’un fournisseur, d’un opérateur ou d’un prestataire (Orange, Free, Google, HP…), même une simple notification automatique « votre facture est disponible » ou « consultez votre relevé » (voir la règle 7). PAS des ennoblisseurs ni des transporteurs, et jamais un client (un client qui parle de factures → facturation_client).\n'
+    + '- facture_transport : facture, avoir, relevé de compte ou relance de paiement d’un transporteur ou d’un messager (Mazet, Cognard, DPD, Dachser, Lachal, DSV, Schenker, Kuehne+Nagel, La Poste…), même une simple notification « votre facture est disponible ».',
+  ],
+  // A client's reply to Isabelle read as interne (Simone Pérèle 26/11).
+  [
+    'c’est notre propre message, il n’y a rien à traiter.',
+    'c’est notre propre message, il n’y a rien à traiter. Ce qui compte est l’auteur du message (« De : ») : la réponse d’un client, d’un fournisseur ou d’un ennoblisseur à l’un de nos messages n’est jamais interne : elle prend la catégorie de l’échange.',
+  ],
+  // MATEL's « pas de soucis » in a labo exchange read as indesirable (20/11).
+  [
+    'notification automatique sans action à mener, achat personnel.',
+    'notification automatique sans action à mener (jamais une facture, un relevé ni un prélèvement : voir la règle 7), achat personnel. Jamais un message écrit par une personne d’un client, d’un fournisseur ou d’un ennoblisseur dans un échange en cours, même court (« bien reçu », « pas de souci ») : il garde la catégorie de l’échange.',
+  ],
+  // « Notification automatique sans action à mener » (indesirable) won over the invoice
+  // lines: the first v3 kept HP Instant Ink there and sent Sage, La Poste, Manutan too
+  // (replay of 10/12). A rule of its own, the one the model reads last.
+  [
+    '« veuillez trouver notre commande »).',
+    '« veuillez trouver notre commande »).\n7. Une facture, un relevé, un avis de prélèvement ou une confirmation de paiement qu’on NOUS adresse n’est JAMAIS indesirable, même envoyé par un robot, sans pièce jointe et sans action à mener : la comptabilité doit le voir → facture_fournisseur, ou facture_transport s’il vient d’un transporteur ou de La Poste.',
+  ],
+  // v2's rule on « Re: BL métrages » was also read on the DYER's reply (two MATEL
+  // replies classed interne, 20 and 22/10, uncorrected).
+  [
+    'Sa réponse dans un fil de BL ou de facture (« Re: BL métrages … ») sans nouveau document joint est interne.',
+    'Sa réponse (la nôtre) dans un fil de BL ou de facture (« Re: BL métrages … ») sans nouveau document joint est interne ; la réponse de l’ennoblisseur dans ce même fil, sans nouveau document, est sous_traitant.',
+  ],
+]
+
+/** v3 (2026-12-10) = v2 + the corrections made on v2, TAD's shipment BL, and
+ *  the new category facture_transport. */
+export const TRIAGE_PROMPT_V3 = CHANGEMENTS_V3.reduce((p, [avant, apres]) => remplacer(p, avant, apres), TRIAGE_PROMPT_V2)
 
 export const TRIAGE_SCHEMA = {
   type: 'object',

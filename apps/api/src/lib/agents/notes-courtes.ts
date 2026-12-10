@@ -59,8 +59,8 @@ const NOTES_COURTES: readonly NoteCourte[] = [
     note: 'Un PDF d’ennoblisseur n’est un BL que s’il est annoncé comme tel. Notre réponse dans un fil de BL, sans nouveau document, est interne.',
   },
   {
-    slug: 'triage', version: 3, debut: 'Chez TAD, seule la mise à disposition',
-    note: 'Chez TAD, seule la mise à disposition va à l’agent BL. Son bon de livraison est une expédition au client : il part en transport.',
+    slug: 'triage', version: 3, debut: 'Nouvelle catégorie Facture transport',
+    note: 'Nouvelle catégorie Facture transport. Le bon de livraison de TAD va à l’agent BL et en transport. Les corrections de la v2 : relevés et prélèvements, BL des fournisseurs, réponses des clients et des ennoblisseurs.',
   },
   {
     slug: 'planning-atelier', version: 2, debut: 'Version 2 : dans un binôme',
