@@ -1,5 +1,5 @@
 // Create a feature worktree on a free slot and spin up its dev server(s).
-//   node scripts/worktree/up.mjs <feature-name> [ng|trm|admin|expe] [--api <port>] [--restart] [--terminal] [--app web|atelier|trs]
+//   node scripts/worktree/up.mjs <feature-name> [ng|trm|admin|expe] [--api <port>] [--restart] [--terminal] [--brief <file>] [--app web|atelier|trs]
 //
 // --restart reuses an EXISTING worktree + slot instead of creating anything:
 // it kills whatever is still alive, respawns the dev server(s) on the slot's
@@ -62,8 +62,23 @@ if (isRestart) argv.splice(restartIdx, 1)
 // (claude_config/bin/wt-slot.ps1). The skills pass it; a throwaway worktree
 // spun up from inside a session does not want a terminal of its own.
 const terminalIdx = argv.indexOf('--terminal')
-const wantTerminal = terminalIdx !== -1
+let wantTerminal = terminalIdx !== -1
 if (wantTerminal) argv.splice(terminalIdx, 1)
+// --brief <file>: the mission of the Claude started in the worktree's tab (Vincent
+// 2026-12-10: two worktrees sat « en attente » in Herdr while the session that made
+// them coded in them; each worktree has its own Claude, owning the work, so he sees
+// it move). Copied to <worktree>/.dev-logs/brief.md (gitignored) and handed to the
+// launcher as the session's FIRST prompt, a fixed sentence pointing at the file: no
+// SendMessage (held for his approval in bypass mode), no long text through a shell.
+// Implies --terminal.
+const briefIdx = argv.indexOf('--brief')
+let briefSource = null
+if (briefIdx !== -1) {
+  briefSource = argv[briefIdx + 1]
+  if (!briefSource || briefSource.startsWith('--') || !fs.existsSync(briefSource)) { console.error('--brief needs an existing file (the mission of the worktree\'s Claude)'); process.exit(1) }
+  argv.splice(briefIdx, 2)
+  wantTerminal = true
+}
 // --app: which app of a multi-app project the slot's port serves (TRM: web = the
 // ERP, atelier, trs, pointage; ETM: web = the ERP, tirelle). The skill infers it from the session's cwd — a session
 // opened in apps/atelier is atelier work and wants the PWA's link back, not the
@@ -88,7 +103,7 @@ if (apiIdx !== -1) {
 const feature = (argv[0] || '').trim()
 const projectKey = (argv[1] || detectDefaultProject()).trim().toLowerCase()
 if (!/^[a-z0-9][a-z0-9-]*$/.test(feature)) {
-  console.error(`Usage: node scripts/worktree/up.mjs <feature-name> [${PROJECT_KEYS.join('|')}] [--api <port>] [--restart] [--terminal] [--app web|atelier|trs|pointage|tirelle]  (feature kebab-case)`)
+  console.error(`Usage: node scripts/worktree/up.mjs <feature-name> [${PROJECT_KEYS.join('|')}] [--api <port>] [--restart] [--terminal] [--brief <file>] [--app web|atelier|trs|pointage|tirelle]  (feature kebab-case)`)
   process.exit(1)
 }
 if (!PROJECT_KEYS.includes(projectKey)) {
@@ -352,6 +367,10 @@ if (hasPairedEtm) {
 
 const logDir = path.join(wt, '.dev-logs')
 fs.mkdirSync(logDir, { recursive: true })
+if (briefSource) {
+  fs.copyFileSync(briefSource, path.join(logDir, 'brief.md'))
+  console.log('Wrote .dev-logs/brief.md (the tab\'s Claude starts on it).')
+}
 const apiLog = path.join(logDir, 'api.log')
 const webLog = path.join(logDir, 'web.log')
 
@@ -503,9 +522,11 @@ if (wantTerminal) {
   // What the pane's interactive shell is told to run: the bash function on
   // Linux, the hub's .ps1 on Windows (Herdr panes there are Windows PowerShell,
   // and the hub's bin is not on PATH).
-  const launcher = !launcherName ? 'claude --dangerously-skip-permissions'
+  // With --brief, the first prompt: no apostrophe nor quote, so it survives every shell.
+  const premier = briefSource ? ' "Ta mission dans ce worktree est dans .dev-logs/brief.md : lis-la en entier, puis mets-toi au travail."' : ''
+  const launcher = (!launcherName ? 'claude --dangerously-skip-permissions'
     : IS_WIN ? `& 'C:/dev/claude_config/bin/${launcherName}.ps1'`
-    : launcherName
+    : launcherName) + premier
   if (inHerdr) {
     // Tab in the repo's space, cwd'd in the worktree, launcher submitted to its
     // shell. --no-focus: the summary above is being read in the calling pane;

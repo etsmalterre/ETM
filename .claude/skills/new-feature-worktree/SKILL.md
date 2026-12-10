@@ -41,6 +41,25 @@ bookkeeping) is done by `scripts/worktree/up.mjs`. The registry lives at
 `~/.claude/mps-worktrees.json` (shared across both projects; TRM entries are keyed
 `trm:N`, NG entries stay bare `N`).
 
+## The brief: the tab's Claude owns the work (`--brief <file>`)
+
+Vincent 2026-12-10: a worktree's work belongs to the Claude of its Herdr tab, never to
+the session that made it (two worktrees sat « en attente » while the calling session
+coded in them, and he could not see the work move). So when there is a mission, write it
+to a file in the scratchpad and add `--brief <file>` to `up.mjs` (it implies
+`--terminal`): the script copies it to `<worktree>/.dev-logs/brief.md` (gitignored) and
+starts the tab's Claude with a first prompt pointing at it. Never `SendMessage` (held for
+his approval in bypass mode).
+
+The brief is that session's only context. It holds: the goal and Vincent's decisions
+(his words when they matter), what is already known or ruled out, the files and docs to
+read, what THIS worktree does (in a pair, which half; the ETM half lands first), how to
+check it (tests, replay, the screen), and when to hand back (report in its tab;
+`/feature-complete` stays Vincent's call). In French or English, plain text.
+
+Then the calling session stops: no edit in that worktree, it reports where the work went.
+No mission yet (Vincent only asked for a worktree): no `--brief`, the tab waits for him.
+
 ## Steps
 
 1. **Validate the arguments.** If no feature name was given, ask for one. It must match
