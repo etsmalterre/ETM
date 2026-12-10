@@ -19,15 +19,18 @@
 // machine and the dryer are not tracked, a lot simply waits in « après
 // lavage » until it is done. The status moves on its own once the measures
 // asked before the wash are given.
-// A reprise (lib/reprises.ts) erases every control of the lot and puts it back
-// on the tablet as « à jeter »: round, square and tirelle go to the bin, the
-// reworked lot will bring a new tirelle.
+// A reprise (lib/reprises.ts) opens the lot's next PASS (Vincent 2026-12-10):
+// the controls start again empty, the old tirelle stays in its box, and the
+// reworked lot comes back to « avant lavage » with its own tirelle, its card
+// saying « Reprise N » and showing the earlier pass's measures. Before that
+// date a reprise asked the lab to bin round, square and tirelle (« à jeter »).
 //
 // The measures live where they always did, on suivilot (*_tirelle,
 // coloris_tirelle, emplacement_tirelle) — Qualité › Suivi lots reads and edits
-// the same columns. `tirelle_labo` (migration 0057) only holds « done » and the
-// bin run. What is ASKED stays the reference's (lib/controles-lot.ts) and the
-// coloris rule stays lib/coloris-lot.ts.
+// the same columns. `tirelle_labo` (migration 0057) only holds « done » (its
+// `a_jeter_*` / `jete_le` columns are the bin runs before 2026-12-10). What
+// is ASKED stays the reference's (lib/controles-lot.ts) and the coloris rule
+// stays lib/coloris-lot.ts.
 
 import type { Sql } from 'postgres'
 import { mpsPg } from './mps-pg.js'
@@ -46,24 +49,21 @@ import { AllongementInvalide, allongementHors, lireSaisieAllongement, valeurAllo
 import { RELANCE_J, plusJoursOuvres } from './cycle-ennoblissement.js'
 import { joursOuvresEntre } from './jours-ouvres.js'
 import { lireBoite } from './tirelle-boites.js'
+import { mesuresDeSnapshot, passesCourantes, receptionPasse } from './reprises.js'
 
 // ── The steps (pure) ─────────────────────────────────────
 
-export type EtapeLabo = 'a_jeter' | 'avant_lavage' | 'apres_lavage'
+export type EtapeLabo = 'avant_lavage' | 'apres_lavage'
 
-export const ORDRE_ETAPES: EtapeLabo[] = ['a_jeter', 'avant_lavage', 'apres_lavage']
+export const ORDRE_ETAPES: EtapeLabo[] = ['avant_lavage', 'apres_lavage']
 
 export const LIBELLE_ETAPE: Record<EtapeLabo, string> = {
-  a_jeter: 'À jeter',
   avant_lavage: 'Contrôles avant lavage',
   apres_lavage: 'Contrôles après lavage',
 }
 
 export interface LaboRow {
   termine_le: string | null
-  a_jeter_depuis: string | null
-  a_jeter_motif: string | null
-  a_jeter_casier: string | null
 }
 
 export interface MesuresTirelle {
@@ -106,7 +106,6 @@ export function etapeLabo(f: {
   labo: LaboRow | null
 }): EtapeLabo | null {
   const { labo } = f
-  if (labo?.a_jeter_depuis) return 'a_jeter'
   if (labo?.termine_le) return null
   const { rond } = demandesParPhase(f.demandees, f.colorisDu)
   if (rond.some((m) => f.manque.includes(m))) return 'avant_lavage'
@@ -213,9 +212,12 @@ export interface LotLabo {
   observations: string
   /** Who the lot is for, by name (sorted; empty = stock). */
   clients: string[]
-  /** The lab's window from the reception (null before it, or for a bin run). */
+  /** The lab's window from the reception of the current pass (null before it). */
   delai: DelaiControle | null
-  a_jeter: { depuis: string; motif: string; casier: string } | null
+  /** The lot's pass (lib/reprises.ts): 0 = « 1re passe », n = « Reprise n ». */
+  passe: number
+  /** Our measures of the pass before (null: first pass, or not kept): to compare, never to copy. */
+  passePrecedente: MesuresTirelle | null
 }
 
 interface LotBrut {
@@ -244,9 +246,6 @@ interface LotBrut {
   sst: string | null
   labo_id: string | null
   termine_le: string | null
-  a_jeter_depuis: string | null
-  a_jeter_motif: string | null
-  a_jeter_casier: string | null
 }
 
 const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0)
@@ -257,12 +256,11 @@ const ts = (v: unknown) => (v == null ? null : new Date(v as string).toISOString
 export async function lireLotsLabo(opts: { ids?: number[] } = {}, sql: Sql = mpsPg()): Promise<LotLabo[]> {
   const ids = opts.ids?.filter((x) => x > 0)
   // In the queue: a lot received and still open (not in reprise, not validated),
-  // or one the lab already holds and has not finished — or must throw away.
+  // or one the lab already holds and has not finished.
   const filtre = ids
     ? sql`s.idsuivilot = ANY(${ids})`
     : sql`((s.date IS NOT NULL AND COALESCE(s.idetatlot, 0) NOT IN (2, 3, 4))
-           OR (t.idsuivilot IS NOT NULL AND (t.a_jeter_depuis IS NOT NULL
-               OR (t.termine_le IS NULL AND COALESCE(s.idetatlot, 0) <> 2))))`
+           OR (t.idsuivilot IS NOT NULL AND t.termine_le IS NULL AND COALESCE(s.idetatlot, 0) <> 2))`
   const rows = await sql<LotBrut[]>`
     SELECT s.idsuivilot, trim(s.lot::text) AS lot, COALESCE(s.idetatlot, 0) AS etat,
            to_char(s.date, 'YYYY-MM-DD') AS reception,
@@ -273,7 +271,7 @@ export async function lireLotsLabo(opts: { ids?: number[] } = {}, sql: Sql = mps
            trim(s.emplacement_tirelle::text) AS emplacement, s.observations::text AS observations,
            COALESCE(s.idligne_commande_sous_traitant, 0) AS ligne_sst, COALESCE(l.idcommande_sous_traitant, 0) AS cmd_sst,
            s.stabh_demandee, s.stabl_demandee, st.nom::text AS sst,
-           t.idsuivilot AS labo_id, t.termine_le, t.a_jeter_depuis, t.a_jeter_motif, t.a_jeter_casier
+           t.idsuivilot AS labo_id, t.termine_le
     FROM suivilot s
     LEFT JOIN ligne_commande_sous_traitant l ON l.idligne_commande_sous_traitant = s.idligne_commande_sous_traitant
     LEFT JOIN sous_traitant st ON st.idsous_traitant = s.idsous_traitant
@@ -318,6 +316,8 @@ export async function lireLotsLabo(opts: { ids?: number[] } = {}, sql: Sql = mps
 
   const today = aujourdhui()
   const rond0 = await rondsZero(rows.map((r) => ({ ref: num(r.ref), coloris: num(r.coloris_id) })))
+  const passes = await passesCourantes(rows.map((r) => Number(r.idsuivilot)), sql)
+  const precedentes = await mesuresPassesPrecedentes(rows.filter((r) => passes.has(Number(r.idsuivilot))).map((r) => Number(r.idsuivilot)), sql)
 
   const out: LotLabo[] = []
   for (const r of rows) {
@@ -325,16 +325,9 @@ export async function lireLotsLabo(opts: { ids?: number[] } = {}, sql: Sql = mps
     const ref = num(r.ref)
     const fiche = refs.get(ref)
     const controles: ControlesRef = fiche ? controlesDeRef(fiche) : CONTROLES_PAR_DEFAUT
-    const labo: LaboRow | null = r.labo_id != null
-      ? {
-          termine_le: ts(r.termine_le),
-          a_jeter_depuis: ts(r.a_jeter_depuis),
-          a_jeter_motif: r.a_jeter_motif,
-          a_jeter_casier: r.a_jeter_casier,
-        }
-      : null
-    // A reference « sans contrôle Malterre » asks nothing of the lab (except a bin run).
-    if (!controles.malterre && !labo?.a_jeter_depuis) continue
+    const labo: LaboRow | null = r.labo_id != null ? { termine_le: ts(r.termine_le) } : null
+    // A reference « sans contrôle Malterre » asks nothing of the lab.
+    if (!controles.malterre) continue
     const colorisId = num(r.coloris_id)
     const r0 = rondZeroDe(rond0, ref, colorisId)
     const avecTeinture = teinte(ref)
@@ -391,10 +384,32 @@ export async function lireLotsLabo(opts: { ids?: number[] } = {}, sql: Sql = mps
       emplacement: (r.emplacement ?? '').trim(),
       observations: (r.observations ?? '').trim(),
       clients: clients.get(id) ?? [],
-      delai: etape === 'a_jeter' ? null : delaiControle(r.reception, today),
-      a_jeter: labo?.a_jeter_depuis
-        ? { depuis: labo.a_jeter_depuis, motif: labo.a_jeter_motif ?? '', casier: labo.a_jeter_casier ?? '' }
-        : null,
+      delai: delaiControle(receptionPasse(r.reception, passes.get(id)?.recueLe), today),
+      passe: passes.get(id)?.passe ?? 0,
+      passePrecedente: precedentes.get(id) ?? null,
+    })
+  }
+  return out
+}
+
+/** Per suivilot id: our measures of the pass before the current one (the
+ *  latest reprise's snapshot, lib/reprises.ts). Absent when not kept. */
+async function mesuresPassesPrecedentes(ids: number[], sql: Sql): Promise<Map<number, MesuresTirelle>> {
+  const out = new Map<number, MesuresTirelle>()
+  if (ids.length === 0) return out
+  const rows = await sql<{ id: number; avant: unknown }[]>`
+    SELECT DISTINCT ON (s.idsuivilot) s.idsuivilot AS id, r.lot_avant AS avant
+    FROM suivilot s
+    JOIN reprise r ON r.idligne_commande_sous_traitant = s.idligne_commande_sous_traitant AND r.lot = trim(s.lot::text)
+    WHERE s.idsuivilot = ANY(${ids}) AND r.lot_avant IS NOT NULL
+    ORDER BY s.idsuivilot, r.rang DESC`
+  for (const r of rows) {
+    const m = mesuresDeSnapshot(r.avant)
+    if (!m) continue
+    out.set(Number(r.id), {
+      laize: m.laize_tirelle, laizeutile: m.laizeutile_tirelle, poids: m.poids_tirelle,
+      stabh: m.stabh_tirelle, stabl: m.stabl_tirelle, vrillage: m.vrillage_tirelle,
+      allongementh: m.allongementh_tirelle, allongementl: m.allongementl_tirelle, coloris: m.coloris_tirelle,
     })
   }
   return out
@@ -503,7 +518,6 @@ async function toucherLabo(sql: Sql, id: number): Promise<void> {
  *  (`note`, sent by builds older than the observations field). */
 export async function enregistrerAvantLavage(id: number, b: { laize?: unknown; laizeutile?: unknown; poids?: unknown; allongementh?: unknown; allongementl?: unknown; coloris?: unknown; note?: unknown; observations?: unknown }): Promise<LotLabo | null> {
   const l = await lotOuRefus(id)
-  if (l.etape === 'a_jeter') throw new RefusLabo('lot_a_jeter', 'Ce lot est parti en reprise : jetez d’abord son rond, son carré et sa tirelle.')
   const laize = borner(lireNombre(b.laize), 10, 400, l.demandes.rond.includes('laize utile') ? 'Laize hors tout' : 'Laize')
   const laizeutile = borner(lireNombre(b.laizeutile), 10, 400, 'Laize utile')
   const poids = borner(lireNombre(b.poids), 10, 2000, 'Poids')
@@ -557,9 +571,7 @@ export async function enregistrerAvantLavage(id: number, b: { laize?: unknown; l
 export async function terminerApresLavage(id: number, b: { stabh?: unknown; stabl?: unknown; vrillage?: unknown; casier?: unknown; observations?: unknown }): Promise<void> {
   const l = await lotOuRefus(id)
   if (l.etape !== 'apres_lavage') {
-    throw new RefusLabo('avant_lavage_incomplet', l.etape === 'a_jeter'
-      ? 'Ce lot est parti en reprise : jetez d’abord son rond, son carré et sa tirelle.'
-      : 'Finissez d’abord les contrôles avant lavage (laize, poids, coloris).')
+    throw new RefusLabo('avant_lavage_incomplet', 'Finissez d’abord les contrôles avant lavage (laize, poids, coloris).')
   }
   let stabh: number | null
   let stabl: number | null
@@ -604,27 +616,17 @@ export async function terminerApresLavage(id: number, b: { stabh?: unknown; stab
   })
 }
 
-/** After a reprise: round, square and tirelle are in the bin, so the lot no
- *  longer sits in a box (its count and « vider la boîte » would be wrong). */
-export async function marquerJete(id: number): Promise<void> {
-  await mpsPg().begin(async (t) => {
-    const tx = t as unknown as Sql
-    const rows = await tx<{ n: number }[]>`
-      UPDATE tirelle_labo SET a_jeter_depuis = NULL, jete_le = now(), maj_le = now()
-      WHERE idsuivilot = ${id} AND a_jeter_depuis IS NOT NULL RETURNING 1 AS n`
-    if (rows.length === 0) throw new RefusLabo('rien_a_jeter', 'Rien à jeter pour ce lot.')
-    await tx`UPDATE suivilot SET emplacement_tirelle = '' WHERE idsuivilot = ${id}`
-  })
-}
-
 // ── Reprise (called by lib/reprises.ts, inside its transaction) ───
 
-/** The measures a reprise erases: the dyer's AND ours (decision Vincent
- *  2026-11-03: the reworked lot is controlled again from scratch). The values
- *  before are kept in `reprise.lot_avant`. */
-export async function effacerControlesPourReprise(tx: Sql, ligneId: number, lot: string, motif: string): Promise<void> {
-  const lots = await tx<{ idsuivilot: number; recu: boolean; emplacement: string | null }[]>`
-    SELECT idsuivilot, date IS NOT NULL AS recu, trim(emplacement_tirelle::text) AS emplacement
+/** A reprise opens the lot's next PASS (Vincent 2026-12-10, lib/reprises.ts):
+ *  suivilot starts it with both controls empty, the dyer's and ours — the
+ *  pass that ends was copied into `reprise.lot_avant` just before. Nothing is
+ *  thrown away: the old tirelle stays in its box (the lot keeps its
+ *  `emplacement_tirelle`), and the lab's « done » is lifted, so the reworked
+ *  lot comes back on the tablet at « avant lavage » once it is received. */
+export async function ouvrirPasseReprise(tx: Sql, ligneId: number, lot: string): Promise<void> {
+  const lots = await tx<{ idsuivilot: number; recu: boolean }[]>`
+    SELECT idsuivilot, date IS NOT NULL AS recu
     FROM suivilot WHERE idligne_commande_sous_traitant = ${ligneId} AND trim(lot::text) = ${lot}`
   if (lots.length === 0) return
   const ids = lots.map((l) => Number(l.idsuivilot))
@@ -634,16 +636,11 @@ export async function effacerControlesPourReprise(tx: Sql, ligneId: number, lot:
       vrillage_tirelle = NULL, coloris_tirelle = NULL, allongementh_tirelle = NULL, allongementl_tirelle = NULL,
       laizeutile_sst = 0, laizeutile_tirelle = 0
     WHERE idsuivilot = ANY(${ids})`
-  // The lab's material of a received lot goes to the bin; the reworked lot
-  // comes back with a new tirelle and starts again at « rond ».
   for (const l of lots) {
     if (!l.recu) continue
     await tx`
-      INSERT INTO tirelle_labo (idsuivilot, a_jeter_depuis, a_jeter_motif, a_jeter_casier)
-      VALUES (${l.idsuivilot}, now(), ${motif}, ${l.emplacement ?? ''})
-      ON CONFLICT (idsuivilot) DO UPDATE SET
-        termine_le = NULL, jete_le = NULL,
-        a_jeter_depuis = now(), a_jeter_motif = ${motif}, a_jeter_casier = ${l.emplacement ?? ''}, maj_le = now()`
+      INSERT INTO tirelle_labo (idsuivilot) VALUES (${l.idsuivilot})
+      ON CONFLICT (idsuivilot) DO UPDATE SET termine_le = NULL, maj_le = now()`
   }
 }
 

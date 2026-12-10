@@ -3,7 +3,7 @@ import { delaiControle, demandesParPhase, etapeLabo, horsTolerance, type LaboRow
 
 const TOUT = { laize: true, laizeUtile: false, poids: true, stabilites: true, vrillage: true, allongement: false }
 const labo = (p: Partial<LaboRow> = {}): LaboRow => ({
-  termine_le: null, a_jeter_depuis: null, a_jeter_motif: null, a_jeter_casier: null, ...p,
+  termine_le: null, ...p,
 })
 const TOUT_MANQUE = ['laize', 'poids', 'stabilités', 'vrillage', 'coloris']
 
@@ -30,9 +30,9 @@ describe('etapeLabo', () => {
     expect(etapeLabo({ demandees: d, colorisDu: false, manque: ['stabilités'], labo: null })).toBe('apres_lavage')
   })
 
-  it('a reprise wins over everything: throw away first', () => {
-    const l = labo({ a_jeter_depuis: '2026-11-03T12:00:00Z', termine_le: '2026-11-01T12:00:00Z' })
-    expect(etapeLabo({ demandees: TOUT, colorisDu: true, manque: TOUT_MANQUE, labo: l })).toBe('a_jeter')
+  it('a lot back from reprise starts its new pass « avant lavage » — nothing to throw (2026-12-10)', () => {
+    // ouvrirPasseReprise() lifted « done » and emptied the controls.
+    expect(etapeLabo({ demandees: TOUT, colorisDu: true, manque: TOUT_MANQUE, labo: labo() })).toBe('avant_lavage')
   })
 })
 

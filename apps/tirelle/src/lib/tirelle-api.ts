@@ -2,7 +2,7 @@
 // lib/tirelle-labo.ts on the API side.
 import { apiFetch, type ApiError } from '@/lib/api'
 
-export type EtapeLabo = 'a_jeter' | 'avant_lavage' | 'apres_lavage'
+export type EtapeLabo = 'avant_lavage' | 'apres_lavage'
 export type VerdictColoris = 'conforme' | 'ecart'
 
 export interface Appareil {
@@ -68,7 +68,11 @@ export interface LotLabo {
   clients: string[]
   /** The lab's window (null before the reception, or for a bin run). */
   delai: DelaiControle | null
-  a_jeter: { depuis: string; motif: string; casier: string } | null
+  /** The lot's pass (API lib/reprises.ts, 2026-12-10): 0 = « 1re passe », n = « Reprise n ».
+   *  Absent on an older API. */
+  passe?: number
+  /** After a reprise: the measures of the pass before, for comparison. */
+  passePrecedente?: MesuresTirelle | null
 }
 
 export interface LotsLabo {
@@ -100,7 +104,6 @@ export const enregistrerAvantLavage = (id: number, b: { laize: string; laizeutil
   post<{ lot: LotLabo | null }>(`/tirelle/lots/${id}/avant-lavage`, b)
 export const terminerApresLavage = (id: number, b: { stabh: string; stabl: string; vrillage: string; casier: string; observations: string }) =>
   post(`/tirelle/lots/${id}/apres-lavage`, b)
-export const marquerJete = (id: number) => post(`/tirelle/lots/${id}/jete`)
 
 // ── The shelf: find a stored tirelle, empty a box (LIVA #1380) ──
 
@@ -114,8 +117,6 @@ export interface TirelleTrouvee {
   clients: string[]
   /** The box holding square + tirelle (« B3 »). Only stored tirelles are returned. */
   boite: string
-  /** After a reprise: still in its box, to be thrown. */
-  a_jeter: boolean
 }
 
 export interface Recherche {

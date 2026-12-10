@@ -3,7 +3,9 @@
 // 2322e59). Two statuses (API lib/tirelle-labo.ts, Vincent 2026-11-03: no
 // machine / dryer steps): « avant lavage » (laize, poids, coloris on the round)
 // moves on its own to « après lavage » (stabs, vrillage on the square + box
-// → done), plus « à jeter » after a reprise. The layout:
+// → done). A lot back from a reprise at the dyer starts a new pass « Reprise N »
+// avant lavage, the earlier pass's measures shown beside the fields; its old
+// tirelle stays in its box (Vincent 2026-12-10: no bin run any more). The layout:
 //   • two screens: the queue, full width, one column per step; touching a
 //     card opens the lot full width (Vincent 2026-11-09: at 1005 px the lot
 //     beside a list got ~610 px). A validated step returns to the queue with
@@ -25,11 +27,11 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle, ArrowLeft, Clock, Check, CheckCircle2, ChevronRight, CircleDashed, Droplets,
-  Loader2, Palette, Pencil, Ruler, Scissors, Search, Trash2, X,
+  History, Loader2, Palette, Pencil, Ruler, Scissors, Search, X,
 } from 'lucide-react'
 import {
-  enregistrerAvantLavage, fetchLots, marquerJete, terminerApresLavage,
-  type DelaiControle, type EtapeLabo, type LotLabo, type VerdictColoris,
+  enregistrerAvantLavage, fetchLots, terminerApresLavage,
+  type DelaiControle, type EtapeLabo, type LotLabo, type MesuresTirelle, type VerdictColoris,
 } from '@/lib/tirelle-api'
 import type { ApiError } from '@/lib/api'
 import { messagePourErreur } from '@/lib/erreurs'
@@ -46,16 +48,13 @@ const LOTS_KEY = ['tirelle', 'lots'] as const
 const CLE_CASIER = 'tirelle.dernier-casier'
 
 const ETAPES: Record<EtapeLabo, { libelle: string; court: string; icone: typeof Scissors }> = {
-  a_jeter: { libelle: 'À jeter', court: 'À jeter', icone: Trash2 },
   avant_lavage: { libelle: 'Avant lavage', court: 'Avant lavage', icone: Scissors },
   apres_lavage: { libelle: 'Après lavage', court: 'Après lavage', icone: Droplets },
 }
 
-// The queue's step colours: navy before the wash, the charter's accent blue after, red for
-// the bin run (an action to do now — §41).
+// The queue's step colours: navy before the wash, the charter's accent blue after.
 // A real bar, not an inset shadow: the card's own shadow would replace it.
 const RAYURE: Record<EtapeLabo, string> = {
-  a_jeter: 'bg-destructive',
   avant_lavage: 'bg-primary',
   apres_lavage: 'bg-accent-blue-vif',
 }
@@ -168,7 +167,6 @@ function Entete({ lots, lot, chargement, onRafraichir, onFermer, onRechercher }:
         <div className="hidden sm:flex items-center gap-1.5 ml-2">
           <Compteur icone={Scissors} n={n('avant_lavage')} libelle="avant lavage" />
           <Compteur icone={Droplets} n={n('apres_lavage')} libelle="après lavage" />
-          {n('a_jeter') > 0 && <Compteur icone={Trash2} n={n('a_jeter')} libelle="à jeter" rouge />}
         </div>
         <div className="ml-auto flex items-center gap-2">
           <button type="button" onClick={onRechercher} className="h-11 pl-2.5 pr-3.5 rounded-xl flex items-center gap-2 text-white font-semibold ring-1 ring-white/25 active:bg-white/15 flex-shrink-0" title="Retrouver une tirelle rangée, vider une boîte">
@@ -210,18 +208,8 @@ function File({ lots, onChoisir }: { lots: LotLabo[]; onChoisir: (id: number) =>
     )
   }
   const de = (e: EtapeLabo) => lots.filter((l) => l.etape === e)
-  const aJeter = de('a_jeter')
   return (
     <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3">
-      {/* After a reprise: to do before anything else, across the top. */}
-      {aJeter.length > 0 && (
-        <section className="flex-shrink-0 rounded-xl border-2 border-destructive/40 bg-destructive/5 p-2">
-          <TeteColonne etape="a_jeter" n={aJeter.length} />
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2 pt-2">
-            {aJeter.map((l) => <Carte key={l.idsuivilot} lot={l} onClick={() => onChoisir(l.idsuivilot)} />)}
-          </div>
-        </section>
-      )}
       {/* One column per step: what goes to the wash, what came back from it.
           Upright (< md) the two stack and the page scrolls instead. */}
       <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-2 gap-3 overflow-y-auto md:overflow-hidden scrollbar-transparent">
@@ -248,7 +236,7 @@ function TeteColonne({ etape, n, retard = 0 }: { etape: EtapeLabo; n: number; re
   return (
     <div className={cn(
       'flex-shrink-0 flex items-center gap-2 rounded-lg px-3 py-2',
-      etape === 'a_jeter' ? 'bg-destructive text-white' : etape === 'avant_lavage' ? 'bg-primary text-primary-foreground' : 'bg-accent-blue-vif text-white',
+      etape === 'avant_lavage' ? 'bg-primary text-primary-foreground' : 'bg-accent-blue-vif text-white',
     )}>
       <E.icone className="h-4 w-4" />
       <h2 className="text-sm font-bold uppercase tracking-wide">{E.libelle}</h2>
@@ -280,6 +268,7 @@ function Carte({ lot, onClick }: { lot: LotLabo; onClick: () => void }) {
       <div className="flex items-center gap-2">
         <span className="text-xl font-bold tabular-nums">{lot.lot}</span>
         {hors && <AlertTriangle className="h-4 w-4 text-destructive flex-shrink-0" aria-label="Mesure hors tolérance" />}
+        {!!lot.passe && <PillPasse passe={lot.passe} />}
         {lot.clients.length > 0 && (
           <span className="ml-auto min-w-0 flex">
             <PillClient nom={lot.clients.length > 1 ? 'Plusieurs clients' : lot.clients[0]} titre={lot.clients.join(', ')} />
@@ -291,9 +280,7 @@ function Carte({ lot, onClick }: { lot: LotLabo; onClick: () => void }) {
         <span className="truncate">{article(lot) || '—'}</span>
       </p>
       <div className="flex items-center gap-2 mt-2 min-w-0">
-        {lot.etape === 'a_jeter' ? (
-          <span className="truncate text-xs text-muted-foreground">Repris : {lot.a_jeter?.motif || 'reprise'}</span>
-        ) : lot.delai ? (
+        {lot.delai ? (
           // The pill alone, here and on the lot's band (Vincent 2026-11-09).
           <PillDelai delai={lot.delai} />
         ) : (
@@ -346,9 +333,7 @@ function Lot({ lot, onFait, onRafraichir }: {
   const [corriger, setCorriger] = useState(false)
   return (
     <div className="flex-1 min-w-0 min-h-0 flex flex-col">
-      {lot.etape === 'a_jeter' ? (
-        <Jeter lot={lot} onFait={() => onFait(`${lot.lot} : rond, carré et tirelle jetés`)} />
-      ) : lot.etape === 'avant_lavage' ? (
+      {lot.etape === 'avant_lavage' ? (
         <AvantLavage lot={lot} onFait={() => onFait(`${lot.lot} passe en après lavage`)} />
       ) : corriger ? (
         <AvantLavage
@@ -375,17 +360,19 @@ function BandeauLot({ lot, chargement, onRafraichir, onFermer }: {
   onRafraichir: () => void
   onFermer: () => void
 }) {
-  const rouge = lot.etape === 'a_jeter'
   return (
     <>
-      <div className={cn('safe-top', rouge ? 'bg-destructive' : 'bg-primary')} />
-      <header className={cn('flex-shrink-0 flex items-center gap-4 px-3 py-2 border-b-2', rouge ? 'bg-destructive border-red-300' : 'bg-primary border-gold')}>
+      <div className="safe-top bg-primary" />
+      <header className="flex-shrink-0 flex items-center gap-4 px-3 py-2 border-b-2 bg-primary border-gold">
         <div className="flex-1 min-w-0 flex items-center gap-3">
           <button type="button" onClick={onFermer} className="h-12 pl-2 pr-3 rounded-xl flex items-center gap-1.5 text-white font-semibold ring-1 ring-white/25 active:bg-white/15 flex-shrink-0" title="Retour aux lots">
             <ArrowLeft className="h-6 w-6" />Lots
           </button>
           <div className="min-w-0">
-            <h2 className="text-3xl leading-9 font-heading font-bold tracking-tight tabular-nums text-white">{lot.lot}</h2>
+            <h2 className="flex items-center gap-2 text-3xl leading-9 font-heading font-bold tracking-tight tabular-nums text-white">
+              {lot.lot}
+              {!!lot.passe && <PillPasse passe={lot.passe} sombre />}
+            </h2>
             <p className="flex items-center gap-1.5 min-w-0 text-base text-white/90">
               <FiniRollIcon className="h-4 w-4 flex-shrink-0 text-white/80" />
               <span className="truncate">
@@ -400,7 +387,7 @@ function BandeauLot({ lot, chargement, onRafraichir, onFermer }: {
           {lot.delai && <PillDelai delai={lot.delai} grande />}
         </div>
         <div className="flex-1 min-w-0 flex items-center justify-end gap-2">
-          {!rouge && <Piste etape={lot.etape} />}
+          <Piste etape={lot.etape} />
           <Actualiser chargement={chargement} onClick={onRafraichir} />
         </div>
       </header>
@@ -627,6 +614,9 @@ function AvantLavage({ lot, correction = false, onAnnuler, onFait }: {
         </>
       )}
     >
+      {lot.passePrecedente && !correction && (
+        <PassePrecedente passe={lot.passe ?? 1} mesures={lot.passePrecedente} cles={['laize', 'laizeutile', 'poids', 'allongementh', 'allongementl', 'coloris']} lot={lot} />
+      )}
       {(correction || !mesureRond) && (
         <Consigne icone={correction ? Pencil : Scissors}>
           <p>{correction ? 'Correction des mesures avant lavage : le lot reste en contrôles après lavage.' : decoupe}</p>
@@ -715,8 +705,9 @@ function ApresLavage({ lot, onCorriger, onFait }: { lot: LotLabo; onCorriger: ()
   const [sh, setSh] = useState<'-' | '+'>(signeDe(lot.mesures.stabh))
   const [sl, setSl] = useState<'-' | '+'>(signeDe(lot.mesures.stabl))
   const [vrillage, setVrillage] = useState(fmt(lot.mesures.vrillage))
-  // The last box used: the next lot usually goes beside it.
-  const [casier, setCasier] = useState(() => derniereBoite())
+  // A lot back from a reprise goes back to the box its first tirelle sits in;
+  // otherwise the last box used: the next lot usually goes beside it.
+  const [casier, setCasier] = useState(() => (lot.passe ? lireBoite(lot.emplacement) : null) ?? derniereBoite())
   const [observations, setObservations] = useState(lot.observations)
   const aides = aidesTolerance(lot.tolerances)
   const demande = (m: string) => lot.demandes.carre.includes(m)
@@ -765,6 +756,9 @@ function ApresLavage({ lot, onCorriger, onFait }: { lot: LotLabo; onCorriger: ()
       )}
     >
       <RecapRond lot={lot} onCorriger={onCorriger} />
+      {lot.passePrecedente && (
+        <PassePrecedente passe={lot.passe ?? 1} mesures={lot.passePrecedente} cles={['stabh', 'stabl', 'vrillage']} lot={lot} />
+      )}
       {/* The square's measures one per line with their gauges (a little lower
           than the round's: up to three must fit the tablet's 600 px), then the
           box beside the observations. */}
@@ -841,30 +835,44 @@ function RecapRond({ lot, onCorriger }: { lot: LotLabo; onCorriger: () => void }
 
 // ── After a reprise ─────────────────────────────────────
 
-function Jeter({ lot, onFait }: { lot: LotLabo; onFait: () => void }) {
-  const mut = useMutation({ mutationFn: () => marquerJete(lot.idsuivilot), onSuccess: onFait })
-  const j = lot.a_jeter
+/** « Reprise 2 »: the lot came back from the dyer for a new pass. */
+function PillPasse({ passe, sombre }: { passe: number; sombre?: boolean }) {
   return (
-    <Etape
-      pied={(
-        <>
-          <Erreur e={mut.error} />
-          <Action enCours={mut.isPending} manque={[]} onClick={() => mut.mutate()} icone={Trash2} ton="rouge">
-            Rond, carré et tirelle jetés
-          </Action>
-        </>
-      )}
-    >
-      <Consigne icone={AlertTriangle}>
-        <p><strong>Lot repris par l’ennoblisseur.</strong>{j?.motif && <> Motif : {j.motif}</>}</p>
-        <p className="text-muted-foreground">Il reviendra sur la tablette avec une nouvelle tirelle : tout sera refait.</p>
-      </Consigne>
-      <Tache n={1} titre="Jeter le rond, dans le classeur" fait={false}>
-        <p className="text-base text-muted-foreground">Retirez-le du classeur des ronds.</p>
-      </Tache>
-      <Tache n={2} titre="Jeter le carré et la tirelle" fait={false}>
-        <p className="text-base text-muted-foreground">{lireBoite(j?.casier) ? <>Ils sont dans la boîte <strong className="text-foreground">{lireBoite(j?.casier)}</strong>.</> : 'Là où ils ont été rangés.'}</p>
-      </Tache>
-    </Etape>
+    <span className={cn(
+      'inline-flex flex-shrink-0 items-center gap-1 rounded-full font-semibold',
+      sombre ? 'px-2.5 py-0.5 text-sm bg-white/15 text-white ring-1 ring-white/25' : 'px-2 py-0.5 text-xs bg-primary/10 text-primary ring-1 ring-primary/20',
+    )}>
+      <History className={sombre ? 'h-4 w-4' : 'h-3.5 w-3.5'} />Reprise {passe}
+    </span>
+  )
+}
+
+type CleMesure = keyof MesuresTirelle
+
+/** The pass before the reprise, read-only: what the tirelle measured then. */
+function PassePrecedente({ passe, mesures: m, cles, lot }: { passe: number; mesures: MesuresTirelle; cles: CleMesure[]; lot: LotLabo }) {
+  const demande = (k: string) => lot.demandes.rond.includes(k) || lot.demandes.carre.includes(k)
+  const texte: Partial<Record<CleMesure, string | null>> = {
+    laize: m.laize ? `laize ${fmt(m.laize)} cm` : null,
+    laizeutile: m.laizeutile && demande('laize utile') ? `utile ${fmt(m.laizeutile)} cm` : null,
+    poids: m.poids ? `${fmt(m.poids)} g/m²` : null,
+    allongementh: m.allongementh != null ? `allong. H ${fmt(m.allongementh)} %` : null,
+    allongementl: m.allongementl != null ? `allong. L ${fmt(m.allongementl)} %` : null,
+    coloris: m.coloris ? (m.coloris === 'ecart' ? 'coloris : écart' : 'coloris conforme') : null,
+    stabh: m.stabh != null ? `stab H ${fmt(m.stabh)} %` : null,
+    stabl: m.stabl != null ? `stab L ${fmt(m.stabl)} %` : null,
+    vrillage: m.vrillage != null ? `vrillage ${fmt(m.vrillage)} %` : null,
+  }
+  const parts = cles.map((k) => texte[k]).filter(Boolean) as string[]
+  return (
+    <div className="flex items-center gap-3 rounded-xl border border-primary/10 bg-primary/[0.06] px-4 py-1.5">
+      <History className="h-5 w-5 text-primary flex-shrink-0" />
+      <p className="font-semibold flex-shrink-0">{passe <= 1 ? '1re passe' : `Reprise ${passe - 1}`}</p>
+      <div className="min-w-0 flex-1 flex items-center gap-2 overflow-hidden">
+        {parts.length === 0 ? <span className="text-muted-foreground">rien de mesuré</span> : parts.map((p) => (
+          <span key={p} className="inline-flex items-center rounded-full bg-white px-2.5 py-0.5 text-sm border border-border/60 tabular-nums text-muted-foreground">{p}</span>
+        ))}
+      </div>
+    </div>
   )
 }

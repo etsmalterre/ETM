@@ -30,7 +30,7 @@ import { loadAllMentions } from '../lib/actions-qualite.js'
 import { bornesRendement, rendementConforme, rendementPiece } from '../lib/rendement-lot.js'
 
 import { IS_WINDOWS, canNameAccented } from '../lib/sst-shared.js'
-import { ouvrirReprise, reprisesDuLot, RepriseRefusee } from '../lib/reprises.js'
+import { ouvrirReprise, passesDuLot, reprisesDuLot, RepriseRefusee } from '../lib/reprises.js'
 import { nomUtilisateur } from '../lib/stock-fini-mesures.js'
 import { z } from 'zod'
 import { mpsPg } from '../lib/mps-pg.js'
@@ -771,6 +771,9 @@ suiviLotsRouter.get('/:id', async (req: Request, res: Response) => {
       etat_libelle: etat != null ? etatLabels.get(etat) ?? null : null,
       // The lot's reprises at the dyer, oldest first (lib/reprises.ts).
       reprises: ligneId > 0 && lot ? await reprisesDuLot(ligneId, String(lot)) : [],
+      // Its EARLIER passes (Vincent 2026-12-10): both controls as they stood
+      // before each reprise, read-only; the current pass is the fields above.
+      passes: ligneId > 0 && lot ? await passesDuLot(ligneId, String(lot)) : [],
 
       pieces,
       moyenne_rdt,

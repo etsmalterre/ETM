@@ -62,7 +62,7 @@
 import { mpsPg } from './mps-pg.js'
 import { ajouterJoursOuvres, joursOuvresEntre } from './jours-ouvres.js'
 import { consumedEcruIds } from './fini-sources.js'
-import { faitsReprises } from './reprises.js'
+import { faitsReprises, receptionPasse } from './reprises.js'
 import { clientsDesLots, cleLotLigne } from './rapport-controle-lot.js'
 import { echeanceDelai, lireFaitsDelai, relanceDue, derniereRelance, historiqueDelai, type EvenementDelai, type FaitsDelai } from './delai-sst.js'
 import { urgenceDemandee, urgencesLignes, type UrgenceLigne } from './urgence-sst.js'
@@ -123,6 +123,11 @@ export interface LotFait {
   /** suivilot.date: the day the lot was received (BL). 'YYYY-MM-DD'. null =
    *  not received yet: the lot exists through its coloris soumission. */
   reception: string | null
+  /** The day the CURRENT pass was received (lib/reprises.ts receptionPasse()):
+   *  the last return from reprise when the lot was reworked. The control windows
+   *  count from it (Vincent 2026-12-10: a lot back from reprise follows the
+   *  normal procedure). Absent = `reception`. */
+  receptionPasse?: string | null
   /** The dyer's control is done: laize, poids and stabilités given (*_sst), or
    *  the reference does not ask it (lib/controles-lot.ts). */
   mesuresTeinturier: boolean
@@ -261,12 +266,18 @@ export function refusRelancePrevue(jour: string, date: string): string | null {
  *  RELANCE_J.relance_controle working days after our latest relance when that is
  *  later — calm in between, then due again, and so on. A relance sent before the
  *  window ended never shortens it. null = not received. Pure. */
-export function relanceControleDue(l: Pick<LotFait, 'reception' | 'relancesControle'>): string | null {
-  if (!l.reception) return null
-  const fin = plusJoursOuvres(l.reception, RELANCE_J.controle)
+export function relanceControleDue(l: Pick<LotFait, 'reception' | 'receptionPasse' | 'relancesControle'>): string | null {
+  const r = debutControle(l)
+  if (!r) return null
+  const fin = plusJoursOuvres(r, RELANCE_J.controle)
   const derniere = l.relancesControle?.at(-1)
   const apres = derniere ? plusJoursOuvres(derniere, RELANCE_J.relance_controle) : null
   return apres && apres > fin ? apres : fin
+}
+
+/** Where the controls' window starts: the reception of the current pass. Pure. */
+export function debutControle(l: Pick<LotFait, 'reception' | 'receptionPasse'>): string | null {
+  return l.reception ? l.receptionPasse ?? l.reception : null
 }
 
 export function etapeLot(l: LotFait): EtapeLot {
@@ -366,7 +377,7 @@ const CONTROLE_RECU: EtapeLot[] = ['attente_mesures', 'attente_tirelle', 'colori
  *  dyer's controls, once chased, the 2 days since that relance.
  *  null = no date known (en reprise, reteinture: the dyer gives it back in the point). */
 export function depuisEtape(l: LotFait, etape: EtapeLot = etapeLot(l)): { depuis: string; delai: number } | null {
-  const r = l.reception
+  const r = debutControle(l)
   // The dyer chased once its window was over: its days since we last asked.
   const relanceControle = etape === 'attente_mesures' && r ? l.relancesControle?.at(-1) : undefined
   if (relanceControle && relanceControleDue(l)! > plusJoursOuvres(r!, RELANCE_J.controle)) return { depuis: relanceControle, delai: RELANCE_J.relance_controle }
@@ -398,7 +409,7 @@ export function joursOuvresDepuis(depuis: string, today: string): number {
 
 export function etatLot(l: LotFait): EtatLot {
   const etape = etapeLot(l)
-  const r = l.reception
+  const r = debutControle(l)
   let relance: string | null = null
   if (etape === 'attente_mesures' && r) relance = relanceControleDue(l)
   else if (CONTROLE_RECU.includes(etape) && r) relance = plusJoursOuvres(r, RELANCE_J.controle)
@@ -799,7 +810,7 @@ export function urgenceLot(l: LotFait, today: string): UrgenceLot | null {
   let { relance, main } = e
   if (e.etape === 'valide') {
     if ((l.rcAEnvoyer?.length ?? 0) === 0 || !l.reception) return null
-    relance = plusJoursOuvres(l.reception, RELANCE_J.controle)
+    relance = plusJoursOuvres(debutControle(l)!, RELANCE_J.controle)
     main = 'nous'
   }
   if (!relance) return null
@@ -1145,6 +1156,7 @@ export async function lireCommandesEnnoblissement(ids: number[]): Promise<Map<nu
           idligne: Number(s.ligne),
           etat: Number(s.etat),
           reception: s.reception,
+          ...(s.reception && rep?.dernierRetour ? { receptionPasse: receptionPasse(s.reception, rep.dernierRetour) } : {}),
           ...controlesDuLot(s),
           ...soumissionsDuLot(k, naturesLigne(Number(s.ligne)), rep),
           rcAEnvoyer: (rcParLot.get(cleLotLigne(Number(s.ligne), String(s.lot))) ?? []).filter((c) => c.du).map((c) => c.nom),

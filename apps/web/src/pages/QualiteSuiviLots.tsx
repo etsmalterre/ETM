@@ -176,6 +176,36 @@ interface RepriseLot {
   rouleaux: number
 }
 
+/** One earlier pass of the lot (API lib/reprises.ts passesDuLot, 2026-12-10):
+ *  both controls as they stood before the reprise that ended it. */
+interface PasseLot {
+  /** 0 = « 1re passe », n = « Reprise n ». */
+  passe: number
+  /** 'YYYY-MM-DD': the reprise that ended it was opened. */
+  finLe: string | null
+  mesures: {
+    laize_sst: number; laizeutile_sst: number; poids_sst: number
+    stabh_sst: number | null; stabl_sst: number | null; vrillage_sst: number | null
+    laize_tirelle: number; laizeutile_tirelle: number; poids_tirelle: number
+    stabh_tirelle: number | null; stabl_tirelle: number | null; vrillage_tirelle: number | null
+    allongementh_tirelle: number | null; allongementl_tirelle: number | null
+    coloris_tirelle: 'conforme' | 'ecart' | null
+  }
+  /** The rolls its reprise took back: before, and after when back (absent on an older API). */
+  pieces?: PiecePasse[]
+}
+
+interface PiecePasse {
+  idstock_fini: number
+  numero: string
+  poids: number
+  metrage: number
+  poidsApres: number | null
+  metrageApres: number | null
+}
+
+const libellePasse = (passe: number) => (passe <= 0 ? '1re passe' : `Reprise ${passe}`)
+
 interface SuiviLotDetail {
   IDsuivilot: number
   lot: string
@@ -233,6 +263,8 @@ interface SuiviLotDetail {
   etat_libelle: string | null
   /** The lot's reprises at the dyer, oldest first (absent on an older API). */
   reprises?: RepriseLot[]
+  /** Its EARLIER passes, oldest first; the current pass is the fields above (absent on an older API). */
+  passes?: PasseLot[]
   pieces: PieceRow[]
   moyenne_rdt: number | null
   rendement_mini: number | null
@@ -1991,7 +2023,25 @@ function RecapSection({ detail, rouge }: { detail: SuiviLotDetail; rouge: boolea
         </div>
       </div>
 
-      {/* Pièces du lot */}
+      <PiecesDuLot detail={detail} />
+
+      <ReprisesCard reprises={detail.reprises ?? []} />
+    </div>
+  )
+}
+
+/** The lot's rolls. A lot reworked goes through passes (2026-12-10): an earlier
+ *  pass lists the rolls its reprise took back, as they left and as they came
+ *  back (a reprise often changes the métrage). The rolls themselves keep their
+ *  physical length now; this is the trace (API PasseLot.pieces). */
+function PiecesDuLot({ detail }: { detail: SuiviLotDetail }) {
+  const [passeVue, setPasseVue] = useState<number | null>(null)
+  useEffect(() => { setPasseVue(null) }, [detail.IDsuivilot])
+  const passes = detail.passes ?? []
+  const courante = Math.max(detail.reprises?.length ?? 0, passes.length ? passes[passes.length - 1].passe + 1 : 0)
+  const vue = passes.find((p) => p.passe === passeVue) ?? null
+  const choix = passes.length ? [...passes.map((p) => p.passe), courante] : []
+  return (
       <div className="rounded-xl border bg-card shadow-sm overflow-hidden">
         <div className="flex items-center gap-2 p-4 pb-2">
           <Package className="h-4 w-4 text-accent" />
@@ -2001,9 +2051,31 @@ function RecapSection({ detail, rouge }: { detail: SuiviLotDetail; rouge: boolea
               Rdt conforme : {fmtNum(detail.rendement_mini, 2)} – {fmtNum(detail.rendement_maxi, 2)}
             </span>
           )}
-          <Badge variant="secondary" className="text-xs ml-auto">{detail.pieces.length}</Badge>
+          <Badge variant="secondary" className="text-xs ml-auto">{vue ? vue.pieces?.length ?? 0 : detail.pieces.length}</Badge>
         </div>
-        {detail.pieces.length === 0 ? (
+        {choix.length > 1 && (
+          <div className="flex flex-wrap gap-1 px-4 pb-2">
+            {choix.map((n) => {
+              const active = vue ? vue.passe === n : n === courante
+              return (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setPasseVue(n === courante ? null : n)}
+                  className={cn(
+                    'px-2 py-1 text-xs rounded-md transition-colors',
+                    active ? 'bg-accent text-accent-foreground shadow-sm font-medium' : 'text-muted-foreground hover:bg-accent/10',
+                  )}
+                >
+                  {libellePasse(n)}
+                </button>
+              )
+            })}
+          </div>
+        )}
+        {vue ? (
+          <PiecesPasseTable passe={vue} mini={detail.rendement_mini} maxi={detail.rendement_maxi} />
+        ) : detail.pieces.length === 0 ? (
           <p className="px-4 pb-4 text-sm text-muted-foreground italic">Aucune pièce reçue</p>
         ) : (
           <div className="px-2 pb-2">
@@ -2085,7 +2157,80 @@ function RecapSection({ detail, rouge }: { detail: SuiviLotDetail; rouge: boolea
         )}
       </div>
 
-      <ReprisesCard reprises={detail.reprises ?? []} />
+  )
+}
+
+/** An earlier pass's rolls: before → after the reprise, read-only. */
+function PiecesPasseTable({ passe, mini, maxi }: { passe: PasseLot; mini: number | null; maxi: number | null }) {
+  const pieces = passe.pieces ?? []
+  if (pieces.length === 0) return <p className="px-4 pb-4 text-sm text-muted-foreground italic">Aucune pièce enregistrée pour cette passe</p>
+  const rdt = (m: number, p: number) => (p > 0 ? m / p : null)
+  const ok = (r: number | null) => (r == null || mini == null || maxi == null ? null : r >= mini && r <= maxi)
+  const avantPassage = (v: number, apres: number | null, d: number, unite: string) => (
+    <>
+      {fmtNum(v, d)}
+      {apres != null && apres !== v && <span className="text-muted-foreground"> → <span className="text-foreground font-medium">{fmtNum(apres, d)}</span>{unite}</span>}
+    </>
+  )
+  const somme = (f: (x: PiecePasse) => number) => pieces.reduce((s, x) => s + f(x), 0)
+  const revenus = pieces.filter((x) => x.metrageApres != null)
+  const ecart = revenus.reduce((s, x) => s + (x.metrageApres! - x.metrage), 0)
+  return (
+    <div className="px-2 pb-2">
+      <p className="px-2 pb-1 text-[11px] text-muted-foreground italic">
+        Avant la reprise{passe.finLe ? ` du ${passe.finLe.split('-').reverse().join('/')}` : ''} → au retour.
+      </p>
+      <table className="w-full text-sm" style={{ tableLayout: 'fixed' }}>
+        <colgroup>
+          <col style={{ width: '24%' }} />
+          <col style={{ width: '24%' }} />
+          <col style={{ width: '24%' }} />
+          <col style={{ width: '14%' }} />
+          <col style={{ width: '14%' }} />
+        </colgroup>
+        <thead>
+          <tr className="text-[11px] uppercase tracking-wide text-muted-foreground border-b border-border/60">
+            <th className="px-2 py-2 text-left font-semibold">Numéro</th>
+            <th className="px-2 py-2 text-right font-semibold">Poids</th>
+            <th className="px-2 py-2 text-right font-semibold">Métrage</th>
+            <th className="px-2 py-2 text-right font-semibold">Rdt</th>
+            <th className="px-2 py-2 text-right font-semibold">Écart Ml</th>
+          </tr>
+        </thead>
+        <tbody>
+          {pieces.map((x) => {
+            const r = rdt(x.metrage, x.poids)
+            const v = ok(r)
+            return (
+              <tr key={x.idstock_fini} className="border-b border-border/40">
+                <td className="px-2 py-1.5" title={x.numero}>
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span title="Fini" className="inline-flex flex-shrink-0"><FiniRollIcon className="h-4 w-4 text-green-700" /></span>
+                    <span className="truncate">{x.numero}</span>
+                  </span>
+                </td>
+                <td className="px-2 py-1.5 text-right tabular-nums">{avantPassage(x.poids, x.poidsApres, 2, '')}</td>
+                <td className="px-2 py-1.5 text-right tabular-nums">{avantPassage(x.metrage, x.metrageApres, 2, '')}</td>
+                <td className={cn('px-2 py-1.5 text-right tabular-nums', v === true && 'text-green-600 font-medium', v === false && 'text-destructive font-medium')}>
+                  {r != null ? fmtNum(r, 2) : '—'}
+                </td>
+                <td className="px-2 py-1.5 text-right tabular-nums text-muted-foreground">
+                  {x.metrageApres == null ? <span title="Pas encore revenue">…</span> : x.metrageApres === x.metrage ? '0' : `${x.metrageApres > x.metrage ? '+' : '−'}${fmtNum(Math.abs(x.metrageApres - x.metrage), 2)}`}
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+        <tfoot>
+          <tr className="text-xs font-semibold border-t border-border/60">
+            <td className="px-2 py-2 text-muted-foreground">Total</td>
+            <td className="px-2 py-2 text-right tabular-nums">{fmtNum(somme((x) => x.poids), 2)} Kg</td>
+            <td className="px-2 py-2 text-right tabular-nums">{fmtNum(somme((x) => x.metrage), 2)} Ml</td>
+            <td />
+            <td className="px-2 py-2 text-right tabular-nums">{revenus.length ? `${ecart > 0 ? '+' : ecart < 0 ? '−' : ''}${fmtNum(Math.abs(ecart), 2)} Ml` : '—'}</td>
+          </tr>
+        </tfoot>
+      </table>
     </div>
   )
 }
@@ -2586,16 +2731,88 @@ function ToleranceGauge({ value, tol, conform, dec, zeroIsValue }: { value: numb
   )
 }
 
-function ControlesTab({
+/** A lot reworked at the dyer goes through PASSES (Vincent 2026-12-10, API
+ *  lib/reprises.ts): « 1re passe », then « Reprise 1 »… The current pass is
+ *  the lot's own fields, editable as always; an earlier pass is read-only, the
+ *  same two cards on the values its reprise kept. The row of passes shows only
+ *  once the lot has one to look back on. */
+function ControlesTab(props: {
+  detail: SuiviLotDetail
+  isEditing: boolean
+  edit: EditState | null
+  onEditField: <K extends keyof EditState>(key: K, value: string) => void
+}) {
+  const { detail, isEditing } = props
+  const [passeVue, setPasseVue] = useState<number | null>(null)
+  useEffect(() => { setPasseVue(null) }, [detail.IDsuivilot])
+  const passes = detail.passes ?? []
+  const courante = Math.max(detail.reprises?.length ?? 0, passes.length ? passes[passes.length - 1].passe + 1 : 0)
+  const vue = isEditing ? null : passes.find((p) => p.passe === passeVue) ?? null
+  if (passes.length === 0) return <ControlesCartes {...props} />
+  const choix = [...passes.map((p) => p.passe), courante]
+  return (
+    <>
+      <div className="flex flex-wrap gap-1">
+        {choix.map((n) => {
+          const active = vue ? vue.passe === n : n === courante
+          return (
+            <button
+              key={n}
+              type="button"
+              disabled={isEditing && n !== courante}
+              onClick={() => setPasseVue(n === courante ? null : n)}
+              className={cn(
+                'px-2 py-1 text-xs rounded-md transition-colors flex-grow basis-[calc(33.333%-0.25rem)] disabled:opacity-40 disabled:cursor-not-allowed',
+                active ? 'bg-accent text-accent-foreground shadow-sm font-medium' : 'text-muted-foreground hover:bg-accent/10',
+              )}
+            >
+              {libellePasse(n)}
+            </button>
+          )
+        })}
+      </div>
+      {vue ? (
+        <>
+          <p className="text-[11px] text-muted-foreground italic px-1">
+            Mesures avant la reprise{vue.finLe ? ` du ${vue.finLe.split('-').reverse().join('/')}` : ''}.
+          </p>
+          <ControlesCartes {...props} detail={detailDePasse(detail, vue)} isEditing={false} passeAnterieure />
+        </>
+      ) : (
+        <ControlesCartes {...props} />
+      )}
+    </>
+  )
+}
+
+/** The lot as it read during an earlier pass: its measures replaced by the pass's. */
+function detailDePasse(d: SuiviLotDetail, p: PasseLot): SuiviLotDetail {
+  const m = p.mesures
+  return {
+    ...d,
+    laize_sst: m.laize_sst, laizeUtile_sst: m.laizeutile_sst, poids_sst: m.poids_sst,
+    stabH_sst: m.stabh_sst, stabL_sst: m.stabl_sst, vrillage_sst: m.vrillage_sst,
+    laize_tirelle: m.laize_tirelle, laizeUtile_tirelle: m.laizeutile_tirelle, poids_tirelle: m.poids_tirelle,
+    stabH_tirelle: m.stabh_tirelle, stabL_tirelle: m.stabl_tirelle, vrillage_tirelle: m.vrillage_tirelle,
+    allongementH_tirelle: m.allongementh_tirelle, allongementL_tirelle: m.allongementl_tirelle,
+    coloris_tirelle: m.coloris_tirelle,
+    labo: null,
+  }
+}
+
+function ControlesCartes({
   detail,
   isEditing,
   edit,
   onEditField,
+  passeAnterieure = false,
 }: {
   detail: SuiviLotDetail
   isEditing: boolean
   edit: EditState | null
   onEditField: <K extends keyof EditState>(key: K, value: string) => void
+  /** An earlier pass: only its two measure cards, the lot's observations belong to the current one. */
+  passeAnterieure?: boolean
 }) {
   // Only flag conformity when a ref_fini is attached (otherwise there's nothing
   // to compare against and stab would falsely flag any shrinkage as non-conforme).
@@ -2672,7 +2889,7 @@ function ControlesTab({
           <KV
             label="Labo"
             value={
-              <span className={cn('text-xs font-medium', detail.labo.etape === 'a_jeter' ? 'text-destructive' : 'text-muted-foreground')}>
+              <span className="text-xs font-medium text-muted-foreground">
                 {detail.labo.libelle}
               </span>
             }
@@ -2682,7 +2899,7 @@ function ControlesTab({
       </SidebarCard>
 
       {/* Observations + emplacement + archivage */}
-      <SidebarCard title="Observations" icon={<ClipboardCheck className="h-3.5 w-3.5 text-accent" />} highlight={isEditing}>
+      {!passeAnterieure && <SidebarCard title="Observations" icon={<ClipboardCheck className="h-3.5 w-3.5 text-accent" />} highlight={isEditing}>
         {isEditing && edit ? (
           <textarea
             rows={4}
@@ -2707,7 +2924,7 @@ function ControlesTab({
             }
           />
         </div>
-      </SidebarCard>
+      </SidebarCard>}
     </>
   )
 }
@@ -3241,7 +3458,7 @@ function ReprisesCard({ reprises }: { reprises: RepriseLot[] }) {
                     <RotateCcw className={cn('h-3.5 w-3.5', ouverte ? 'text-orange-600' : 'text-muted-foreground')} />
                   </div>
                   <div className="min-w-0">
-                    <p className="text-sm font-medium truncate">Reprise n° {r.rang}</p>
+                    <p className="text-sm font-medium truncate">Reprise {r.rang}</p>
                     <p className="text-[11px] text-muted-foreground truncate">
                       {r.rouleaux} rouleau{r.rouleaux > 1 ? 'x' : ''}
                       {r.origine === 'historique' && r.lot_saisi ? ` · saisie « ${r.lot_saisi} » avant ETM` : ''}
@@ -3476,7 +3693,7 @@ function RepriseMotifDialog({
             />
           </div>
           <p className="text-[11px] text-muted-foreground">
-            Les rouleaux du lot encore en stock partent en reprise. Le lot garde le numéro de l’ennoblisseur : ETM enregistre la reprise, n’ajoutez pas de « R ».
+            Les rouleaux du lot encore en stock partent en reprise. Les contrôles reprennent sur une nouvelle passe, la précédente reste consultable.
           </p>
           {error && (
             <div className="flex items-start gap-2 text-sm text-destructive">

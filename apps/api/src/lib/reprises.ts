@@ -16,11 +16,13 @@
 //     dyer order's Réception tab took one roll while the lot's state, controls
 //     and tirelle fell for all of them; it is gone). One `reprise` row per
 //     (line, lot) episode, rank 1, 2…, with one `reprise_piece` per
-//     roll, rolls in état 2, the lot in état 2, the lot's measures kept in
-//     `lot_avant` and ERASED on suivilot — the dyer's and ours — so both
-//     controls are redone on return, and the lab tablet is asked to throw
-//     away the lot's round, square and tirelle (lib/tirelle-labo.ts,
-//     decision Vincent 2026-11-03);
+//     roll, rolls in état 2, the lot in état 2, and the lot's NEXT PASS
+//     (Vincent 2026-12-10): the measures of the pass that ends are kept in
+//     `lot_avant`, suivilot starts the new pass empty — the dyer's control and
+//     ours are made again on return, in the normal flow, and the earlier
+//     passes stay readable (passesDuLot(): Suivi lots, the lab tablet, the
+//     espace partenaire). Nothing is thrown away: the old tirelle stays in its
+//     box (before 2026-12-10 the tablet asked to bin it);
 //   - the reprise réception (PATCH of each roll back to état 1) records the
 //     roll's new poids / métrage and CLOSES the reprise once no roll of it is
 //     still at the dyer;
@@ -36,7 +38,7 @@
 
 import type { Sql } from 'postgres'
 import { mpsPg } from './mps-pg.js'
-import { effacerControlesPourReprise } from './tirelle-labo.js'
+import { ouvrirPasseReprise } from './tirelle-labo.js'
 
 export interface Auteur { id: number; nom: string }
 
@@ -111,10 +113,9 @@ async function rouleauxDuLot(tx: Sql, ligneId: number, lot: string): Promise<Rou
   }))
 }
 
-/** The lot's measures before the rework. Opening a reprise ERASES them on
- *  suivilot (decision Vincent 2026-11-03, lib/tirelle-labo.ts): the reworked
- *  lot is controlled again from scratch, by the dyer and by us, so this copy
- *  is the only trace of the first control. */
+/** The measures of the pass a reprise ends. suivilot holds the current pass
+ *  only (Vincent 2026-12-10): the reprise opens the next one, empty, and this
+ *  copy is the earlier pass, read back by passesDuLot(). */
 async function mesuresLot(tx: Sql, ligneId: number, lot: string): Promise<Record<string, unknown> | null> {
   // `labo_connu` / `labo_termine_le`: where the lab stood (the opening resets its
   // row), so that a reprise opened by mistake can be undone whole
@@ -171,8 +172,8 @@ export async function ouvrirReprise(opts: {
           INSERT INTO reprise (idligne_commande_sous_traitant, lot, rang, statut, origine, motif, nature, envoye_le, envoye_par_id, envoye_par, lot_avant)
           VALUES (${opts.ligneId}, ${lot}, ${rang}, 'ouverte', 'geste', ${motif}, ${opts.nature ?? 'rame'}, now(), ${opts.par.id}, ${opts.par.nom}, ${avant ? tx.json(avant as never) : null})
           RETURNING id, rang`
-        // Both controls start again, and the lab throws away round, square and tirelle.
-        await effacerControlesPourReprise(tx, opts.ligneId, lot, motif)
+        // The next pass starts: both controls empty, the lab measures the reworked lot again.
+        await ouvrirPasseReprise(tx, opts.ligneId, lot)
       }
       for (const r of rs) {
         await tx`
@@ -281,6 +282,137 @@ export async function reprisesDuLot(ligneId: number, lot: string): Promise<Repri
     FROM reprise r WHERE r.idligne_commande_sous_traitant = ${ligneId} AND r.lot = ${lot.trim()}
     ORDER BY r.rang`
   return rows.map((r) => ({ ...r, id: Number(r.id), rang: Number(r.rang), rouleaux: Number(r.rouleaux) }))
+}
+
+// ── Passes (Vincent 2026-12-10) ──────────────────────────
+//
+// A reprise does not wipe the lot's quality any more: the lot goes through
+// PASSES. « 1re passe » = the first reception and its two controls; each
+// reprise opens the next pass (« Reprise 1 », « Reprise 2 »…) with empty
+// controls, measured again by the dyer and by the lab in the normal flow.
+// suivilot always holds the CURRENT pass; an earlier pass is the snapshot the
+// reprise that ended it kept (`reprise.lot_avant`, taken by ouvrirReprise()).
+// Historical reprises (the old « R » suffixes) kept no flat snapshot: their
+// passes are unknown and not listed.
+
+/** One measure set of a pass, the dyer's (`*_sst`) and ours (`*_tirelle`).
+ *  Laize / poids: 0 = not measured. Stabs, vrillage, allongement: null = not
+ *  measured, 0 is a measure (#1358). */
+export interface MesuresPasse {
+  laize_sst: number; laizeutile_sst: number; poids_sst: number
+  stabh_sst: number | null; stabl_sst: number | null; vrillage_sst: number | null
+  laize_tirelle: number; laizeutile_tirelle: number; poids_tirelle: number
+  stabh_tirelle: number | null; stabl_tirelle: number | null; vrillage_tirelle: number | null
+  allongementh_tirelle: number | null; allongementl_tirelle: number | null
+  coloris_tirelle: 'conforme' | 'ecart' | null
+}
+
+/** A roll as the pass left it, and as it came back from the reprise that
+ *  ended the pass (Vincent 2026-12-10: a reprise often changes the métrage).
+ *  The roll itself keeps one métrage, its physical length now; this is the
+ *  trace, read from `reprise_piece`. */
+export interface PiecePasse {
+  idstock_fini: number
+  numero: string
+  /** At the reprise's opening. */
+  poids: number
+  metrage: number
+  /** Back from the dyer; null while it is not (or for a roll recorded before
+   *  the returns were). */
+  poidsApres: number | null
+  metrageApres: number | null
+}
+
+export interface PasseLot {
+  /** 0 = « 1re passe », n = « Reprise n ». */
+  passe: number
+  /** The day the pass ended: its reprise was opened ('YYYY-MM-DD'). */
+  finLe: string | null
+  mesures: MesuresPasse
+  /** The rolls the reprise took back, by numero. */
+  pieces: PiecePasse[]
+}
+
+/** « 1re passe », « Reprise 1 »… Pure. */
+export function libellePasse(passe: number): string {
+  return passe <= 0 ? '1re passe' : `Reprise ${passe}`
+}
+
+/** A reprise's `lot_avant` → the pass it ended, or null when it holds no flat
+ *  snapshot (a historical reprise: `suivilot_fusionne`). Pure. */
+export function mesuresDeSnapshot(avant: unknown): MesuresPasse | null {
+  if (!avant || typeof avant !== 'object' || Array.isArray(avant)) return null
+  const a = avant as Record<string, unknown>
+  if (!('laize_sst' in a) && !('laize_tirelle' in a)) return null
+  const n = (k: string) => (Number.isFinite(Number(a[k])) ? Number(a[k]) : 0)
+  const ouNull = (k: string) => (a[k] === null || a[k] === undefined || a[k] === '' || !Number.isFinite(Number(a[k])) ? null : Number(a[k]))
+  return {
+    laize_sst: n('laize_sst'), laizeutile_sst: n('laizeutile_sst'), poids_sst: n('poids_sst'),
+    stabh_sst: ouNull('stabh_sst'), stabl_sst: ouNull('stabl_sst'), vrillage_sst: ouNull('vrillage_sst'),
+    laize_tirelle: n('laize_tirelle'), laizeutile_tirelle: n('laizeutile_tirelle'), poids_tirelle: n('poids_tirelle'),
+    stabh_tirelle: ouNull('stabh_tirelle'), stabl_tirelle: ouNull('stabl_tirelle'), vrillage_tirelle: ouNull('vrillage_tirelle'),
+    allongementh_tirelle: ouNull('allongementh_tirelle'), allongementl_tirelle: ouNull('allongementl_tirelle'),
+    coloris_tirelle: a.coloris_tirelle === 'conforme' || a.coloris_tirelle === 'ecart' ? a.coloris_tirelle : null,
+  }
+}
+
+/** The lot's EARLIER passes, oldest first (the current one is suivilot). */
+export async function passesDuLot(ligneId: number, lot: string): Promise<PasseLot[]> {
+  const sql = mpsPg()
+  const rows = await sql<{ id: number; rang: number; fin: string | null; avant: unknown }[]>`
+    SELECT id, rang, to_char(envoye_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS fin, lot_avant AS avant
+    FROM reprise WHERE idligne_commande_sous_traitant = ${ligneId} AND lot = ${lot.trim()} AND lot_avant IS NOT NULL
+    ORDER BY rang`
+  const ids = rows.map((r) => Number(r.id))
+  const pieces = ids.length === 0 ? [] : await sql<{ idreprise: number; idstock_fini: number; numero: string | null; poids_avant: number | null; metrage_avant: number | null; poids_apres: number | null; metrage_apres: number | null; revenu: boolean }[]>`
+    SELECT rp.idreprise, rp.idstock_fini, trim(sf.numero::text) AS numero, rp.poids_avant, rp.metrage_avant,
+           rp.poids_apres, rp.metrage_apres, rp.revenu_le IS NOT NULL AS revenu
+    FROM reprise_piece rp LEFT JOIN stock_fini sf ON sf.idstock_fini = rp.idstock_fini
+    WHERE rp.idreprise IN ${sql(ids)}`
+  return rows.flatMap((r) => {
+    const mesures = mesuresDeSnapshot(r.avant)
+    if (!mesures) return []
+    const ps = piecesDePasse(pieces.filter((p) => Number(p.idreprise) === Number(r.id)))
+    return [{ passe: Number(r.rang) - 1, finLe: r.fin, mesures, pieces: ps }]
+  })
+}
+
+/** `reprise_piece` rows → the pass's rolls, by numero. Pure. */
+export function piecesDePasse(rows: Array<{ idstock_fini: number; numero: string | null; poids_avant: number | null; metrage_avant: number | null; poids_apres: number | null; metrage_apres: number | null; revenu: boolean }>): PiecePasse[] {
+  return rows
+    .map((p) => ({
+      idstock_fini: Number(p.idstock_fini),
+      numero: String(p.numero ?? ''),
+      poids: Number(p.poids_avant) || 0,
+      metrage: Number(p.metrage_avant) || 0,
+      poidsApres: p.revenu ? Number(p.poids_apres) || 0 : null,
+      metrageApres: p.revenu ? Number(p.metrage_apres) || 0 : null,
+    }))
+    .sort((a, b) => a.numero.localeCompare(b.numero, 'fr', { numeric: true }))
+}
+
+/** Per suivilot id: the lot's current pass (0 = never reworked) and the latest
+ *  reprise return, the day the current pass was received ('YYYY-MM-DD'). */
+export async function passesCourantes(idsuivilots: number[], sql: Sql = mpsPg()): Promise<Map<number, { passe: number; recueLe: string | null }>> {
+  const out = new Map<number, { passe: number; recueLe: string | null }>()
+  const ids = [...new Set(idsuivilots.filter((x) => x > 0))]
+  if (ids.length === 0) return out
+  const rows = await sql<{ id: number; passe: number; retour: string | null }[]>`
+    SELECT s.idsuivilot AS id, count(r.id)::int AS passe,
+           to_char(max(r.retour_le) AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS retour
+    FROM suivilot s
+    JOIN reprise r ON r.idligne_commande_sous_traitant = s.idligne_commande_sous_traitant AND r.lot = trim(s.lot::text)
+    WHERE s.idsuivilot = ANY(${ids}) GROUP BY s.idsuivilot`
+  for (const r of rows) out.set(Number(r.id), { passe: Number(r.passe), recueLe: r.retour })
+  return out
+}
+
+/** The day the CURRENT pass was received: the latest of the lot's reception
+ *  and its last return from reprise. The control windows count from it — a
+ *  lot back from reprise gets its full window again. Pure. */
+export function receptionPasse(reception: string | null, dernierRetour: string | null | undefined): string | null {
+  if (!reception) return null
+  return dernierRetour && dernierRetour > reception ? dernierRetour : reception
 }
 
 export interface FaitReprisesLot {

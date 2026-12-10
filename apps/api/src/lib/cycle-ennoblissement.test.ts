@@ -555,6 +555,12 @@ describe('depuisEtape: how long the lot has been at its step (2026-11-05)', () =
     // Thursday 08/10 → Tuesday 13/10: Fri, Mon, Tue = 3 working days.
     expect(joursOuvresDepuis('2026-10-08', '2026-10-13')).toBe(3)
   })
+  it('a lot back from reprise counts from its return: the new pass gets its whole window (2026-12-10)', () => {
+    const repris = lot({ reception: '2026-10-08', receptionPasse: '2026-11-02' })
+    expect(depuisEtape(repris)).toEqual({ depuis: '2026-11-02', delai: 5 })
+    expect(relanceControleDue(repris)).toBe('2026-11-09')
+    expect(urgenceLot(repris, '2026-11-04')).toBeNull()
+  })
   it('a soumission counts from its sending, a reprise has no date', () => {
     expect(depuisEtape(lot({ stabilites: soum({ le: '2026-10-20' }) }))).toEqual({ depuis: '2026-10-20', delai: 5 })
     expect(depuisEtape(lot({ repriseOuverte: true }))).toBeNull()

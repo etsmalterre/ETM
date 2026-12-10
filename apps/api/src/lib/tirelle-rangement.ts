@@ -21,8 +21,6 @@ export interface TirelleTrouvee {
   clients: string[]
   /** The box holding square + tirelle. */
   boite: string
-  /** After a reprise: the tirelle is still in its box, to be thrown. */
-  a_jeter: boolean
 }
 
 interface LotRange {
@@ -35,7 +33,6 @@ interface LotRange {
   sst: string | null
   ligne_sst: string | null
   cmd_sst: string | null
-  a_jeter: boolean | null
 }
 
 const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0)
@@ -60,15 +57,13 @@ export async function chercherTirelles(
            trim(rf.reference::text) AS reference,
            CASE WHEN COALESCE(rf.avec_teinture, 0) > 0 THEN trim(rfc.reference::text) ELSE trim(ce.reference::text) END AS coloris,
            trim(s.emplacement_tirelle::text) AS emplacement, st.nom::text AS sst,
-           COALESCE(s.idligne_commande_sous_traitant, 0) AS ligne_sst, COALESCE(l.idcommande_sous_traitant, 0) AS cmd_sst,
-           (t.a_jeter_depuis IS NOT NULL) AS a_jeter
+           COALESCE(s.idligne_commande_sous_traitant, 0) AS ligne_sst, COALESCE(l.idcommande_sous_traitant, 0) AS cmd_sst
     FROM suivilot s
     LEFT JOIN ligne_commande_sous_traitant l ON l.idligne_commande_sous_traitant = s.idligne_commande_sous_traitant
     LEFT JOIN ref_fini rf ON rf.idref_fini = COALESCE(NULLIF(s.idref_fini, 0), l.idreference, 0)
     LEFT JOIN ref_fini_colori rfc ON rfc.idref_fini_colori = s.idref_fini_colori
     LEFT JOIN colori_ecru ce ON ce.idcolori_ecru = s.idcoloris
     LEFT JOIN sous_traitant st ON st.idsous_traitant = s.idsous_traitant
-    LEFT JOIN tirelle_labo t ON t.idsuivilot = s.idsuivilot
     ORDER BY s.date DESC NULLS LAST, s.idsuivilot DESC`
 
   const trouves = rows
@@ -96,7 +91,6 @@ export async function chercherTirelles(
       sous_traitant: (r.sst ?? '').trim(),
       clients: clients.get(Number(r.idsuivilot)) ?? [],
       boite: b,
-      a_jeter: !!r.a_jeter,
     })),
   }
 }

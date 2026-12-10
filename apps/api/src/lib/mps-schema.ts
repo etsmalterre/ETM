@@ -3244,6 +3244,19 @@ ALTER TABLE data_bl_tricotbot
   ADD COLUMN bonification_ml numeric(12, 2) CHECK (bonification_ml >= 0);
 `,
   },
+  {
+    // Passes of a lot (Vincent 2026-12-10, lib/reprises.ts): a reprise no
+    // longer asks the lab to bin round, square and tirelle — the old tirelle
+    // stays in its box and the reworked lot is measured as its next pass.
+    // The requests still pending on the tablet are withdrawn; the lots keep
+    // their box. `a_jeter_*` / `jete_le` stay as the trace of past bin runs.
+    // (0116 is taken by feat/expe-dev.)
+    name: '0117_reprise_passes_sans_poubelle',
+    sql: `
+UPDATE tirelle_labo SET a_jeter_depuis = NULL, a_jeter_motif = NULL, a_jeter_casier = NULL, maj_le = now()
+WHERE a_jeter_depuis IS NOT NULL;
+`,
+  },
 ]
 
 export interface MigrationStatus {

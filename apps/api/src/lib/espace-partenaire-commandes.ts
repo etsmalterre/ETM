@@ -114,7 +114,7 @@
 import { mpsPg } from './mps-pg.js'
 import { consumedEcruIds } from './fini-sources.js'
 import {
-  calendrierTraitement, etatCommande, etapeLot, joursOuvresDepuis, lireCommandesEnnoblissement, plusJoursOuvres, relanceClientDue, RELANCE_J,
+  calendrierTraitement, debutControle, etatCommande, etapeLot, joursOuvresDepuis, lireCommandesEnnoblissement, plusJoursOuvres, relanceClientDue, RELANCE_J,
   type CommandeFait, type EtapeLot, type EtatCommande, type LotFait,
 } from './cycle-ennoblissement.js'
 import { DELAI_PREMIERE_DEMANDE_J } from './delai-sst.js'
@@ -130,7 +130,7 @@ import { CONTROLES_PAR_DEFAUT, type ControlesRef } from './controles-lot.js'
 import { VRILLAGE_MAX } from './vrillage.js'
 import type { MesuresSst } from './agents/flux-ennoblisseur/saisies.js'
 import { bornesRendement, rendementConforme, rendementPiece } from './rendement-lot.js'
-import { reprisesDuLot } from './reprises.js'
+import { passesDuLot, reprisesDuLot, type PasseLot } from './reprises.js'
 import { actionsDesLots, actionsDuLot, type ActionDuLot } from './actions-lot.js'
 import { mentionsByLine } from './actions-qualite.js'
 import { buildCommandePdfData, renderCommandePdfBuffer } from '../routes/commandes-sous-traitant.js'
@@ -406,8 +406,30 @@ export interface LotDetail extends LotPartenaire {
   rendement: { moyen: number | null; min: number | null; max: number | null }
   /** Oldest first. Dates YYYY-MM-DD. */
   reprises: { rang: number; nature: 'rame' | 'teinture'; motif: string | null; envoyeLe: string | null; retourLe: string | null }[]
+  /** The lot's EARLIER passes, oldest first (Vincent 2026-12-10, lib/reprises.ts): what both controls read before
+   *  each reprise, read-only. `passe` 0 = « 1re passe », n = « Reprise n »; the current pass is `controle` /
+   *  `controleMalterre`. Empty when the lot was never reworked (or a reprise kept no measures). */
+  passes: PassePartenaire[]
   /** The partner's own delivery papers of this lot, as filed on its order (lib/espace-partenaire-documents.ts). */
   documents: DocumentPartenaire[]
+}
+
+/** One earlier pass of a lot: the same two tables as the current one, frozen. */
+export interface PassePartenaire {
+  passe: number
+  /** The day it ended: its reprise was opened. YYYY-MM-DD. */
+  finLe: string | null
+  controle: MesureLot[]
+  controleMalterre: { mesures: MesureMalterre[]; coloris: 'conforme' | 'ecart' | null } | null
+  /** The rolls the reprise took back, as the pass left them (rendement judged on the lot's band), and as they came
+   *  back: a reprise often changes the métrage (Vincent 2026-12-10). */
+  pieces: PiecePassePartenaire[]
+}
+
+export interface PiecePassePartenaire extends Omit<PieceLot, 'defauts'> {
+  /** Back from the reprise; null while the roll is still at the dyer. */
+  metrageApresMl: number | null
+  poidsApresKg: number | null
 }
 
 export interface CommandeDetail extends Omit<CommandeResume, 'articles'> {
@@ -537,7 +559,7 @@ export function fenetreCommande(
  *    on time, and a reprise usually comes with a délai pushed back — the segments then run to the new one; when
  *    it was not pushed, the lot is late as its order is. A line without a délai: three working days after the
  *    mail for the stenter (RELANCE_J.en_rame), no clock for a reprise;
- *  - its controls are due 5 working days after the reception (RELANCE_J.controle);
+ *  - its controls are due 5 working days after the reception of the current pass (RELANCE_J.controle);
  *  - a reteinture has no clock. */
 export function fenetreLot(fait: LotFait, etape: EtapeLotPartenaire, today: string): Fenetre | null {
   if (etape === 'coloris_valide' || etape === 'en_reprise') {
@@ -545,7 +567,9 @@ export function fenetreLot(fait: LotFait, etape: EtapeLotPartenaire, today: stri
     if (fait.tempsLigne && depuis) return fenetre(depuis, fait.tempsLigne.echeance, today, true)
     return etape === 'coloris_valide' && fait.okRamerLe ? fenetre(fait.okRamerLe, plusJoursOuvres(fait.okRamerLe, RELANCE_J.en_rame), today, true) : null
   }
-  if (etape === 'mesures_a_transmettre' && fait.reception) return fenetre(fait.reception, plusJoursOuvres(fait.reception, RELANCE_J.controle), today, true)
+  // From the reception of the current pass: a lot back from reprise gets its whole window again (2026-12-10).
+  const recu = debutControle(fait)
+  if (etape === 'mesures_a_transmettre' && recu) return fenetre(recu, plusJoursOuvres(recu, RELANCE_J.controle), today, true)
   return null
 }
 
@@ -1084,7 +1108,7 @@ export async function lotPartenaire(idSousTraitant: number, idLot: number): Prom
     'laize' | 'laizeutile' | 'poids' | 'rendement_demande' | 'poids_min' | 'poids_max' | 'laize_min' | 'laize_max' | 'laizeutile_min' | 'laizeutile_max' | 'freinte' | 'rendement'
     | 'stab_hauteur' | 'stab_largeur' | 'allh_min' | 'allh_max' | 'alll_min' | 'alll_max', number> &
     Record<'stabh' | 'stabl' | 'vrillage' | 'allh' | 'alll', number | null> & { coloris: string | null }
-  const [noms, controles, [r], pieces, reprises, actions, documents] = await Promise.all([
+  const [noms, controles, [r], pieces, reprises, actions, documents, passes] = await Promise.all([
     libelles(v.lignes.map((l) => l.row)),
     controlesDesLots([idLot]),
     sql<Row[]>`
@@ -1114,6 +1138,7 @@ export async function lotPartenaire(idSousTraitant: number, idLot: number): Prom
     reprisesDuLot(vu.idLigne, vu.fait.lot),
     actionsDuLot(idLot),
     documentsDe(v),
+    passesDuLot(vu.idLigne, vu.fait.lot),
   ])
   const base = lotsDe(v, noms, fini, controles).find((l) => l.idLot === idLot)
   if (!base || !r) return null
@@ -1155,8 +1180,39 @@ export async function lotPartenaire(idSousTraitant: number, idLot: number): Prom
       max: bande ? round3(bande.maxi) : null,
     },
     reprises: reprises.map((x) => ({ rang: x.rang, nature: x.nature, motif: x.motif?.trim() || null, envoyeLe: x.envoye_le?.slice(0, 10) ?? null, retourLe: x.retour_le?.slice(0, 10) ?? null })),
+    passes: passes.map((p) => passePartenaire(p, bornes, vu.fait.controles, bande)),
     consignes: consignesDe(actions),
     documents: documents.filter((d) => cleLot(d.lot) === cleLot(vu.fait.lot)),
+  }
+}
+
+/** An earlier pass as the partner reads it: the same rules as the current one (mesuresDuLot / mesuresMalterre), on
+ *  the snapshot its reprise kept. Pure. */
+export function passePartenaire(
+  p: PasseLot,
+  bornes: BornesRef & { allongementHMin: number; allongementHMax: number; allongementLMin: number; allongementLMax: number },
+  controles: ControlesRef = CONTROLES_PAR_DEFAUT,
+  bande: Parameters<typeof rendementConforme>[1] = null,
+): PassePartenaire {
+  const m = p.mesures
+  const malterre = mesuresMalterre(
+    { laize: m.laize_tirelle, laizeUtile: m.laizeutile_tirelle, poids: m.poids_tirelle, stabH: m.stabh_tirelle, stabL: m.stabl_tirelle, vrillage: m.vrillage_tirelle, allongementH: m.allongementh_tirelle, allongementL: m.allongementl_tirelle },
+    bornes, controles,
+  )
+  return {
+    passe: p.passe,
+    finLe: p.finLe,
+    controle: mesuresDuLot({ laize: m.laize_sst, laizeUtile: m.laizeutile_sst, poids: m.poids_sst, stabH: m.stabh_sst, stabL: m.stabl_sst, vrillage: m.vrillage_sst }, bornes, controles),
+    controleMalterre: malterre.length ? { mesures: malterre, coloris: m.coloris_tirelle } : null,
+    pieces: p.pieces.map((x) => {
+      const rdt = rendementPiece(x.metrage, x.poids)
+      return {
+        numero: x.numero, metrageMl: round1(x.metrage), poidsKg: round1(x.poids),
+        rendement: rdt == null ? null : Math.round(rdt * 1000) / 1000, conforme: rendementConforme(rdt, bande),
+        metrageApresMl: x.metrageApres == null ? null : round1(x.metrageApres),
+        poidsApresKg: x.poidsApres == null ? null : round1(x.poidsApres),
+      }
+    }),
   }
 }
 

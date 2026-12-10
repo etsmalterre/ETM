@@ -11,10 +11,10 @@
 //     when the lot was validated, En contrôle otherwise);
 //   - the lot returns to that état, and each measure the opening erased is
 //     put back from `reprise.lot_avant` — a measure typed since is kept;
-//   - the lab is no longer asked to throw the tirelle away and stands where it
-//     stood (kept in `lot_avant` since #1384; a reprise opened before that
-//     puts the lot back in the tablet's queue). A tirelle already thrown stays
-//     thrown: the measures come back, the sample does not;
+//   - the lab stands where it stood before the new pass (kept in `lot_avant`
+//     since #1384; a reprise opened before that puts the lot back in the
+//     tablet's queue). A tirelle already thrown (before 2026-12-10, when a
+//     reprise still sent it to the bin) stays thrown;
 //   - the `reprise` row and its pieces are DELETED (the reprise never took
 //     place: no « repris ×N », no rapport de contrôle owed again), and one
 //     line in the lot's Journal says so.
@@ -43,7 +43,7 @@ const sql = postgres(url, {
   connection: { application_name: 'reprise-annuler', default_transaction_read_only: !write },
 })
 
-// What effacerControlesPourReprise() erases (lib/tirelle-labo.ts), and to what.
+// What ouvrirPasseReprise() empties (lib/tirelle-labo.ts), and to what.
 const A_ZERO = ['laize_sst', 'poids_sst', 'rendement_sst', 'laize_tirelle', 'poids_tirelle', 'rendement_tirelle',
   'laizeutile_sst', 'laizeutile_tirelle']
 const A_NULL = ['stabh_sst', 'stabl_sst', 'vrillage_sst', 'stabh_tirelle', 'stabl_tirelle', 'vrillage_tirelle',
@@ -108,26 +108,25 @@ try {
       if (gardees.length) console.log(`  saisi depuis, gardé : ${gardees.join(' · ')}`)
       if (write && Object.keys(set).length) await tx`UPDATE suivilot SET ${tx(set)} WHERE idsuivilot = ${idsuivilot}`
 
-      // 3. The lab.
+      // 3. The lab. Since 2026-12-10 a reprise only lifts « done » (the next
+      // pass is measured again); before, it also asked to bin the tirelle.
       const [labo] = await tx<{ a_jeter: boolean; jete: boolean }[]>`
         SELECT a_jeter_depuis IS NOT NULL AS a_jeter, jete_le IS NOT NULL AS jete FROM tirelle_labo WHERE idsuivilot = ${idsuivilot}`
-      if (labo?.a_jeter) {
-        // Where the lab stood before, when the reprise kept it (since #1384).
-        const termine = typeof avant.labo_termine_le === 'string' ? avant.labo_termine_le : null
-        if (avant.labo_connu === false) {
-          console.log('Labo : la demande « à jeter » est retirée (le labo ne connaissait pas encore ce lot).')
-          if (write) await tx`DELETE FROM tirelle_labo WHERE idsuivilot = ${idsuivilot}`
-        } else {
-          console.log(`Labo : la demande « à jeter » est retirée${termine ? ', le lot redevient terminé au labo' : avant.labo_connu === undefined ? ' (étape du labo d’avant inconnue : le lot reprend sa place dans la file de la tablette)' : ''}.`)
-          if (write) await tx`
-            UPDATE tirelle_labo SET a_jeter_depuis = NULL, a_jeter_motif = NULL, a_jeter_casier = NULL,
-              termine_le = COALESCE(termine_le, ${termine}::timestamptz), maj_le = now()
-            WHERE idsuivilot = ${idsuivilot}`
-        }
-      } else if (labo?.jete) {
-        console.log('Labo : ⚠️ la tirelle a déjà été jetée. Les mesures reviennent, pas l’échantillon.')
-      } else {
+      // Where the lab stood before, when the reprise kept it (since #1384).
+      const termine = typeof avant.labo_termine_le === 'string' ? avant.labo_termine_le : null
+      if (!labo) {
         console.log('Labo : rien à retirer.')
+      } else if (labo.jete && !labo.a_jeter) {
+        console.log('Labo : ⚠️ la tirelle a déjà été jetée. Les mesures reviennent, pas l’échantillon.')
+      } else if (avant.labo_connu === false) {
+        console.log('Labo : le lot sort de la file de la tablette (le labo ne le connaissait pas encore).')
+        if (write) await tx`DELETE FROM tirelle_labo WHERE idsuivilot = ${idsuivilot}`
+      } else {
+        console.log(`Labo : ${termine ? 'le lot redevient terminé au labo' : avant.labo_connu === undefined ? 'étape du labo d’avant inconnue, le lot reste dans la file de la tablette' : 'le lot reprend sa place dans la file de la tablette'}.`)
+        if (write) await tx`
+          UPDATE tirelle_labo SET a_jeter_depuis = NULL, a_jeter_motif = NULL, a_jeter_casier = NULL,
+            termine_le = COALESCE(termine_le, ${termine}::timestamptz), maj_le = now()
+          WHERE idsuivilot = ${idsuivilot}`
       }
 
       // 4. The trace, in the lot's Journal (an état line reads as its own title).

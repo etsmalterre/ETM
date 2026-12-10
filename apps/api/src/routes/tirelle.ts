@@ -10,7 +10,6 @@
 //     GET  /lots                            every lot with something to do, by status
 //     POST /lots/:id/avant-lavage           { laize, laizeutile?, poids, allongementh?, allongementl?, coloris, observations?, note? }
 //     POST /lots/:id/apres-lavage           { stabh, stabl, vrillage, casier, observations? } — done
-//     POST /lots/:id/jete                   after a reprise: round, square, tirelle thrown
 //   The shelf (LIVA #1380, lib/tirelle-boites.ts + lib/tirelle-rangement.ts):
 //     GET  /recherche?q=                    stored tirelles by lot, reference or coloris
 //     GET  /recherche?boite=B3              the content of one box
@@ -45,7 +44,6 @@ import {
   RefusLabo,
   enregistrerAvantLavage,
   lireLotsLabo,
-  marquerJete,
   terminerApresLavage,
 } from '../lib/tirelle-labo.js'
 import { debutArchive, lireBoite } from '../lib/tirelle-boites.js'
@@ -100,17 +98,14 @@ async function auteurTablette(req: Request): Promise<{ id: number; nom: string }
 }
 
 /** The lab tablet's gesture in the lot's Journal (lib/journal-lot.ts): who, what changed. */
-async function journalTablette(req: Request, id: number, evenement: 'tirelle_avant_lavage' | 'tirelle_apres_lavage' | 'tirelle_jete', avant: MesuresLot | null): Promise<void> {
+async function journalTablette(req: Request, id: number, evenement: 'tirelle_avant_lavage' | 'tirelle_apres_lavage', avant: MesuresLot | null): Promise<void> {
   const par = await auteurTablette(req)
-  let detail: string | null = null
-  if (evenement !== 'tirelle_jete') {
-    const apres = await lireMesuresCotes(id)
-    const parts = [changementsCote(avant, apres, 'tirelle')]
-    if (apres && (avant?.coloris_tirelle ?? null) !== (apres.coloris_tirelle ?? null) && apres.coloris_tirelle) {
-      parts.push(apres.coloris_tirelle === 'conforme' ? 'coloris conforme' : 'coloris en écart')
-    }
-    detail = parts.filter(Boolean).join(' · ') || null
+  const apres = await lireMesuresCotes(id)
+  const parts = [changementsCote(avant, apres, 'tirelle')]
+  if (apres && (avant?.coloris_tirelle ?? null) !== (apres.coloris_tirelle ?? null) && apres.coloris_tirelle) {
+    parts.push(apres.coloris_tirelle === 'conforme' ? 'coloris conforme' : 'coloris en écart')
   }
+  const detail = parts.filter(Boolean).join(' · ') || null
   await noterLot({ idsuivilot: id, evenement, detail, par })
 }
 
@@ -265,19 +260,6 @@ tirelleRouter.post('/lots/:id/apres-lavage', async (req: Request, res: Response)
     res.json({ ok: true })
   } catch (err) {
     erreur(res, 'apres-lavage', err)
-  }
-})
-
-tirelleRouter.post('/lots/:id/jete', async (req: Request, res: Response) => {
-  if (!(await gateEcriture(req, res))) return
-  const id = idDe(req, res)
-  if (id === null) return
-  try {
-    await marquerJete(id)
-    await journalTablette(req, id, 'tirelle_jete', null)
-    res.json({ ok: true })
-  } catch (err) {
-    erreur(res, 'jete', err)
   }
 })
 

@@ -308,11 +308,6 @@ function CarteTirelle({ lot, avecBoite }: { lot: TirelleTrouvee; avecBoite: bool
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span className="text-xl font-bold tabular-nums">{lot.lot || '—'}</span>
-          {lot.a_jeter && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-destructive px-2 py-0.5 text-xs font-bold text-white">
-              <Trash2 className="h-3 w-3" />À jeter (reprise)
-            </span>
-          )}
           {lot.clients.length > 0 && (
             <span className="ml-auto min-w-0 flex">
               <PillClient nom={lot.clients.length > 1 ? 'Plusieurs clients' : lot.clients[0]} titre={lot.clients.join(', ')} />
