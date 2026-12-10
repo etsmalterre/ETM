@@ -84,7 +84,7 @@ import { invalidateCommandeClientCaches, invalidateStockCaches, invalidateSstCom
 import { postEmail } from '@/lib/email'
 import { EtatPill } from '@/lib/etat-stock-fini'
 import { ClotureRefuseeDialog, estRefusCloture, piecesALiberer, type RefusCloture } from '@/components/commandes/ClotureRefusee'
-import { AvancementPill, EtatLigneTag, StatutLignePill, STATUT_LIGNE_META, type EtatLigneClient, type StatutLigneClient } from '@/lib/statut-ligne-client'
+import { AvancementPill, EtatLigneTag, StatutLignePill, STATUT_LIGNE_META, ORDRE_ETATS_LIGNE, type EtatLigneClient, type StatutLigneClient } from '@/lib/statut-ligne-client'
 import { SmartSearchInput, filterRowsByTags, type SearchTagDef } from '@/components/stock/SmartSearchInput'
 import { EtiquettesSpTab } from '@/components/etiquettes/EtiquettesSpTab'
 import { FilEnStockZone, FilLigneTab, filLigneQueryKey, tricoteursPrets, useFilLigne, type FilPayload } from '@/components/fils/FilLigneTab'
@@ -1206,7 +1206,7 @@ const URGENCE_CARD: Record<NiveauUrgence, { lisere: string; selected: string; ho
 // One tag per line status present: an order carries it when at least one of its lines has it.
 // « À faire » / « Bientôt » are not tags: the counter pills right of the bar already filter on them.
 
-const ETAT_TAG_ORDER: EtatLigneClient[] = ['etude_type', 'etude_labo', 'etude_client', 'a_lancer', 'planifiee', 'attente_fil', 'attente_stock', 'tricotage', 'ennoblisseur', 'pae', 'expediee', 'soldee']
+const ETAT_TAG_ORDER = ORDRE_ETATS_LIGNE
 
 function commandeTags(rows: CommandeListRow[]): SearchTagDef<CommandeListRow>[] {
   // « En préparation » is an ORDER state (doctrine des délais §5 ter), first: the orders to prepare.

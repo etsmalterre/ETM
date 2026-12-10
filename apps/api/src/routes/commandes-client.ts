@@ -397,6 +397,54 @@ async function etatCommandesOuvertes(lignes: any[], relanceParCommande: Map<numb
   return out
 }
 
+/** Each line's shown status, as the Clients › Commandes list and line pills show it: the computed
+ *  ladder (lib/statut-ligne-client.ts) read through etatAffiche (planifiée, études, attente stock).
+ *  A line of a closed order is « soldée ». Used by Rapports › Commandes clients (LIVA #1446), so the
+ *  report and the screen never disagree. Lines need: IDligne_commande_client, IDcommande_client,
+ *  type_kind, IDreference, IDcolori, IDVariation1/2, unite, quantite, IDetude_col. */
+export async function etatsAffichesLignes(lignes: any[], soldees: ReadonlySet<number>): Promise<Map<number, EtatLigneClient>> {
+  const out = new Map<number, EtatLigneClient>()
+  const ouvertes = lignes.filter((l) => !soldees.has(Number(l.IDcommande_client)))
+  for (const l of lignes) if (soldees.has(Number(l.IDcommande_client))) out.set(Number(l.IDligne_commande_client) || 0, 'soldee')
+  if (ouvertes.length === 0) return out
+  const divers = ouvertes.filter((l) => Number(l.type_kind) === 3)
+  const keyOf = (l: any) => diversKey(Number(l.IDreference) || 0, Number(l.IDVariation1) || 0, Number(l.IDVariation2) || 0)
+  const [diversShipped, diversStock, etudes, lancements] = await Promise.all([
+    diversShippedByCommandes(divers.map((l) => Number(l.IDcommande_client))),
+    diversStockByArticle(divers.map((l) => Number(l.IDreference) || 0)),
+    etudesParId(ouvertes.map((l) => Number(l.IDetude_col) || 0)),
+    datesLancement(ouvertes.map((l) => Number(l.IDligne_commande_client) || 0)),
+  ])
+  const faits = await faitsLignesClient(ouvertes.map((l) => {
+    const typeKind = Number(l.type_kind) || 0
+    return {
+      id: Number(l.IDligne_commande_client) || 0,
+      typeKind,
+      refId: Number(l.IDreference) || 0,
+      unite: Number(l.unite) || 0,
+      quantite: Number(l.quantite) || 0,
+      soldee: false,
+      expedieDivers: typeKind === 3 ? (diversShipped.get(Number(l.IDcommande_client))?.get(keyOf(l)) ?? 0) : undefined,
+    }
+  }))
+  const today = new Date()
+  for (const l of ouvertes) {
+    const lid = Number(l.IDligne_commande_client) || 0
+    const f = faits.get(lid)
+    if (!f) continue
+    const typeKind = Number(l.type_kind) || 0
+    out.set(lid, etatAffiche(
+      statutLigneClient(f, '').etat,
+      typeKind,
+      lancements.get(lid)?.date ?? null,
+      today,
+      etudeUrgence(Number(l.IDetude_col) || 0, Number(l.IDcolori) || 0, etudes),
+      typeKind === 3 && stockDiversManquant(diversStock.get(keyOf(l)), f.quantite - f.expedie),
+    ))
+  }
+  return out
+}
+
 /** How a line leaves, as the urgency rule reads it (lib/urgence-commande-client.ts): its own départ, the
  *  order's « ensemble ». */
 function urgenceExpedition(e: Expedition | undefined, modeLigne: unknown): Pick<LigneUrgence, 'modeLivraison' | 'groupee'> {

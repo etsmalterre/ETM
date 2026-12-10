@@ -45,6 +45,8 @@ import { facturesRapportEtm } from './factures.js'
 import { isRectiligneType } from '../lib/sst-line-kind.js'
 import { loadRectiligneRefLabels, loadRectiligneColorisLabels } from '../lib/rectiligne.js'
 import { partFacturee } from '../lib/ml-non-factures.js'
+import { etatsAffichesLignes } from './commandes-client.js'
+import type { EtatLigneClient } from '../lib/statut-ligne-client.js'
 
 export const rapportsRouter: RouterType = Router()
 
@@ -600,7 +602,6 @@ interface RapportClientLineRow {
   designation: string
   type_kind: number
   unite_label: string
-  poids: number
   qte_commandee: number
   qte_expediee: number
   qte_stock: number
@@ -616,6 +617,8 @@ interface RapportClientLineRow {
   commentaire_interne: string
   urgency: 'late' | 'soon' | null
   est_soldee: number
+  /** the line's status, the Clients › Commandes rule (etatsAffichesLignes, LIVA #1446) */
+  statut: EtatLigneClient | null
 }
 
 // GET /api/rapports/commandes-clients?soldees=0|1
@@ -699,7 +702,7 @@ rapportsRouter.get('/commandes-clients', async (req: Request, res: Response) => 
       query<any>(
         `SELECT IDligne_commande_client, IDcommande_client, TYPE AS type_kind,
                 IDreference, IDcolori, IDVariation1, IDVariation2,
-                quantite, unite, prix, poids, date_livraison, commentaire
+                quantite, unite, prix, date_livraison, commentaire, IDetude_col
          FROM ligne_commande_client WHERE IDcommande_client IN (${c})`,
       ),
     )
@@ -709,6 +712,13 @@ rapportsRouter.get('/commandes-clients', async (req: Request, res: Response) => 
       lineRows, 'ligne_commande_client', 'IDligne_commande_client', ['commentaire'],
     )) as any[]
     const lineIds = lines.map((l) => n(l.IDligne_commande_client)).filter((x) => x > 0)
+    // Each line's status on the Clients › Commandes rule (LIVA #1446), in parallel with the rest.
+    const statutsPromise = etatsAffichesLignes(
+      lines,
+      new Set(Array.from(hdrById.entries()).filter(([, h]) => h.est_soldee === 1).map(([id]) => id)),
+    )
+    // Awaited below; a failure before then must not surface as an unhandled rejection.
+    statutsPromise.catch(() => {})
 
     // ── 4) Catalog maps — ref label + désignation + rendement, polymorphic
     //  by line type (1 = écru, 2 = fini, 3 = divers).
@@ -1031,6 +1041,7 @@ rapportsRouter.get('/commandes-clients', async (req: Request, res: Response) => 
     }
 
     // ── 9) Assemble one row per line.
+    const statuts = await statutsPromise
     const out: RapportClientLineRow[] = lines.map((l) => {
       const lineId = n(l.IDligne_commande_client)
       const cmdId = n(l.IDcommande_client)
@@ -1112,7 +1123,6 @@ rapportsRouter.get('/commandes-clients', async (req: Request, res: Response) => 
         designation,
         type_kind: typeKind,
         unite_label: uniteLabel(unite),
-        poids: round2(n(l.poids)),
         qte_commandee: round2(qte),
         qte_expediee: qteExpediee,
         qte_stock: qteStock,
@@ -1128,6 +1138,7 @@ rapportsRouter.get('/commandes-clients', async (req: Request, res: Response) => 
         commentaire_interne: hdr?.commentaire_interne ?? '',
         urgency,
         est_soldee: estSoldee,
+        statut: statuts.get(lineId) ?? null,
       }
     })
 

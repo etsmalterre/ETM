@@ -19,6 +19,10 @@ export interface StatutLigneClient {
 /** Mirror of the API's SEUIL_EXPEDIE: below it, a shipped share is shown on the pill. */
 const SEUIL_EXPEDIE = 0.9
 
+/** The statuses in ladder order, least advanced first: the search-bar tags of Clients › Commandes and
+ *  Rapports › Commandes clients, and the report's sort on its Statut column. */
+export const ORDRE_ETATS_LIGNE: EtatLigneClient[] = ['etude_type', 'etude_labo', 'etude_client', 'a_lancer', 'planifiee', 'attente_fil', 'attente_stock', 'tricotage', 'ennoblisseur', 'pae', 'expediee', 'soldee']
+
 export const STATUT_LIGNE_META: Record<EtatLigneClient, { label: string; icon: ComponentType<{ className?: string }>; classes: string }> = {
   // À lancer still waiting for its étude coloris (API etatAffiche): at the dyer's lab, or submitted to the
   // client. Neutral: the line turns red only when the relance is due.

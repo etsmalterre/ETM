@@ -1,7 +1,6 @@
 import { useState, useMemo, useCallback, useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
-  Search,
   Loader2,
   AlertCircle,
   ArrowUp,
@@ -24,6 +23,8 @@ import { formatHfsqlDate } from '@/lib/dates'
 import { apiFetch } from '@/lib/api'
 import { useUser } from '@/contexts/UserContext'
 import { fmtNum } from '@/lib/format'
+import { EtatLigneTag, ORDRE_ETATS_LIGNE, STATUT_LIGNE_META, type EtatLigneClient } from '@/lib/statut-ligne-client'
+import { SmartSearchInput, filterRowsByTags, type SearchTagDef } from '@/components/stock/SmartSearchInput'
 
 // ── Types ──────────────────────────────────────────────
 //
@@ -45,7 +46,6 @@ interface RapportClientLine {
   designation: string
   type_kind: number
   unite_label: string
-  poids: number
   qte_commandee: number
   qte_expediee: number
   qte_stock: number
@@ -61,6 +61,8 @@ interface RapportClientLine {
   commentaire_interne: string
   urgency: 'late' | 'soon' | null
   est_soldee: number
+  /** the line's status, the same rule as Clients › Commandes (LIVA #1446) */
+  statut: EtatLigneClient | null
 }
 
 // ── Formatting helpers ─────────────────────────────────
@@ -122,7 +124,7 @@ const EXPORT_COLUMNS: ExportColumn[] = [
   { key: 'reference', label: 'Référence', width: 12, value: (r) => r.reference || '' },
   { key: 'coloris', label: 'Coloris', width: 22, value: (r) => r.coloris || '' },
   { key: 'designation', label: 'Désignation', width: 26, value: (r) => r.designation || '' },
-  { key: 'poids', label: 'Poids', width: 9, value: (r) => qty1(r.poids) },
+  { key: 'statut', label: 'Statut', width: 18, value: (r) => (r.statut ? STATUT_LIGNE_META[r.statut].label : '') },
   { key: 'qte_commandee', label: 'Qté commandée', width: 13, value: (r) => qty1(r.qte_commandee) },
   { key: 'qte_expediee', label: 'Qté expédiée', width: 12, value: (r) => qty1(r.qte_expediee) },
   { key: 'qte_stock', label: 'Qté stock', width: 11, value: (r) => qty1(r.qte_stock) },
@@ -185,7 +187,7 @@ type SortKey =
   | 'reference'
   | 'coloris'
   | 'designation'
-  | 'poids'
+  | 'statut'
   | 'qte_commandee'
   | 'qte_expediee'
   | 'qte_stock'
@@ -214,7 +216,7 @@ const COLUMNS: { key: SortKey; label: string; width: number; align?: 'left' | 'r
   { key: 'reference', label: 'Référence', width: 90 },
   { key: 'coloris', label: 'Coloris', width: 150 },
   { key: 'designation', label: 'Désignation', width: 170 },
-  { key: 'poids', label: 'Poids', width: 72, align: 'right' },
+  { key: 'statut', label: 'Statut', width: 150 },
   { key: 'qte_commandee', label: 'Qté commandée', width: 108, align: 'right' },
   { key: 'qte_expediee', label: 'Qté expédiée', width: 104, align: 'right' },
   { key: 'qte_stock', label: 'Qté stock', width: 98, align: 'right' },
@@ -231,6 +233,15 @@ const TABLE_MIN_WIDTH = COLUMNS.reduce((s, c) => s + c.width, 0)
 
 const COLLATOR = new Intl.Collator('fr', { numeric: true, sensitivity: 'base' })
 function compareRows(a: RapportClientLine, b: RapportClientLine, key: SortKey): number {
+  // Statut sorts on the ladder (least advanced first), not alphabetically.
+  if (key === 'statut') {
+    const ra = a.statut ? ORDRE_ETATS_LIGNE.indexOf(a.statut) : -1
+    const rb = b.statut ? ORDRE_ETATS_LIGNE.indexOf(b.statut) : -1
+    if (ra < 0 && rb < 0) return 0
+    if (ra < 0) return 1
+    if (rb < 0) return -1
+    return ra - rb
+  }
   const va = a[key]
   const vb = b[key]
   if (va == null && vb == null) return 0
@@ -238,6 +249,22 @@ function compareRows(a: RapportClientLine, b: RapportClientLine, key: SortKey): 
   if (vb == null) return -1
   if (typeof va === 'number' && typeof vb === 'number') return va - vb
   return COLLATOR.compare(String(va), String(vb))
+}
+
+// ── Status tags (search bar) ────────────────────────────
+// One tag per line status present, the same tags as Clients › Commandes, but on lines:
+// picking « Prête à expédier » lists the lines ready to ship (LIVA #1446).
+function statutTags(rows: RapportClientLine[]): SearchTagDef<RapportClientLine>[] {
+  return ORDRE_ETATS_LIGNE.map((etat) => {
+    const predicate = (r: RapportClientLine) => r.statut === etat
+    return {
+      key: `etat:${etat}`,
+      label: STATUT_LIGNE_META[etat].label,
+      renderPill: (trailing) => <EtatLigneTag etat={etat}>{trailing}</EtatLigneTag>,
+      count: rows.filter(predicate).length,
+      predicate,
+    }
+  })
 }
 
 // ── Data hook ──────────────────────────────────────────
@@ -261,13 +288,16 @@ function useRapport(soldees: boolean) {
 
 export function RapportCommandesClients() {
   const [searchQuery, setSearchQuery] = useState('')
+  const [activeTags, setActiveTags] = useState<string[]>([])
   const [showSoldees, setShowSoldees] = useState(false)
   const [sort, setSort] = useState<SortState>({ key: 'numero', dir: 'desc' })
 
   const { data: rows, isLoading, isError, error } = useRapport(showSoldees)
 
+  const tags = useMemo(() => statutTags(rows ?? []), [rows])
+
   const filteredSorted = useMemo(() => {
-    let out = rows ?? []
+    let out = filterRowsByTags(rows ?? [], activeTags, tags)
     const terms = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean)
     if (terms.length > 0) {
       out = out.filter((r) => {
@@ -294,7 +324,7 @@ export function RapportCommandesClients() {
       return sort.dir === 'asc' ? cmp : -cmp
     })
     return out
-  }, [rows, searchQuery, sort])
+  }, [rows, activeTags, tags, searchQuery, sort])
 
   const handleSort = useCallback((key: SortKey) => {
     setSort((prev) => (prev.key === key ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' }))
@@ -371,16 +401,16 @@ export function RapportCommandesClients() {
     <div className="h-full flex flex-col gap-3 min-h-0">
       {/* Toolbar */}
       <div className="flex-shrink-0 flex items-center gap-3">
-        <div className="relative flex-1 min-w-0">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Rechercher (n°, client, réf commande, adresse, réf, coloris, désignation, commentaire…)"
-            className="h-9 w-full pl-8 pr-3 text-sm rounded-md border border-input bg-white focus:outline-none focus:ring-2 focus:ring-ring"
-          />
-        </div>
+        <SmartSearchInput<never, RapportClientLine>
+          className="flex-1 min-w-0"
+          value={searchQuery}
+          onValueChange={setSearchQuery}
+          tags={tags}
+          activeTags={activeTags}
+          onActiveTagsChange={(keys) => setActiveTags(keys.slice(-1))}
+          placeholder="Rechercher (statut, n°, client, réf commande, adresse, réf, coloris, désignation, commentaire…)"
+          chipPlaceholder="Rechercher…"
+        />
 
         <label className="flex items-center gap-2 text-sm cursor-pointer select-none flex-shrink-0">
           <input
@@ -476,8 +506,8 @@ export function RapportCommandesClients() {
                     <td className="px-2.5 py-2 truncate text-muted-foreground" title={r.designation || undefined}>
                       {r.designation || ''}
                     </td>
-                    <td className="px-2.5 py-2 text-right tabular-nums text-muted-foreground">
-                      {fmtNum(r.poids, Number.isInteger(r.poids) ? 0 : 1)}
+                    <td className="px-2.5 py-2">
+                      {r.statut ? <EtatLigneTag etat={r.statut} /> : <span className="text-muted-foreground">—</span>}
                     </td>
                     <td className="px-2.5 py-2 text-right tabular-nums font-medium">
                       {qtyFmt(r.qte_commandee, r.unite_label)}
