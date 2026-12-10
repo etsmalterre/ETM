@@ -280,12 +280,16 @@ describe('the weighed load', () => {
   it('a récépissé, spaces folded', () => {
     expect(lireModifTransport({ recepisse: ' 6547  8637 ' })).toEqual({ recepisse: '6547 8637' })
   })
+  it('a comment, its lines kept, blanks trimmed', () => {
+    expect(lireModifTransport({ commentaire: '  RDV pris  \r\n\r\n\r\nHayon  ' })).toEqual({ commentaire: 'RDV pris\n\nHayon' })
+    expect(lireModifTransport({ commentaire: '   ' })).toEqual({ commentaire: '' })
+  })
 })
 
 describe('changementsTransport', () => {
   const avant: EtatModifiable = {
     transporteur: 'LACHAL 59', nb_racks: 3, numero_suivi: '', recepisse: '', enlevement_prevu: null, livraison_prevue: null, poids_pese: null,
-    prix_convenu: null, offre_retenue: '',
+    prix_convenu: null, offre_retenue: '', commentaire: '',
   }
   it('names each field that changed, before and after', () => {
     expect(changementsTransport(avant, { ...avant, nb_racks: 4, poids_pese: 932, enlevement_prevu: '2026-12-02' })).toEqual([
@@ -307,6 +311,11 @@ describe('changementsTransport', () => {
     expect(changementsTransport(avant, { ...avant, offre_retenue: 'BTL, 155 € HT', prix_convenu: 155 })).toEqual([
       { champ: 'Offre retenue', avant: '', apres: 'BTL, 155 € HT' },
       { champ: 'Prix convenu', avant: '', apres: '155 € HT' },
+    ])
+  })
+  it('names the comment on one line', () => {
+    expect(changementsTransport(avant, { ...avant, commentaire: 'RDV pris\nHayon' })).toEqual([
+      { champ: 'Commentaire', avant: '', apres: 'RDV pris / Hayon' },
     ])
   })
 })
@@ -339,8 +348,8 @@ describe('journalDe', () => {
     const k = journalDe(envoi, [brut({ id: 11, type: 'enlevement_demande', detail: { sans_mail: true, annonce_par: 'MATEL', ramasse_le: '2026-12-11' } })], [])
     expect(k.map((e) => e.titre)).toContain('Ramasse annoncée par MATEL pour le 11/12/2026')
     expect(changementsTransport(
-      { transporteur: '', nb_racks: null, numero_suivi: '', recepisse: '', enlevement_prevu: null, livraison_prevue: null, poids_pese: null, prix_convenu: null, offre_retenue: '' },
-      { transporteur: '', nb_racks: 0, numero_suivi: '', recepisse: '', enlevement_prevu: null, livraison_prevue: null, poids_pese: null, prix_convenu: null, offre_retenue: '' },
+      { transporteur: '', nb_racks: null, numero_suivi: '', recepisse: '', enlevement_prevu: null, livraison_prevue: null, poids_pese: null, prix_convenu: null, offre_retenue: '', commentaire: '' },
+      { transporteur: '', nb_racks: 0, numero_suivi: '', recepisse: '', enlevement_prevu: null, livraison_prevue: null, poids_pese: null, prix_convenu: null, offre_retenue: '', commentaire: '' },
     )).toEqual([{ champ: 'Racks', avant: '', apres: 'Sans rack' }])
   })
   it('offers to cancel a departure still standing', () => {

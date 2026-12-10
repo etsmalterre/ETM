@@ -3257,6 +3257,15 @@ UPDATE tirelle_labo SET a_jeter_depuis = NULL, a_jeter_motif = NULL, a_jeter_cas
 WHERE a_jeter_depuis IS NOT NULL;
 `,
   },
+  {
+    // The comment of a transport (Vincent 2026-12-10, from Laetitia: « une
+    // case COMMENTAIRE sous chaque transport », to drop her paper notes): free
+    // text typed in « Modifier » of Expe, journaled like every field. '' = none.
+    name: '0116_expe_envoi_commentaire',
+    sql: `
+ALTER TABLE envoi ADD COLUMN commentaire text NOT NULL DEFAULT '';
+`,
+  },
 ]
 
 export interface MigrationStatus {
