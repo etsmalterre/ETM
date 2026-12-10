@@ -11,7 +11,9 @@
 //      Entretiens had no key: Laetitia needed Tricotage Malterre's employees
 //      alone, without the interviews. Every /rh route checks it: the router
 //      needs one of the four (requireRh), each route its company's
-//      (`req.rhOuvre`, routes/rh.ts and rh-entretiens.ts).
+//      (`req.rhOuvre`, routes/rh.ts and rh-entretiens.ts). Inside an open
+//      Employés, each tab of a fiche can be hidden (2026-12-10): its routes
+//      answer 404 (`req.rhOnglet`, `ongletDuChemin`, `documentVisible`).
 //
 // Until 2026-10-27 a third lock asked for a personal « code RH », then the
 // account password again (cookie `mps_rh`, 12 h). It dated from the name
@@ -23,7 +25,7 @@
 import type { Request, Response, NextFunction, RequestHandler } from 'express'
 import { query } from './hfsql-auto.js'
 import { isEffectiveAdmin } from './auth.js'
-import { droitsConsole } from './console-droits.js'
+import { droitsConsoleComplets, type OngletEmploye } from './console-droits.js'
 import type { SocieteRh } from './rh-store.js'
 
 export interface PersonneRh {
@@ -65,16 +67,66 @@ export type EcranRh = 'employes' | 'entretiens'
 /** What a user may open in RH, company by company. */
 export type RhOuvre = (societe: SocieteRh, ecran: EcranRh) => boolean
 
-export async function rhOuvre(userId: number | undefined, admin: boolean): Promise<RhOuvre> {
-  const ouvre = await droitsConsole(userId, admin)
-  return (societe, ecran) => ouvre(societe, ecran === 'employes' ? 'rh_employes' : 'rh_entretiens')
+/** Which tabs of a fiche a user may open, company by company. */
+export type RhOnglet = (societe: SocieteRh, onglet: OngletEmploye) => boolean
+
+export async function rhDroits(userId: number | undefined, admin: boolean): Promise<{ ouvre: RhOuvre; onglet: RhOnglet }> {
+  const d = await droitsConsoleComplets(userId, admin)
+  return {
+    ouvre: (societe, ecran) => d.ouvre(societe, ecran === 'employes' ? 'rh_employes' : 'rh_entretiens'),
+    onglet: d.onglet,
+  }
 }
 
-/** What the screens are told (GET /rh/acces): each company's two screens. */
-export function ecransRh(ouvre: RhOuvre): Record<SocieteRh, Record<EcranRh, boolean>> {
-  const de = (s: SocieteRh) => ({ employes: ouvre(s, 'employes'), entretiens: ouvre(s, 'entretiens') })
+export async function rhOuvre(userId: number | undefined, admin: boolean): Promise<RhOuvre> {
+  return (await rhDroits(userId, admin)).ouvre
+}
+
+const ONGLETS: readonly OngletEmploye[] = ['suivi', 'arrets', 'entretiens', 'contrat', 'documents']
+
+export interface EcransRhSociete {
+  employes: boolean
+  entretiens: boolean
+  /** The fiche's tabs (Identité aside), each open or not. */
+  onglets: Record<OngletEmploye, boolean>
+}
+
+/** What the screens are told (GET /rh/acces): each company's two screens and
+ *  the tabs of its fiches. */
+export function ecransRh(ouvre: RhOuvre, onglet: RhOnglet): Record<SocieteRh, EcransRhSociete> {
+  const de = (s: SocieteRh): EcransRhSociete => ({
+    employes: ouvre(s, 'employes'),
+    entretiens: ouvre(s, 'entretiens'),
+    onglets: Object.fromEntries(ONGLETS.map((o) => [o, onglet(s, o)])) as Record<OngletEmploye, boolean>,
+  })
   return { etm: de('etm'), trm: de('trm') }
 }
+
+// ── The tabs behind a fiche's routes ─────────────────────
+
+/** The tab a route under /employes/:id serves (`chemin` = what follows the
+ *  id), or null: the fiche itself (Identité, photo, charge). Documents are
+ *  decided per document (`documentVisible`), never by the path. */
+export function ongletDuChemin(chemin: string): Exclude<OngletEmploye, 'contrat' | 'documents'> | null {
+  if (/^\/evenements(\/|$)/.test(chemin)) return 'suivi'
+  if (/^\/arrets(\/|$)/.test(chemin)) return 'arrets'
+  if (/^\/entretiens(\/|$)/.test(chemin)) return 'entretiens'
+  return null
+}
+
+/** Whether a document of a fiche is shown to someone with these tabs: a
+ *  contract in Contrat, anything else in Documents, and an arrêt's avis on
+ *  its arrêt too. */
+export function documentVisible(
+  d: { categorie: string; arret: unknown | null },
+  onglet: (o: OngletEmploye) => boolean,
+): boolean {
+  if (d.categorie === 'contrat') return onglet('contrat')
+  return onglet('documents') || (d.arret != null && onglet('arrets'))
+}
+
+/** The tab where a new document of this category is loaded. */
+export const ongletDepot = (categorie: string): OngletEmploye => (categorie === 'contrat' ? 'contrat' : 'documents')
 
 /** The first lock: one of RH's screens open in one company. */
 export async function peutOuvrirRh(userId: number | undefined, admin: boolean): Promise<boolean> {
@@ -115,6 +167,8 @@ declare global {
       personneRh?: PersonneRh
       /** Set by requireRh(): what they may open, company by company. */
       rhOuvre?: RhOuvre
+      /** Set by requireRh(): which tabs of a fiche, company by company. */
+      rhOnglet?: RhOnglet
     }
   }
 }
@@ -129,7 +183,9 @@ export function requireRh(): RequestHandler {
           return
         }
         req.personneRh = personne
-        req.rhOuvre = await rhOuvre(req.userId, isEffectiveAdmin(req))
+        const droits = await rhDroits(req.userId, isEffectiveAdmin(req))
+        req.rhOuvre = droits.ouvre
+        req.rhOnglet = droits.onglet
         next()
       })
       .catch(next)
@@ -139,6 +195,13 @@ export function requireRh(): RequestHandler {
 /** A route's own check: its company's screen, or 404 (sent here). */
 export function refuseRh(req: Request, res: Response, societe: SocieteRh | null | undefined, ecran: EcranRh): boolean {
   if (societe && req.rhOuvre?.(societe, ecran)) return false
+  res.status(404).json({ error: 'Not found' })
+  return true
+}
+
+/** A route's check of a fiche's tab: open, or 404 (sent here). */
+export function refuseOnglet(req: Request, res: Response, societe: SocieteRh | null | undefined, onglet: OngletEmploye): boolean {
+  if (societe && req.rhOnglet?.(societe, onglet)) return false
   res.status(404).json({ error: 'Not found' })
   return true
 }

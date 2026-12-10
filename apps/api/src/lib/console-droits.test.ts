@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { CONSOLE_SCREEN_MENUS, cleMasque, cleMenu, isConsoleKey, ouvre, tousLesMenus } from './console-droits.js'
+import { CONSOLE_PERMISSION_KEYS, CONSOLE_SCREEN_MENUS, cleMasque, cleMenu, cleOnglet, isConsoleKey, ouvre, ouvreOnglet, tousLesMenus } from './console-droits.js'
 
 describe('Console Administration rights', () => {
   it('has the console sidebar menus, each with the entities it exists for', () => {
@@ -28,5 +28,38 @@ describe('Console Administration rights', () => {
     // An entity a menu does not have is never open.
     expect(ouvre(new Set(['screen_console_inventaire']), 'trm', 'inventaire')).toBe(false)
     expect(ouvre(new Set(['screen_console_inventaire']), 'etm', 'inventaire')).toBe(true)
+  })
+
+  it('lists the fiche tabs as console permissions, never as screens', () => {
+    expect(CONSOLE_SCREEN_MENUS.flatMap((m) => m.screens).some((s) => 'onglets' in s)).toBe(false)
+    const trm = CONSOLE_PERMISSION_KEYS.filter((k) => k.category === 'RH › Tricotage Malterre › Employés')
+    expect(trm.map((k) => k.key)).toEqual(['view_rh_trm_suivi', 'view_rh_trm_arrets', 'view_rh_trm_entretiens', 'view_rh_trm_contrat', 'view_rh_trm_documents'])
+    expect(trm[0].label).toBe('Onglet « Suivi »')
+    expect(cleOnglet('etm', 'documents')).toBe('view_rh_etm_documents')
+    expect(isConsoleKey('view_rh_etm_documents')).toBe(true)
+    expect(isConsoleKey('view_rh_trm_identite')).toBe(false)
+    expect(isConsoleKey('hide_console_rh_trm_employes_suivi')).toBe(false)
+  })
+
+  it('opens a tab of a fiche when its permission is held, per company (Laetitia without Suivi nor Entretiens)', () => {
+    const granted = new Set([
+      'screen_console_rh',
+      'view_rh_trm_arrets', 'view_rh_trm_contrat', 'view_rh_trm_documents',
+      'view_rh_etm_suivi', 'view_rh_etm_entretiens',
+    ])
+    expect(ouvreOnglet(granted, 'trm', 'suivi')).toBe(false)
+    expect(ouvreOnglet(granted, 'trm', 'entretiens')).toBe(false)
+    expect(ouvreOnglet(granted, 'trm', 'arrets')).toBe(true)
+    expect(ouvreOnglet(granted, 'trm', 'documents')).toBe(true)
+    expect(ouvreOnglet(granted, 'etm', 'suivi')).toBe(true)
+    expect(ouvreOnglet(granted, 'etm', 'entretiens')).toBe(true)
+  })
+
+  it('keeps the Entretiens tab behind RH › Entretiens, and every tab behind Employés', () => {
+    const tous = ['view_rh_trm_suivi', 'view_rh_trm_entretiens']
+    expect(ouvreOnglet(new Set(['screen_console_rh', 'hide_console_rh_trm_entretiens', ...tous]), 'trm', 'entretiens')).toBe(false)
+    expect(ouvreOnglet(new Set(['screen_console_rh', 'hide_console_rh_trm_entretiens', ...tous]), 'trm', 'suivi')).toBe(true)
+    expect(ouvreOnglet(new Set(['screen_console_rh', 'hide_console_rh_trm_employes', ...tous]), 'trm', 'suivi')).toBe(false)
+    expect(ouvreOnglet(new Set(tous), 'trm', 'suivi')).toBe(false)
   })
 })

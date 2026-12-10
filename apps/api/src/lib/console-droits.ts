@@ -11,8 +11,15 @@
 //   • a SCREEN is an entity it exists for (ETS Malterre, Tricotage Malterre,
 //     Expéditions), a HIDE inside the granted menu: `hide_console_agents_expe`.
 //     RH has four, each company's Employés and Entretiens
-//     (`hide_console_rh_trm_entretiens`; the Entretiens tab of a fiche follows
-//     Entretiens).
+//     (`hide_console_rh_trm_entretiens`);
+//   • a PERMISSION is what one may do inside an open screen, a GRANT shown in
+//     Utilisateurs › Permissions (Vincent 2026-12-10, Laetitia without the
+//     Suivi nor the Entretiens of a fiche: « c'est plutôt des permissions de
+//     RH », not screens). Today the tabs of an employee's fiche, per company:
+//     `view_rh_trm_suivi` (Suivi, Arrêts de travail, Entretiens, Contrat,
+//     Documents; Identité is the fiche itself). The Entretiens tab also needs
+//     RH › Entretiens of the company, as before. Migration
+//     0121_console_onglets_rh gave every RH member all of them.
 //
 // Unlike an ERP's screen keys, these are a security boundary: every console
 // route checks them (exigerConsole's `section`, lib/console-acces.ts; RH per
@@ -29,6 +36,17 @@ export type EntiteConsole = 'etm' | 'trm' | 'expe'
 /** What a console route serves: a section of an entity, RH split in two. */
 export type SectionConsole =
   | 'agents' | 'automates' | 'taches' | 'charge' | 'rh_employes' | 'rh_entretiens' | 'outils' | 'inventaire'
+/** A tab of an employee's fiche (RH › Employés), Identité aside. */
+export type OngletEmploye = 'suivi' | 'arrets' | 'entretiens' | 'contrat' | 'documents'
+
+/** The fiche's tabs, in its order: the centre's row, then the right panel's. */
+export const ONGLETS_EMPLOYE: readonly { cle: OngletEmploye; label: string }[] = [
+  { cle: 'suivi', label: 'Suivi' },
+  { cle: 'arrets', label: 'Arrêts de travail' },
+  { cle: 'entretiens', label: 'Entretiens' },
+  { cle: 'contrat', label: 'Contrat' },
+  { cle: 'documents', label: 'Documents' },
+]
 
 const NOMS: Record<EntiteConsole, string> = { etm: 'ETS Malterre', trm: 'Tricotage Malterre', expe: 'Expéditions' }
 export const ENTITES_CONSOLE: readonly EntiteConsole[] = ['etm', 'trm', 'expe']
@@ -71,6 +89,19 @@ const slug = (href: string) => href.replace(/^\//, '').replace(/[/-]/g, '_')
 export const cleMenu = (menu: string) => `screen_${slug(menuHref(menu))}`
 /** Hide key of an entity inside a granted menu. */
 export const cleMasque = (menu: string, ecran: string) => `hide_${slug(ecranHref(menu, ecran))}`
+/** Permission key of a tab of an employee's fiche, in a company. */
+export const cleOnglet = (e: EntiteConsole, onglet: OngletEmploye) => `view_rh_${e}_${onglet}`
+
+/** The console's permission catalog (GET /permissions-admin/keys, same shape
+ *  as an ERP's): one category per company's Employés, a key per tab. */
+export const CONSOLE_PERMISSION_KEYS = (['etm', 'trm'] as const).flatMap((e) =>
+  ONGLETS_EMPLOYE.map((o) => ({
+    key: cleOnglet(e, o.cle),
+    label: `Onglet « ${o.label} »`,
+    description: o.cle === 'entretiens' ? 'Avec l’écran RH › Entretiens.' : '',
+    category: `RH › ${NOMS[e]} › Employés`,
+  })),
+)
 
 /** The manifest the Écrans tab draws (same shape as GET /permissions/screens). */
 export const CONSOLE_SCREEN_MENUS = MENUS.map((m) => ({
@@ -80,7 +111,10 @@ export const CONSOLE_SCREEN_MENUS = MENUS.map((m) => ({
   screens: m.ecrans.map((x) => ({ href: ecranHref(m.id, x.cle), label: x.label })),
 }))
 
-const CLES: ReadonlySet<string> = new Set(MENUS.flatMap((m) => [cleMenu(m.id), ...m.ecrans.map((x) => cleMasque(m.id, x.cle))]))
+const CLES: ReadonlySet<string> = new Set([
+  ...MENUS.flatMap((m) => [cleMenu(m.id), ...m.ecrans.map((x) => cleMasque(m.id, x.cle))]),
+  ...CONSOLE_PERMISSION_KEYS.map((k) => k.key),
+])
 
 export const isConsoleKey = (k: string) => CLES.has(k)
 
@@ -102,11 +136,33 @@ export function ouvre(granted: ReadonlySet<string>, e: EntiteConsole, s: Section
   return existe(menu, ecran) && granted.has(cleMenu(menu)) && !granted.has(cleMasque(menu, ecran))
 }
 
-/** What a user may open: read on every request, never cached beyond the
- *  store's own 30 s (a withdrawal takes effect within that). */
-export async function droitsConsole(userId: number | undefined, admin: boolean): Promise<(e: EntiteConsole, s: SectionConsole) => boolean> {
-  if (admin) return (e, s) => { const { menu, ecran } = cible(e, s); return existe(menu, ecran) }
-  if (!userId) return () => false
+/** Whether these keys open a tab of an employee's fiche: RH › Employés of the
+ *  company open and the tab's permission held; the Entretiens tab also needs
+ *  RH › Entretiens of the company (its behaviour before the tabs had keys). */
+export function ouvreOnglet(granted: ReadonlySet<string>, e: EntiteConsole, onglet: OngletEmploye): boolean {
+  if (!ouvre(granted, e, 'rh_employes')) return false
+  if (!granted.has(cleOnglet(e, onglet))) return false
+  return onglet !== 'entretiens' || ouvre(granted, e, 'rh_entretiens')
+}
+
+export interface DroitsConsole {
+  ouvre: (e: EntiteConsole, s: SectionConsole) => boolean
+  onglet: (e: EntiteConsole, o: OngletEmploye) => boolean
+}
+
+/** What a user may open, sections and tabs: read on every request, never
+ *  cached beyond the store's own 30 s (a withdrawal takes effect within that). */
+export async function droitsConsoleComplets(userId: number | undefined, admin: boolean): Promise<DroitsConsole> {
+  if (admin) {
+    const existeSection = (e: EntiteConsole, s: SectionConsole) => { const { menu, ecran } = cible(e, s); return existe(menu, ecran) }
+    return { ouvre: existeSection, onglet: (e) => existeSection(e, 'rh_employes') }
+  }
+  if (!userId) return { ouvre: () => false, onglet: () => false }
   const granted = new Set(await getConsolePermissions(userId))
-  return (e, s) => ouvre(granted, e, s)
+  return { ouvre: (e, s) => ouvre(granted, e, s), onglet: (e, o) => ouvreOnglet(granted, e, o) }
+}
+
+/** The sections alone (exigerConsole). */
+export async function droitsConsole(userId: number | undefined, admin: boolean): Promise<(e: EntiteConsole, s: SectionConsole) => boolean> {
+  return (await droitsConsoleComplets(userId, admin)).ouvre
 }

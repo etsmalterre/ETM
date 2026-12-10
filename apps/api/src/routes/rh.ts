@@ -5,7 +5,11 @@
 // console's rights. Then each route its company's (Vincent 2026-12-09): a
 // fiche and everything under it needs RH › Employés of the fiche's company
 // (its Entretiens tab, RH › Entretiens too), a campaign RH › Entretiens of its
-// company (rh-entretiens.ts); the list holds the companies opened.
+// company (rh-entretiens.ts); the list holds the companies opened. Inside a
+// fiche each tab can be hidden (2026-12-10, lib/console-droits.ts): Suivi
+// (/evenements*), Arrêts (/arrets*), Entretiens (/entretiens*) answer 404 when
+// theirs is, and the documents are filtered and refused by their own tab
+// (a contract by Contrat, anything else by Documents, an avis by its arrêt too).
 // The data lives in PostgreSQL `rh` (lib/rh-store.ts).
 //
 //   GET    /api/rh/acces                         — anyone: may I?
@@ -42,7 +46,17 @@
 import { Router, type Request, type Response, type NextFunction, type Router as RouterType } from 'express'
 import multer from 'multer'
 import { z } from 'zod'
-import { requireRh, personneRhAutorisee, rhOuvre, ecransRh, refuseRh } from '../lib/rh-acces.js'
+import {
+  requireRh,
+  personneRhAutorisee,
+  rhDroits,
+  ecransRh,
+  refuseRh,
+  refuseOnglet,
+  ongletDuChemin,
+  documentVisible,
+  ongletDepot,
+} from '../lib/rh-acces.js'
 import { isEffectiveAdmin } from '../lib/auth.js'
 import {
   RhIndisponible,
@@ -61,6 +75,7 @@ import {
   compterDocuments,
   ajouterDocument,
   lireDocument,
+  rangementDocument,
   renommerDocument,
   supprimerDocument,
   listerArrets,
@@ -84,6 +99,7 @@ import {
   chaineComplete,
   RectificatifInvalide,
   SOCIETES_RH,
+  type SocieteRh,
   estLienDejaPris,
 } from '../lib/rh-store.js'
 import { oublierLiensPhoto, photoDeFiche } from '../lib/bonnetier-photo.js'
@@ -115,6 +131,7 @@ import { renderToBuffer } from '@react-pdf/renderer'
 import React from 'react'
 import { SuiviRhPdf } from '../lib/pdf/SuiviRhPdf.js'
 import { monterEntretiens } from './rh-entretiens.js'
+import type { OngletEmploye } from '../lib/console-droits.js'
 import { normaliserTache, estMesuree, heuresSemaine, totauxSimples, evolutionMensuelle, moisListe, volumeLisse, lundiDe } from '../lib/rh-charge.js'
 import { INDICATEURS, volumesPour } from '../lib/rh-indicateurs.js'
 
@@ -152,15 +169,17 @@ rhRouter.get('/acces', h(async (req, res) => {
     res.json({ autorise: false })
     return
   }
-  const ouvre = await rhOuvre(req.userId, isEffectiveAdmin(req))
-  res.json({ autorise: true, personne: personne.label, configure: rhConfigure(), ecrans: ecransRh(ouvre) })
+  const { ouvre, onglet } = await rhDroits(req.userId, isEffectiveAdmin(req))
+  res.json({ autorise: true, personne: personne.label, configure: rhConfigure(), ecrans: ecransRh(ouvre, onglet) })
 }))
 
 // Everything below needs a RH screen.
 rhRouter.use(requireRh())
 
 // A fiche and everything under it: RH › Employés of its company, and for its
-// Entretiens tab RH › Entretiens too. An unknown fiche answers 404 as before.
+// Entretiens tab RH › Entretiens too; a tab's routes, that tab open (the
+// documents' check is theirs, below). An unknown fiche answers 404 as before.
+// The company is kept for the routes below (`res.locals.societeRh`).
 rhRouter.use('/employes/:id', (req: Request, res: Response, next: NextFunction) => {
   const id = Number(req.params.id)
   if (!Number.isInteger(id) || id <= 0) { next(); return }
@@ -168,6 +187,9 @@ rhRouter.use('/employes/:id', (req: Request, res: Response, next: NextFunction) 
     if (!societe) { next(); return }
     if (refuseRh(req, res, societe, 'employes')) return
     if (/^\/entretiens(\/|$)/.test(req.path) && refuseRh(req, res, societe, 'entretiens')) return
+    const onglet = ongletDuChemin(req.path)
+    if (onglet && refuseOnglet(req, res, societe, onglet)) return
+    res.locals.societeRh = societe
     next()
   }).catch(next)
 })
@@ -436,13 +458,30 @@ const didParam = (req: Request) => {
   return Number.isInteger(did) && did > 0 ? did : null
 }
 
+/** The tabs open on this fiche (its company's, kept by the /employes/:id guard). */
+function ongletsDeLaFiche(req: Request, res: Response): (o: OngletEmploye) => boolean {
+  const societe = res.locals.societeRh as SocieteRh | undefined
+  return (o) => !!societe && !!req.rhOnglet?.(societe, o)
+}
+
+/** 404 (sent here) for a document of another fiche, or one whose tab is hidden. */
+async function refuseDocument(req: Request, res: Response, id: number | null, did: number | null): Promise<boolean> {
+  const rangement = id && did ? await rangementDocument(id, did) : null
+  if (rangement && documentVisible(rangement, ongletsDeLaFiche(req, res))) return false
+  res.status(404).json({ error: 'Not found' })
+  return true
+}
+
+// Those of the tabs open only: the list feeds Contrat and Documents (an
+// arrêt's avis come with its arrêt, GET …/arrets).
 rhRouter.get('/employes/:id/documents', h(async (req, res) => {
   const id = idParam(req)
-  if (!id || !(await lireEmploye(id))) {
+  const voit = ongletsDeLaFiche(req, res)
+  if (!id || !(voit('contrat') || voit('documents')) || !(await lireEmploye(id))) {
     res.status(404).json({ error: 'Not found' })
     return
   }
-  res.json(await listerDocuments(id))
+  res.json((await listerDocuments(id)).filter((d) => documentVisible(d, voit)))
 }))
 
 /** One file in the field `fichier`, with the document limits. Shared by the
@@ -463,7 +502,9 @@ function recevoirFichier(req: Request, res: Response, next: NextFunction): void 
 
 rhRouter.post('/employes/:id/documents', recevoirFichier, h(async (req, res) => {
   const id = idParam(req)
-  if (!id || !(await lireEmploye(id))) {
+  // Loaded from its tab: a contract from Contrat, anything else from Documents.
+  const ouvert = ongletsDeLaFiche(req, res)(ongletDepot(categorieDocument(req.body?.categorie)))
+  if (!id || !ouvert || !(await lireEmploye(id))) {
     res.status(404).json({ error: 'Not found' })
     return
   }
@@ -489,6 +530,7 @@ rhRouter.post('/employes/:id/documents', recevoirFichier, h(async (req, res) => 
 rhRouter.get('/employes/:id/documents/:did', h(async (req, res) => {
   const id = idParam(req)
   const did = didParam(req)
+  if (await refuseDocument(req, res, id, did)) return
   const doc = id && did ? await lireDocument(id, did) : null
   if (!doc) {
     res.status(404).json({ error: 'Not found' })
@@ -521,6 +563,7 @@ rhRouter.put('/employes/:id/documents/:did', h(async (req, res) => {
     res.status(400).json({ error: 'Validation failed', issues: parsed.success ? undefined : parsed.error.issues })
     return
   }
+  if (await refuseDocument(req, res, id, did)) return
   if (!(await renommerDocument(id, did, parsed.data.libelle))) {
     res.status(404).json({ error: 'Not found' })
     return
@@ -532,6 +575,7 @@ rhRouter.put('/employes/:id/documents/:did', h(async (req, res) => {
 rhRouter.delete('/employes/:id/documents/:did', h(async (req, res) => {
   const id = idParam(req)
   const did = didParam(req)
+  if (await refuseDocument(req, res, id, did)) return
   if (!id || !did || !(await supprimerDocument(id, did))) {
     res.status(404).json({ error: 'Not found' })
     return

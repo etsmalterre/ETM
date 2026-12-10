@@ -716,6 +716,18 @@ export async function lireDocument(
   return row ? { nomFichier: row.nom_fichier, typeMime: row.type_mime, contenu: row.contenu } : null
 }
 
+/** Where a document of the fiche is filed (its category, the arrêt it is an
+ *  avis of), for the tab check of its routes. Null for another fiche's id. */
+export async function rangementDocument(
+  idemploye: number,
+  iddocument: number,
+): Promise<{ categorie: CategorieDocument; arret: number | null } | null> {
+  const s = await conn()
+  const [row] = await s<Array<{ categorie: string | null; idarret: number | null }>>`
+    SELECT categorie, idarret FROM employe_document WHERE id = ${iddocument} AND idemploye = ${idemploye}`
+  return row ? { categorie: categorieDocument(row.categorie), arret: row.idarret } : null
+}
+
 export async function renommerDocument(idemploye: number, iddocument: number, libelle: string): Promise<boolean> {
   const s = await conn()
   const r = await s`

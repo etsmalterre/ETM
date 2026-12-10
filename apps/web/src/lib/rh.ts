@@ -293,3 +293,20 @@ export function ongletDemande(etat: unknown): OngletFiche | null {
   const v = etat && typeof etat === 'object' ? (etat as Record<string, unknown>)[CLE_ONGLET] : null
   return v === 'suivi' || v === 'arrets' || v === 'entretiens' ? v : null
 }
+
+// ── Which tabs of a fiche the console's rights open (2026-12-10) ──
+
+/** A tab of the fiche that can be hidden (Identité never is). */
+export type OngletRh = OngletFiche | 'contrat' | 'documents'
+
+/** Whether a tab is open: absent (an older API) = open. */
+export function ongletOuvert(onglets: Partial<Record<OngletRh, boolean>> | undefined, o: OngletRh): boolean {
+  return onglets?.[o] !== false
+}
+
+/** The tab to show: the one asked for when open, else the first open one of
+ *  the row (a hidden « Suivi », a link to a hidden tab), else null. */
+export function ongletAffiche<K extends string>(voulu: K, ordre: readonly K[], ouvert: (k: K) => boolean): K | null {
+  if (ouvert(voulu)) return voulu
+  return ordre.find(ouvert) ?? null
+}

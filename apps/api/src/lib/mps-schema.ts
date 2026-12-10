@@ -3339,6 +3339,22 @@ ALTER TABLE transporteur_facture ADD COLUMN remarques jsonb NOT NULL DEFAULT '[]
 ALTER TABLE transporteur_facture ADD COLUMN agent_run text NOT NULL DEFAULT '';
 `,
   },
+  {
+    // The tabs of an employee's fiche became console permissions (Vincent
+    // 2026-12-10, lib/console-droits.ts `view_rh_<etm|trm>_<onglet>`), grants
+    // like every permission: every member who holds RH gets all of them, so
+    // nobody loses a tab. The effective admin needs none.
+    name: '0121_console_onglets_rh',
+    sql: `
+INSERT INTO permission (idutilisateur, app, cle)
+SELECT p.idutilisateur, 'admin', 'view_rh_' || e || '_' || o
+FROM permission p,
+  unnest(ARRAY['etm', 'trm']) AS e,
+  unnest(ARRAY['suivi', 'arrets', 'entretiens', 'contrat', 'documents']) AS o
+WHERE p.app = 'admin' AND p.cle = 'screen_console_rh'
+ON CONFLICT DO NOTHING;
+`,
+  },
 ]
 
 export interface MigrationStatus {

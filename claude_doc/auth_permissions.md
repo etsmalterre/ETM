@@ -185,6 +185,23 @@ each section keeps its app's rights.
   History: until then membership opened every section and RH was ETM's `screen_rh`
   (a `console: true` menu of `screen-keys.ts`) for both companies, Entretiens without a
   key; the migration kept every member's access as it was.
+- **The console's permissions: the tabs of a fiche** (Vincent 2026-12-10, Laetitia
+  without the Suivi nor the Entretiens of a fiche: « c'est plutôt des permissions de RH »,
+  not screens, so NOT in the Écrans tree): GRANTS `view_rh_<etm|trm>_<onglet>` (Suivi,
+  Arrêts de travail, Entretiens, Contrat, Documents; Identité is the fiche), catalog
+  `CONSOLE_PERMISSION_KEYS` served by `GET /permissions-admin/keys`, one category per
+  company's Employés, shown in Utilisateurs › Permissions › « Console Administration »
+  (the console no longer passes `ecransSeulement`). Migration `0121_console_onglets_rh`
+  gave them to every holder of `screen_console_rh`; someone given RH later gets the tabs
+  ticked one by one. A tab opens with Employés of its company AND its key; the Entretiens
+  tab also needs RH › Entretiens (`ouvreOnglet`). A security boundary too
+  (`lib/rh-acces.ts`): `/employes/:id/evenements*` = Suivi, `/arrets*` = Arrêts,
+  `/entretiens*` = Entretiens answer 404 without it (`ongletDuChemin`); the documents are
+  decided per document (`documentVisible`: a contract by Contrat, anything else by
+  Documents, an arrêt's avis by Documents OR Arrêts), the list filtered, a write refused
+  by the tab it is loaded from (`ongletDepot`). `/rh/acces` returns
+  `ecrans.<société>.onglets`; `RhEmployes` filters both tab rows and falls back on the
+  first tab open.
 - **Utilisateurs, one screen for every app** (Vincent 2026-12-09, `/utilisateurs`, no
   entity): `SettingsUtilisateurs` with `droitsParApp`, the list holding every account once,
   Écrans and Permissions showing one of the person's apps (sub-tabs), the console's own

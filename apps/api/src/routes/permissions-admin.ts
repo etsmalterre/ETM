@@ -2,12 +2,13 @@
 // entity and which of its sections a member of the console may open
 // (lib/console-droits.ts), managed from the console's Utilisateurs › Écrans,
 // sub-tab « Console Administration ». Same shape as routes/permissions-expe.ts,
-// over the console's store. No action key of its own: a write inside a section
-// keeps its company's (`/keys` answers an empty catalog).
+// over the console's store. A write inside a section keeps its company's action
+// key; the console's own permissions are the tabs of RH › Employés (2026-12-10),
+// shown in Utilisateurs › Permissions, sub-tab « Console Administration ».
 //
 // Endpoints (mounted at /api/permissions-admin):
 //   GET  /me         — current user's granted console keys + admin flags
-//   GET  /keys       — [] (no action key)
+//   GET  /keys       — the console permissions (the tabs of RH › Employés)
 //   GET  /screens    — the console's entities and their sections
 //   GET  /users      — admin only, all users + their console grants
 //   PUT  /users/:id  — admin only, replace a user's console grants
@@ -18,6 +19,7 @@ import { query, fixEncoding } from '../lib/hfsql-auto.js'
 import { requireAdmin, isEffectiveAdmin } from '../lib/auth.js'
 import {
   CONSOLE_SCREEN_MENUS,
+  CONSOLE_PERMISSION_KEYS,
   getAllConsolePermissions,
   getConsolePermissions,
   isConsoleKey,
@@ -60,8 +62,10 @@ permissionsAdminRouter.get('/screens', (_req: Request, res: Response) => {
 })
 
 // ── GET /api/permissions-admin/keys ─────────────────────
+// The console's own permissions (lib/console-droits.ts): the tabs of RH ›
+// Employés, per company.
 permissionsAdminRouter.get('/keys', (_req: Request, res: Response) => {
-  res.json([])
+  res.json(CONSOLE_PERMISSION_KEYS)
 })
 
 // ── GET /api/permissions-admin/users ────────────────────

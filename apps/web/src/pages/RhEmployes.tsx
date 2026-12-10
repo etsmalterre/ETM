@@ -81,7 +81,9 @@ import {
   joursAvantAnniversaire,
   MAX_TELEPHONE,
   nomComplet,
+  ongletAffiche,
   ongletDemande,
+  ongletOuvert,
   photoUrl,
   todayIso,
   type BonnetierRh,
@@ -640,10 +642,16 @@ function DetailMain({ employe, employeId, isLoading, hasSelection, saveError, is
   // Back to « Suivi » on every other employee (§ 39.3); a link's tab applies
   // to the fiche it opens.
   const [tab, setTab] = useMasterTab<OngletFiche>('suivi', employeId, ongletInitial)
-  // The Entretiens tab follows RH › Entretiens of the fiche's company (Vincent
-  // 2026-12-09): someone given the employees alone does not see it.
+  // The tabs the console's rights open for the fiche's company (2026-12-10):
+  // each can be hidden, and Entretiens also follows RH › Entretiens (Vincent
+  // 2026-12-09). A hidden tab, the default « Suivi » or a link's, falls back on
+  // the first one open.
   const { data: acces } = useRhAcces()
-  const avecEntretiens = !employe || acces?.ecrans?.[employe.societe].entretiens !== false
+  const ecrans = employe ? acces?.ecrans?.[employe.societe] : undefined
+  const ouvert = (o: OngletFiche) =>
+    ongletOuvert(ecrans?.onglets, o) && (o !== 'entretiens' || ecrans?.entretiens !== false)
+  const onglets = MAIN_TABS.filter((t) => ouvert(t.key))
+  const affiche = ongletAffiche(tab, MAIN_TABS.map((t) => t.key), ouvert)
 
   if (!hasSelection) {
     return (
@@ -667,14 +675,18 @@ function DetailMain({ employe, employeId, isLoading, hasSelection, saveError, is
           <AlertCircle className="h-4 w-4 flex-shrink-0" />{saveError}
         </div>
       )}
-      <MasterTabs tabs={avecEntretiens ? MAIN_TABS : MAIN_TABS.filter((t) => t.key !== 'entretiens')} active={tab} onChange={setTab} />
-      {/* Usable while the fiche is edited too: an event, an arrêt and a signed
-          interview are saved on their own, never with the fiche. */}
-      <MasterTabBody>
-        {tab === 'suivi' && <SuiviCard employeId={employe.id} />}
-        {tab === 'arrets' && <ArretsCard employeId={employe.id} isEditing={isEditing} />}
-        {tab === 'entretiens' && avecEntretiens && <EntretiensCard employeId={employe.id} nom={nomComplet(employe)} isEditing={isEditing} />}
-      </MasterTabBody>
+      {affiche && (
+        <>
+          <MasterTabs tabs={onglets} active={affiche} onChange={setTab} />
+          {/* Usable while the fiche is edited too: an event, an arrêt and a signed
+              interview are saved on their own, never with the fiche. */}
+          <MasterTabBody>
+            {affiche === 'suivi' && <SuiviCard employeId={employe.id} />}
+            {affiche === 'arrets' && <ArretsCard employeId={employe.id} isEditing={isEditing} />}
+            {affiche === 'entretiens' && <EntretiensCard employeId={employe.id} nom={nomComplet(employe)} isEditing={isEditing} />}
+          </MasterTabBody>
+        </>
+      )}
     </div>
   )
 }
@@ -703,6 +715,13 @@ function DetailSidebar({ employe, isLoading, isEditing, draft, onDraft, onPhotoC
   onTabChange: (tab: SidebarTab) => void
   autoFocusPrenom: boolean
 }) {
+  // Contrat and Documents can be hidden by the console's rights (2026-12-10);
+  // Identité is the fiche itself. A hidden tab shows Identité.
+  const { data: acces } = useRhAcces()
+  const onglets = employe ? acces?.ecrans?.[employe.societe].onglets : undefined
+  const ouvert = (t: SidebarTab) => t === 'identite' || ongletOuvert(onglets, t)
+  const affiche: SidebarTab = ouvert(activeTab) ? activeTab : 'identite'
+
   if (isLoading) {
     return (
       <div className="w-96 flex-shrink-0 bg-muted/30 rounded-xl border p-4 space-y-4">
@@ -719,7 +738,7 @@ function DetailSidebar({ employe, isLoading, isEditing, draft, onDraft, onPhotoC
   return (
     <div className="w-96 flex-shrink-0 rounded-xl border flex flex-col overflow-hidden bg-zinc-100/80">
       <div className="flex border-b p-1 gap-1 rounded-t-xl bg-zinc-200/50">
-        {SIDEBAR_TABS.map((tab) => {
+        {SIDEBAR_TABS.filter((t) => ouvert(t.key)).map((tab) => {
           const Icon = tab.icon
           return (
             <button
@@ -728,7 +747,7 @@ function DetailSidebar({ employe, isLoading, isEditing, draft, onDraft, onPhotoC
               onClick={() => onTabChange(tab.key)}
               className={cn(
                 'flex-1 flex items-center justify-center gap-1.5 px-2 py-2 text-sm font-medium rounded-md transition-colors',
-                activeTab === tab.key ? 'bg-accent text-accent-foreground shadow-sm' : 'text-muted-foreground hover:bg-accent/10',
+                affiche === tab.key ? 'bg-accent text-accent-foreground shadow-sm' : 'text-muted-foreground hover:bg-accent/10',
               )}
             >
               <Icon className="h-3.5 w-3.5" />{tab.label}
@@ -737,13 +756,13 @@ function DetailSidebar({ employe, isLoading, isEditing, draft, onDraft, onPhotoC
         })}
       </div>
       <div className="flex-1 overflow-y-auto p-3 space-y-2 scrollbar-transparent">
-        {activeTab === 'identite' && (
+        {affiche === 'identite' && (
           <IdentiteTab employe={employe} isEditing={isEditing} draft={draft} onDraft={onDraft} onPhotoChanged={onPhotoChanged} autoFocusPrenom={autoFocusPrenom} />
         )}
-        {activeTab === 'contrat' && (
+        {affiche === 'contrat' && (
           <ContratTab employe={employe} isEditing={isEditing} draft={draft} onDraft={onDraft} />
         )}
-        {activeTab === 'documents' && <DocumentsTab employeId={employe.id} isEditing={isEditing} />}
+        {affiche === 'documents' && <DocumentsTab employeId={employe.id} isEditing={isEditing} />}
       </div>
     </div>
   )
