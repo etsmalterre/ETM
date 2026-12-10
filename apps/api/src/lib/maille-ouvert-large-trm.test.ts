@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   DESCRIPTION_MAILLE_COULEE,
+  MAILLE_LONGUE_A_PARTIR_DE_CM,
   MAX_MAILLES_COULEES_PAR_PIECE,
   TAILLE_CM_MAILLE_COULEE,
+  compteDansLeRail,
   ecritureMaille,
   estMailleCoulee,
   guideMaille,
@@ -40,6 +42,24 @@ describe('guideMaille', () => {
     expect(MAX_MAILLES_COULEES_PAR_PIECE).toBe(1)
     expect(guideMaille(ouvert(MAX_MAILLES_COULEES_PAR_PIECE - 1))?.conduite).toBe('couler')
     expect(guideMaille(ouvert(MAX_MAILLES_COULEES_PAR_PIECE))?.conduite).toBe('couper')
+  })
+})
+
+describe('the rail is for long mailles only (LIVA #1455)', () => {
+  it('starts at the « Plus de 3m » bucket, and the guide says so', () => {
+    expect(MAILLE_LONGUE_A_PARTIR_DE_CM).toBe(300)
+    expect(guideMaille(ouvert(0))?.a_partir_de_cm).toBe(300)
+    expect(guideMaille(ouvert(1))?.a_partir_de_cm).toBe(300)
+  })
+
+  it('counts long mailles and the rail’s own rows, not the short ones', () => {
+    expect(compteDansLeRail({ taille_cm: 300, description: 'Maille Plus de 3m' })).toBe(true)
+    expect(compteDansLeRail({ taille_cm: 999, description: 'Maille Toute la pièce' })).toBe(true)
+    expect(compteDansLeRail(ecritureMaille('couler'))).toBe(true)
+    expect(compteDansLeRail(ecritureMaille('couper'))).toBe(true)
+    expect(compteDansLeRail({ taille_cm: 25, description: 'Maille Moins de 50 cm' })).toBe(false)
+    expect(compteDansLeRail({ taille_cm: 75, description: 'Maille 50 cm - 1m' })).toBe(false)
+    expect(compteDansLeRail({ taille_cm: 200, description: 'Maille 1m - 3m' })).toBe(false)
   })
 })
 

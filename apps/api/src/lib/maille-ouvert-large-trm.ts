@@ -15,6 +15,11 @@
 // not a per-OF instruction — it belongs in the platform, and the consigne stays
 // for what is particular to an OF (LIVA #1395).
 //
+// Only a LONG maille takes this rail (Vincent, 2026-12-10, LIVA #1455): one
+// that has already run into the roll — « Plus de 3m » or « Toute la pièce ».
+// A short one is declared with its length and repaired on the spot, as on any
+// OF; it neither takes the rail nor counts towards the second maille.
+//
 // This file is the ONE place the rule and its wording live. The phone renders
 // what it is handed (`contexte.maille`), the API re-decides on every write, and
 // the visitage poste asks `estMailleCoulee()` — nobody else spells the strings.
@@ -22,6 +27,11 @@
 /** How many mailles a piece opened at width may carry to its end. The legacy
  *  sentence's « Max 1 maille ». */
 export const MAX_MAILLES_COULEES_PAR_PIECE = 1
+
+/** The shortest maille that takes the rail: the « Plus de 3m » bucket
+ *  (`taille_cm` 300) and « Toute la pièce » (999). Below it the sheet asks a
+ *  length and writes an ordinary maille, to repair. */
+export const MAILLE_LONGUE_A_PARTIR_DE_CM = 300
 
 /** What the bonnetier must do with the maille they are declaring. */
 export type ConduiteMaille = 'couler' | 'couper'
@@ -49,6 +59,9 @@ export interface GuideMaille {
   /** True when the roll is cut: the piece ends here, so the phone goes on to
    *  the fin de pièce confirmation once the maille is recorded. */
   puis_fin_de_piece: boolean
+  /** The step applies only once the bonnetier has picked a size of at least
+   *  this many cm; a shorter one is declared with its length as always. */
+  a_partir_de_cm: number
 }
 
 export interface ContexteMaille {
@@ -57,8 +70,8 @@ export interface ContexteMaille {
   ouvertLarge: boolean
   /** A piece is on the machine (the last piece row is not closed). */
   pieceOuverte: boolean
-  /** Mailles already declared on that piece, whoever declared them and from
-   *  which terminal. */
+  /** LONG mailles already declared on that piece (`compteDansLeRail`),
+   *  whoever declared them and from which terminal. */
   mailles: number
 }
 
@@ -75,6 +88,7 @@ export function guideMaille(ctx: ContexteMaille): GuideMaille | null {
         "Laissez couler la maille jusqu'à la fin de la pièce : le rouleau sera ouvert dedans. Réparez avant de lancer la pièce suivante.",
       bouton: 'Laisser couler la maille',
       puis_fin_de_piece: false,
+      a_partir_de_cm: MAILLE_LONGUE_A_PARTIR_DE_CM,
     }
   }
   return {
@@ -84,6 +98,7 @@ export function guideMaille(ctx: ContexteMaille): GuideMaille | null {
       'Coupez le rouleau maintenant et marquez la maille dans laquelle ouvrir. Réparez avant de relancer.',
     bouton: 'Couper le rouleau',
     puis_fin_de_piece: true,
+    a_partir_de_cm: MAILLE_LONGUE_A_PARTIR_DE_CM,
   }
 }
 
@@ -116,4 +131,17 @@ const plie = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').tr
  *  poste labels it « Maille coulée » rather than « Maille ». */
 export function estMailleCoulee(description: string | null | undefined): boolean {
   return plie(description) === plie(DESCRIPTION_MAILLE_COULEE)
+}
+
+/** True for a defect row written by the « couper » step. */
+export function estMailleCoupee(description: string | null | undefined): boolean {
+  return plie(description) === plie(DESCRIPTION_MAILLE_COUPEE)
+}
+
+/** Whether a maille already on the piece counts towards « Max 1 maille »: a
+ *  long one, written by the rail (coulée, or coupée with no length) or by a
+ *  terminal with a « Plus de 3m » / « Toute la pièce » size. A short maille
+ *  was repaired on the spot and does not count. */
+export function compteDansLeRail(d: { taille_cm: number; description: string | null | undefined }): boolean {
+  return d.taille_cm >= MAILLE_LONGUE_A_PARTIR_DE_CM || estMailleCoulee(d.description) || estMailleCoupee(d.description)
 }

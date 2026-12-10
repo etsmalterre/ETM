@@ -42,7 +42,7 @@ import {
   selectDefauts,
   normaliseTypeDefaut,
 } from '../lib/production-trm.js'
-import { guideMaille, rappelFinDePiece, ecritureMaille, type ContexteMaille } from '../lib/maille-ouvert-large-trm.js'
+import { guideMaille, rappelFinDePiece, ecritureMaille, compteDansLeRail, type ContexteMaille } from '../lib/maille-ouvert-large-trm.js'
 import { pickVal } from '../lib/accented-keys.js'
 import { dureeMinimalePiece, productivitePiece, dureeMinutes } from '../lib/historique-atelier-trm.js'
 import { terminerOf } from '../lib/of-queue-trm.js'
@@ -1500,12 +1500,14 @@ async function derniereAnnulation(pieceId: number): Promise<DerniereAnnulation |
   return r ? { max_evenement: Number(r.max_evenement), max_defaut: Number(r.max_defaut) } : null
 }
 
-/** Mailles declared at the machine on one piece — every terminal's, the legacy
- *  Android ones included. Through selectDefauts (SELECT *, accent-safe) and
- *  counted in JS: `type_defaut` carries historical padding. */
+/** LONG mailles declared at the machine on one piece — every terminal's, the
+ *  legacy Android ones included. A short maille is repaired on the spot and
+ *  does not count towards the second one (LIVA #1455, `compteDansLeRail`).
+ *  Through selectDefauts (SELECT *, accent-safe) and counted in JS:
+ *  `type_defaut` carries historical padding. */
 async function countMailles(pieceId: number): Promise<number> {
   const rows = await selectDefauts(1, [pieceId])
-  return rows.filter((d) => normaliseTypeDefaut(d.type_defaut) === 'Maille').length
+  return rows.filter((d) => normaliseTypeDefaut(d.type_defaut) === 'Maille' && compteDansLeRail(d)).length
 }
 
 async function countNettoyages(pieceId: number): Promise<number> {
