@@ -5,7 +5,7 @@ import { agentsDe } from '../agents/catalog.js'
 // Each app's « Agents IA » menu lists only its own jobs (lib/agents/app-scope.ts).
 describe('automates per app', () => {
   it('the pointage report emails are TRM’s, the others are ETM’s', () => {
-    expect(automatesDe('trm').map((a) => a.slug).sort()).toEqual(['bilan-heures', 'rapport-pointage'])
+    expect(automatesDe('trm').map((a) => a.slug).sort()).toEqual(['bilan-heures', 'departs-atelier', 'rapport-pointage'])
     expect(automatesDe('etm').map((a) => a.slug)).toEqual(['videosurveillance', 'taches-rouges', 'charge-ops'])
   })
 
@@ -14,7 +14,7 @@ describe('automates per app', () => {
     expect(automatesDe('expe', 'automate')).toEqual([])
     expect(automatesDe('etm', 'tache').map((a) => a.slug)).toEqual(['videosurveillance', 'taches-rouges', 'charge-ops'])
     expect(automatesDe('trm', 'automate')).toEqual([])
-    expect(automatesDe('trm', 'tache').map((a) => a.slug).sort()).toEqual(['bilan-heures', 'rapport-pointage'])
+    expect(automatesDe('trm', 'tache').map((a) => a.slug).sort()).toEqual(['bilan-heures', 'departs-atelier', 'rapport-pointage'])
   })
 
   it('a slug of the other app is unknown to a mount, known to the engine', () => {

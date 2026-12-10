@@ -8,12 +8,14 @@
 // (apps/api/src/lib/rh-store.ts), never in HFSQL.
 //
 // RH is where a photo is loaded or changed (2026-12-05). A Tricotage Malterre
-// fiche names its bonnetier (Identité, edit mode, « Bonnetier »): its photo is
-// then the one of the atelier, the pointeuse and the TRS, and a fiche without
-// a photo takes the bonnetier's existing one when the two are linked (API
-// lib/rh-bonnetier.ts). Any fiche names its ERP account (« Compte », same
-// place, 2026-12-10): its photo is then the account's, in the header and in
-// Utilisateurs (API lib/rh-compte.ts).
+// fiche's Poste is its level in the workshop (2026-12-10, Vincent: « c'est la
+// fiche de poste »): Bonnetier novice, Bonnetier or Régleur makes its bonnetier
+// and its salarié of the pointeuse (made, or found by its name), « Autre » is
+// free text; its photo is then the one of the atelier, the pointeuse and the
+// TRS, and its departure takes it out of them (API lib/rh-atelier.ts). There
+// is no « Bonnetier » field any more. Any fiche names its ERP account
+// (« Compte », 2026-12-10): its photo is then the account's, in the header
+// and in Utilisateurs (API lib/rh-compte.ts).
 //
 // One screen for both companies (2026-12-03). The company comes from the
 // console: its entity selector, under the logo, and the route
@@ -87,8 +89,9 @@ import {
   ongletDemande,
   ongletOuvert,
   photoUrl,
+  POSTES_ATELIER,
+  posteAtelierDe,
   todayIso,
-  type BonnetierRh,
   type CompteRh,
   type Employe,
   type OngletFiche,
@@ -114,8 +117,6 @@ interface Draft {
   ville: string
   urgenceNom: string
   urgenceTelephone: string
-  /** The bonnetier this fiche is, 0 = none (Tricotage Malterre fiches only). */
-  idbonnetier: number
   /** The ERP account this fiche is, 0 = none. */
   idutilisateur: number
 }
@@ -136,7 +137,6 @@ function draftDe(e: Employe): Draft {
     ville: e.coordonnees?.ville ?? '',
     urgenceNom: e.coordonnees?.urgenceNom ?? '',
     urgenceTelephone: e.coordonnees?.urgenceTelephone ?? '',
-    idbonnetier: e.idbonnetier ?? 0,
     idutilisateur: e.idutilisateur ?? 0,
   }
 }
@@ -254,18 +254,15 @@ function RhEmployesScreen({ societe }: { societe: SocieteRh }) {
           ville: draft.ville.trim(),
           urgenceNom: draft.urgenceNom.trim(),
           urgenceTelephone: draft.urgenceTelephone.trim(),
-          // The bonnetier link is a Tricotage Malterre field: an ETS Malterre
-          // fiche does not send it, and the API leaves it as it is.
-          ...(detail?.societe === 'trm' ? { idbonnetier: draft.idbonnetier || null } : {}),
+          // No bonnetier: the API makes or finds it from the poste (lib/rh-atelier.ts).
           idutilisateur: draft.idutilisateur || null,
         }),
       })
     },
     // A fiche just linked may have taken its bonnetier's photo: the refetch
-    // of the fiche and of the list brings it, with who holds which bonnetier.
+    // of the fiche and of the list brings it.
     onSuccess: () => {
       invalidate()
-      queryClient.invalidateQueries({ queryKey: ['rh', 'bonnetiers'] })
       queryClient.invalidateQueries({ queryKey: ['rh', 'comptes'] })
       setIsEditing(false)
     },
@@ -277,7 +274,8 @@ function RhEmployesScreen({ societe }: { societe: SocieteRh }) {
         emailPerso: 'L’email perso n’est pas une adresse valide.',
         dateDepart: 'La date de départ ne peut pas précéder la date d’embauche.',
       }
-      // A refused bonnetier link comes with its own sentence (the fiche that holds him).
+      // A refusal of the API comes with its own sentence (the account another
+      // fiche holds, a workshop poste without a surname).
       setSaveError((champ && libelles[champ]) || err.body?.message || 'L’enregistrement a échoué.')
     },
   })
@@ -387,7 +385,7 @@ function RhEmployesScreen({ societe }: { societe: SocieteRh }) {
             employe={detail ?? null}
             isLoading={detailLoading && selectedId !== null}
             hasSelection={selectedId !== null}
-            saveError={saveError}
+            saveError={isEditing ? saveError : null}
             isEditing={isEditing}
             employeId={selectedId}
             ongletInitial={ongletInitial}
@@ -821,13 +819,14 @@ function IdentiteTab({ employe, isEditing, draft, onDraft, onPhotoChanged, autoF
                 <input className={inputClass} value={draft.nom} onChange={(e) => onDraft('nom', e.target.value)} />
               </Field>
             </div>
-            <Field label="Poste">
-              <input className={inputClass} value={draft.poste} onChange={(e) => onDraft('poste', e.target.value)} placeholder="Ex. Accueil et expéditions" />
-            </Field>
-            <CompteField employeId={employe.id} value={draft.idutilisateur} onChange={(id) => onDraft('idutilisateur', id)} />
-            {employe.societe === 'trm' && (
-              <BonnetierField employeId={employe.id} value={draft.idbonnetier} onChange={(id) => onDraft('idbonnetier', id)} />
+            {employe.societe === 'trm' ? (
+              <PosteAtelierField value={draft.poste} onChange={(v) => onDraft('poste', v)} />
+            ) : (
+              <Field label="Poste">
+                <input className={inputClass} value={draft.poste} onChange={(e) => onDraft('poste', e.target.value)} placeholder="Ex. Accueil et expéditions" />
+              </Field>
             )}
+            <CompteField employeId={employe.id} value={draft.idutilisateur} onChange={(id) => onDraft('idutilisateur', id)} />
             <Field label="Date de naissance">
               <input className={inputClass} type="date" value={draft.dateNaissance} onChange={(e) => onDraft('dateNaissance', e.target.value)} />
             </Field>
@@ -896,40 +895,45 @@ function CompteField({ employeId, value, onChange }: {
   )
 }
 
-/** Which bonnetier of the workshop this fiche is (Tricotage Malterre, edit
- *  mode). Offered: the bonnetiers no other fiche holds, those still in the
- *  workshop first. Mounted in edit mode only, so the list is read on demand. */
-function BonnetierField({ employeId, value, onChange }: {
-  employeId: number
-  value: number
-  onChange: (id: number) => void
-}) {
-  const { data: bonnetiers, isLoading } = useQuery<BonnetierRh[]>({
-    queryKey: ['rh', 'bonnetiers'],
-    queryFn: () => apiFetch('/rh/bonnetiers'),
-  })
-  const options = useMemo(
-    () => (bonnetiers ?? [])
-      .filter((b) => !b.fiche || b.fiche.id === employeId)
-      .map((b) => ({
-        id: b.id,
-        primary: [b.prenom, b.nom].filter(Boolean).join(' ') || `Bonnetier ${b.id}`,
-        secondary: b.archive ? 'archivé' : undefined,
-      })),
-    [bonnetiers, employeId],
-  )
+// The Poste of a Tricotage Malterre fiche: its level in the workshop, or
+// « Autre » with the text typed under it. Ids are local to the field.
+const AUTRE = POSTES_ATELIER.length + 1
+const OPTIONS_POSTE = [
+  ...POSTES_ATELIER.map((p, i) => ({ id: i + 1, primary: p })),
+  { id: AUTRE, primary: 'Autre' },
+]
+
+/** Bonnetier novice, Bonnetier or Régleur (the workshop follows), or « Autre ». */
+function PosteAtelierField({ value, onChange }: { value: string; onChange: (poste: string) => void }) {
+  const atelier = posteAtelierDe(value)
+  // « Autre » picked with nothing typed yet stays « Autre ».
+  const [autre, setAutre] = useState(() => !atelier && value.trim() !== '')
+  const choix = atelier ? POSTES_ATELIER.indexOf(atelier) + 1 : autre ? AUTRE : 0
   return (
-    <Field label="Bonnetier">
+    <Field label="Poste">
       <PopoverSelect
-        options={options}
-        value={value}
-        onChange={onChange}
-        emptyLabel="Aucun"
-        mutedSecondary
-        disabled={isLoading}
+        options={OPTIONS_POSTE}
+        value={choix}
+        onChange={(id) => {
+          if (id === AUTRE) {
+            setAutre(true)
+            if (atelier) onChange('')
+          } else {
+            setAutre(false)
+            onChange(id === 0 ? '' : POSTES_ATELIER[id - 1])
+          }
+        }}
+        emptyLabel="Non renseigné"
       />
+      {choix === AUTRE && (
+        <input className={inputClass} value={value} maxLength={200} onChange={(e) => onChange(e.target.value)} placeholder="Ex. Maintenance" autoFocus />
+      )}
       <p className="text-[11px] text-muted-foreground">
-        La photo de cette fiche est alors celle de l’atelier, de la pointeuse et du TRS.
+        {atelier
+          ? 'Son bonnetier et la pointeuse suivent la fiche : atelier, pointeuse, TRS et sa photo.'
+          : choix === AUTRE
+            ? 'Hors de l’atelier : son bonnetier est archivé, la pointeuse le garde.'
+            : 'Bonnetier novice, Bonnetier ou Régleur l’ajoute à l’atelier et à la pointeuse.'}
       </p>
     </Field>
   )

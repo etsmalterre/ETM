@@ -19,6 +19,7 @@ import * as rapportsPointage from './rapports-pointage/rapports-pointage.js'
 import * as tachesRouges from './taches-rouges/taches-rouges.js'
 import * as chargeOps from './charge-ops/charge-ops.js'
 import * as notifAFairePartir from './notif-a-faire-partir/notif-a-faire-partir.js'
+import * as departsAtelier from './departs-atelier/departs-atelier.js'
 import { deLApp, type AppIa } from '../agents/app-scope.js'
 import { abonnementRapport } from '../rapports-pointage-envoi.js'
 import type { AbonnementAutomate } from './abonnement.js'
@@ -158,6 +159,36 @@ export const AUTOMATES: readonly AutomateDef[] = [
     executer: rapportsPointage.executeur('notif_bilan_heures'),
     abonnement: abonnementRapport('notif_bilan_heures'),
     etatInitial: rapportsPointage.etatInitial('notif_bilan_heures'),
+  },
+  {
+    slug: departsAtelier.SLUG,
+    nature: 'tache',
+    // TRM's workshop: piloted from Tricotage Malterre in the console.
+    app: 'trm',
+    nom: 'Départs de l’atelier',
+    description:
+      'Chaque matin, sort de l’atelier les personnes dont la date de départ, saisie à l’avance sur leur fiche RH, est arrivée : leur bonnetier est archivé (téléphones, TRS, Planning, Bilan) et leur salarié est retiré de la pointeuse. Une date déjà passée au moment où elle est saisie s’applique tout de suite, sans attendre cette tâche.',
+    version: departsAtelier.VERSION,
+    versions: departsAtelier.VERSIONS,
+    declenchement: { type: 'quotidien', heure: 5, jours: [1, 2, 3, 4, 5, 6, 7] },
+    declencheur: 'Tous les jours à 5 h (heure de Paris). Si l’API était arrêtée à 5 h, elle passe dès son retour le même jour.',
+    lit: [
+      'Les fiches RH de Tricotage Malterre dont la date de départ est arrivée et qui sont liées à un bonnetier.',
+      'Les bonnetiers de l’atelier et les salariés de la pointeuse, pour savoir lesquels sont encore actifs.',
+    ],
+    ecritures: [
+      'Archive le bonnetier (avec sa date de sortie) et marque son salarié comme supprimé dans la pointeuse. Rien n’est effacé : la Prime, le Visitage et les pointages gardent leur historique.',
+      'Une ligne dans le journal RH par personne sortie.',
+    ],
+    abstention: 'Personne dont la date de départ est arrivée et qui soit encore actif dans l’atelier : rien n’est écrit. Une fiche sans bonnetier n’est jamais touchée.',
+    modes: {
+      off: 'N’applique rien : une personne partie reste dans l’atelier jusqu’à ce que sa fiche soit enregistrée.',
+      essai: 'Compte les départs à appliquer, n’écrit rien.',
+      actif: 'Applique les départs arrivés.',
+    },
+    executer: departsAtelier.executer,
+    // Writes the workshop: live in production from the deploy; never on a dev or worktree API.
+    etatInitial: () => ({ mode: process.env.NODE_ENV === 'production' ? 'actif' : 'essai' }),
   },
   {
     slug: tachesRouges.SLUG,

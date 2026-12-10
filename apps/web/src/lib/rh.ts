@@ -62,14 +62,17 @@ export interface CoordonneesEmploye {
 }
 export const MAX_TELEPHONE = 30
 
-/** A bonnetier a fiche can be linked to (GET /rh/bonnetiers), with the fiche
- *  that already holds it: one fiche per bonnetier. */
-export interface BonnetierRh {
-  id: number
-  prenom: string
-  nom: string
-  archive: boolean
-  fiche: { id: number; nom: string } | null
+/** The postes of the workshop of Tricotage Malterre (2026-12-10, API
+ *  lib/rh-atelier.ts): one of them on a fiche makes its bonnetier and its
+ *  salarié of the pointeuse; any other text is « Autre ». The API reads the
+ *  same labels, accents and case ignored. */
+export const POSTES_ATELIER = ['Bonnetier novice', 'Bonnetier', 'Régleur'] as const
+
+const plier = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase()
+
+/** The workshop poste a free text names, or null. */
+export function posteAtelierDe(poste: string): (typeof POSTES_ATELIER)[number] | null {
+  return POSTES_ATELIER.find((p) => plier(p) === plier(poste)) ?? null
 }
 
 /** A person account a fiche can be linked to (GET /rh/comptes), with the

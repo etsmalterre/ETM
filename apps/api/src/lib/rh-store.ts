@@ -551,6 +551,13 @@ export async function modifierEmploye(id: number, c: ChampsEmploye, par: string)
   return r.count > 0
 }
 
+/** Write the poste alone (the one-shot scripts/rh-postes-atelier.ts). */
+export async function ecrirePoste(id: number, poste: string, par: string): Promise<boolean> {
+  const s = await conn()
+  const r = await s`UPDATE employe SET poste = ${poste}, modifie_le = now(), modifie_par = ${par} WHERE id = ${id}`
+  return r.count > 0
+}
+
 /** Write the departure date alone (« Archiver » / « Désarchiver »); null clears it. */
 export async function ecrireDepart(id: number, dateDepart: string | null, par: string): Promise<boolean> {
   const s = await conn()

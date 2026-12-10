@@ -103,6 +103,8 @@ import {
   estCompteDejaPris,
   type SocieteRh,
   estLienDejaPris,
+  ecrireLienBonnetier,
+  type Employe,
 } from '../lib/rh-store.js'
 import { oublierLiensPhoto, photoDeFiche } from '../lib/bonnetier-photo.js'
 import { apresLien, listerBonnetiersRh, refusApresConflit, refusLien } from '../lib/rh-bonnetier-lien.js'
@@ -110,7 +112,9 @@ import { messageRefusLien, type RefusLien } from '../lib/rh-bonnetier.js'
 import { listerComptesRh, refusCompte, refusCompteApresConflit } from '../lib/rh-compte-lien.js'
 import { messageRefusCompte, type RefusCompte } from '../lib/rh-compte.js'
 import { TYPES_EVENEMENT, verifierChaine } from '../lib/rh-suivi.js'
-import { MESSAGE_DEPART_AVANT_EMBAUCHE, aujourdhuiParis, refusDepart } from '../lib/rh-depart.js'
+import { MESSAGE_DEPART_AVANT_EMBAUCHE, aujourdhuiParis, estArchive, refusDepart } from '../lib/rh-depart.js'
+import { saveTouchesAtelier } from '../lib/rh-atelier.js'
+import { NomRequisAtelier, appliquerAtelier, bonnetiersTenus, type FicheAAppliquer, type ResultatAtelier } from '../lib/rh-atelier-ecritures.js'
 import {
   MAX_DOCUMENT_BYTES,
   MAX_LIBELLE,
@@ -286,6 +290,20 @@ function refuserDepart(res: Response): void {
   })
 }
 
+/** What decides a fiche's workshop, with the departure date it would have. */
+function ficheAtelier(e: Employe, dateDepart: string | null): FicheAAppliquer {
+  return {
+    societe: e.societe,
+    poste: e.poste,
+    archive: estArchive(dateDepart, aujourdhuiParis()),
+    idbonnetier: e.idbonnetier,
+    prenom: e.prenom,
+    nom: e.nom,
+    dateEmbauche: e.dateEmbauche,
+    dateDepart,
+  }
+}
+
 /** 409 when another fiche holds the account, 400 when it does not exist. */
 function refuserCompte(res: Response, refus: RefusCompte): void {
   res.status(refus.code === 'compte_deja_lie' ? 409 : 400).json({ error: refus.code, message: messageRefusCompte(refus) })
@@ -326,6 +344,34 @@ rhRouter.put('/employes/:id', h(async (req, res) => {
       return
     }
   }
+  // The workshop (lib/rh-atelier.ts): a Tricotage Malterre fiche whose poste
+  // or departure moves makes its bonnetier and its salarié of the pointeuse
+  // follow, BEFORE the fiche is written: a refusal (no surname to make a
+  // bonnetier of) leaves everything as it was, and the bonnetier made or
+  // taken over is the link the fiche saves below.
+  const avant = ficheAtelier(actuel, actuel.dateDepart)
+  const apres: FicheAAppliquer = {
+    ...ficheAtelier(actuel, depart),
+    prenom: parsed.data.prenom,
+    nom: parsed.data.nom,
+    poste: parsed.data.poste,
+    societe: parsed.data.societe ?? actuel.societe,
+    dateEmbauche: parsed.data.dateEmbauche,
+    idbonnetier: lien !== undefined ? lien : actuel.idbonnetier,
+  }
+  let atelier: ResultatAtelier | null = null
+  if (saveTouchesAtelier(avant, apres)) {
+    try {
+      atelier = await appliquerAtelier(apres, await bonnetiersTenus(id))
+    } catch (err) {
+      if (err instanceof NomRequisAtelier) {
+        res.status(400).json({ error: 'nom_requis_atelier', message: err.message, issues: [{ path: ['nom'], message: err.message }] })
+        return
+      }
+      throw err
+    }
+  }
+  const lienFinal = atelier && atelier.idbonnetier !== apres.idbonnetier ? atelier.idbonnetier : lien
   // The same for the ERP account.
   const compte = parsed.data.idutilisateur
   const compteChange = compte !== undefined && compte !== actuel.idutilisateur
@@ -337,14 +383,14 @@ rhRouter.put('/employes/:id', h(async (req, res) => {
     }
   }
   try {
-    if (!(await modifierEmploye(id, parsed.data, req.personneRh!.cle))) {
+    if (!(await modifierEmploye(id, { ...parsed.data, idbonnetier: lienFinal }, req.personneRh!.cle))) {
       res.status(404).json({ error: 'Not found' })
       return
     }
   } catch (err) {
     // Two saves at once took the same bonnetier or account: the unique index kept one.
-    if (lienChange && lien !== null && estLienDejaPris(err)) {
-      refuserLien(res, await refusApresConflit(id, lien))
+    if (lienFinal && lienFinal !== actuel.idbonnetier && estLienDejaPris(err)) {
+      refuserLien(res, await refusApresConflit(id, lienFinal))
       return
     }
     if (compteChange && compte !== null && estCompteDejaPris(err)) {
@@ -354,15 +400,18 @@ rhRouter.put('/employes/:id', h(async (req, res) => {
     throw err
   }
   await journaliser(req.personneRh!.cle, 'modification_employe', String(id))
+  if (atelier && atelier.changements.length > 0) {
+    await journaliser(req.personneRh!.cle, 'atelier', `${id}:${atelier.changements.join(',')}`)
+  }
   if (compteChange) {
     // The header and Utilisateurs now show this fiche's photo (or the stored one).
     oublierLiensPhoto()
     await journaliser(req.personneRh!.cle, 'lien_compte', `${id}:${compte ?? 'efface'}`)
   }
-  if (lienChange) {
+  if (lienFinal !== undefined && lienFinal !== actuel.idbonnetier) {
     // A fiche without a photo adopts its bonnetier's: the answer below carries it.
-    const adoptee = await apresLien(id, lien, req.personneRh!.cle)
-    await journaliser(req.personneRh!.cle, 'lien_bonnetier', `${id}:${lien ?? 'efface'}${adoptee ? ':photo_adoptee' : ''}`)
+    const adoptee = await apresLien(id, lienFinal, req.personneRh!.cle)
+    await journaliser(req.personneRh!.cle, 'lien_bonnetier', `${id}:${lienFinal ?? 'efface'}${adoptee ? ':photo_adoptee' : ''}`)
   }
   res.json(await lireEmploye(id))
 }))
@@ -400,8 +449,23 @@ rhRouter.put('/employes/:id/depart', h(async (req, res) => {
     refuserDepart(res)
     return
   }
+  // The workshop follows a departure reached or undone (lib/rh-atelier.ts);
+  // a date to come is applied by the tâche « Départs de l'atelier » that day.
+  const avantDepart = ficheAtelier(employe, employe.dateDepart)
+  const apresDepart = ficheAtelier(employe, parsed.data.dateDepart)
+  const atelier = saveTouchesAtelier(avantDepart, apresDepart)
+    ? await appliquerAtelier(apresDepart, await bonnetiersTenus(id))
+    : null
   await ecrireDepart(id, parsed.data.dateDepart, req.personneRh!.cle)
+  if (atelier && atelier.idbonnetier !== employe.idbonnetier) {
+    // Back in the workshop under a bonnetier of his name: the fiche takes it.
+    await ecrireLienBonnetier(id, atelier.idbonnetier, req.personneRh!.cle)
+    await apresLien(id, atelier.idbonnetier, req.personneRh!.cle)
+  }
   await journaliser(req.personneRh!.cle, 'depart_employe', `${id}:${parsed.data.dateDepart ?? 'efface'}`)
+  if (atelier && atelier.changements.length > 0) {
+    await journaliser(req.personneRh!.cle, 'atelier', `${id}:${atelier.changements.join(',')}`)
+  }
   res.json(await lireEmploye(id))
 }))
 
