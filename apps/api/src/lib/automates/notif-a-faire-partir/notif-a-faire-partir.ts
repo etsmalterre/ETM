@@ -98,7 +98,7 @@ export function regrouper(nouveaux: readonly DocNotifie[], dejaDuJour: readonly 
   return [...groupes.values()]
 }
 
-const LIBELLE: Record<TypeDoc, string> = { avis: 'Avis', avis_divers: 'Avis divers', bon_transfert: 'Bon' }
+const LIBELLE: Record<TypeDoc, string> = { avis: 'Avis', avis_divers: 'Avis divers', bon_transfert: 'Bon', echantillons: 'Échantillons' }
 
 /** What one group's notification says. */
 export function messageDe(g: Groupe): MessagePush {
@@ -106,11 +106,12 @@ export function messageDe(g: Groupe): MessagePush {
   const pour = g.destinataire ? ` pour ${g.destinataire}` : ''
   let titre: string
   if (g.famille === 'transferts') titre = n === 1 ? `Nouveau bon${pour}` : `${n} nouveaux bons${pour}`
+  else if (g.docs.every((d) => d.type === 'echantillons')) titre = `Échantillons à envoyer${pour}`
   else if (n === 1) titre = g.docs[0].type === 'avis_divers' ? `Nouvel avis divers${pour}` : `Nouvel avis${pour}`
   else titre = `${n} nouveaux avis${pour}`
 
   const parType: string[] = []
-  for (const type of ['avis', 'avis_divers', 'bon_transfert'] as const) {
+  for (const type of ['avis', 'avis_divers', 'bon_transfert', 'echantillons'] as const) {
     const ids = g.docs.filter((d) => d.type === type).map((d) => d.id)
     if (ids.length) parType.push(`${LIBELLE[type]} N° ${ids.join(', ')}`)
   }

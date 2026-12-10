@@ -39,6 +39,11 @@ async function ensureCanEdit(req: Request, res: Response): Promise<boolean> {
 //   • Writes name the accented columns only on Windows; on Linux those three
 //     fields are skipped (same limitation stock.ts ships for `terminé`).
 import { IS_WINDOWS, canNameAccented } from '../lib/sst-shared.js'
+import { mpsPg } from '../lib/mps-pg.js'
+import { nomUtilisateur } from '../lib/stock-fini-mesures.js'
+import {
+  RefusEchantillons, creerEchantillons, lireSaisieEchantillons, listerEchantillons, modifierEchantillons, prospectDe, supprimerEchantillons,
+} from '../lib/expe-echantillons.js'
 
 // ── Helpers ──────────────────────────────────────────────
 
@@ -684,10 +689,91 @@ prospectsRouter.delete('/:id', async (req: Request, res: Response) => {
     if (!(await ensureCanEdit(req, res))) return
     const id = parseInt(req.params.id, 10)
     if (isNaN(id)) { res.status(400).json({ error: 'Invalid ID' }); return }
+    // Its samples go with it, unless a transport of Expe carries some.
+    const [porte] = await mpsPg()<{ idenvoi: number }[]>`
+      SELECT ed.idenvoi FROM prospect_echantillons pe
+        JOIN envoi_document ed ON ed.type_doc = 'echantillons' AND ed.iddocument = pe.id
+       WHERE pe.idprospect = ${id} LIMIT 1`
+    if (porte) {
+      res.status(409).json({ error: 'echantillons_en_transport', message: `Des échantillons de cette demande sont dans le transport N° ${porte.idenvoi} d’Expe : elle ne peut pas être supprimée.` })
+      return
+    }
+    await mpsPg()`DELETE FROM prospect_echantillons WHERE idprospect = ${id}`
     await query(`DELETE FROM prospect WHERE IDprospect = ${id}`)
     res.json({ ok: true })
   } catch (err) {
     console.error('Error deleting prospect:', err)
     res.status(500).json({ error: 'Internal server error' })
+  }
+})
+
+// ── Samples sent to the prospect (lib/expe-echantillons.ts) ──
+// Made here by whoever has the prospect (Laetitia, Isa), shipped from Expe ›
+// « À faire partir ». Same key as every write of the screen.
+
+function repondreEchantillons(res: Response, err: unknown, quoi: string): void {
+  if (err instanceof RefusEchantillons) { res.status(err.statut).json({ error: 'refus', message: err.message }); return }
+  console.error(`Error ${quoi}:`, err)
+  res.status(500).json({ error: 'Internal server error' })
+}
+
+const auteurDe = async (req: Request) => ({ id: req.userId as number, nom: await nomUtilisateur(req.userId as number) })
+
+prospectsRouter.get('/:id/echantillons', async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params.id, 10)
+    if (isNaN(id)) { res.status(400).json({ error: 'Invalid ID' }); return }
+    res.json({ envois: await listerEchantillons(id) })
+  } catch (err) {
+    repondreEchantillons(res, err, 'listing prospect samples')
+  }
+})
+
+prospectsRouter.post('/:id/echantillons', async (req: Request, res: Response) => {
+  try {
+    if (!(await ensureCanEdit(req, res))) return
+    const id = parseInt(req.params.id, 10)
+    const s = lireSaisieEchantillons(req.body)
+    if (isNaN(id) || !s) { res.status(400).json({ error: 'validation', message: 'Choisissez au moins une référence, ou indiquez ce qui est à joindre.' }); return }
+    res.status(201).json(await creerEchantillons(id, s, await auteurDe(req)))
+  } catch (err) {
+    repondreEchantillons(res, err, 'creating prospect samples')
+  }
+})
+
+/** The sending, checked to belong to the prospect of the URL. */
+async function envoiDuProspect(req: Request, res: Response): Promise<number | null> {
+  const id = parseInt(req.params.id, 10)
+  const eid = parseInt(req.params.eid, 10)
+  if (isNaN(id) || isNaN(eid) || (await prospectDe(eid)) !== id) {
+    res.status(404).json({ error: 'not_found', message: 'Cet envoi d’échantillons n’existe plus.' })
+    return null
+  }
+  return eid
+}
+
+prospectsRouter.put('/:id/echantillons/:eid', async (req: Request, res: Response) => {
+  try {
+    if (!(await ensureCanEdit(req, res))) return
+    const eid = await envoiDuProspect(req, res)
+    if (eid === null) return
+    const s = lireSaisieEchantillons(req.body)
+    if (!s) { res.status(400).json({ error: 'validation', message: 'Choisissez au moins une référence, ou indiquez ce qui est à joindre.' }); return }
+    await modifierEchantillons(eid, s, await auteurDe(req))
+    res.json({ ok: true })
+  } catch (err) {
+    repondreEchantillons(res, err, 'updating prospect samples')
+  }
+})
+
+prospectsRouter.delete('/:id/echantillons/:eid', async (req: Request, res: Response) => {
+  try {
+    if (!(await ensureCanEdit(req, res))) return
+    const eid = await envoiDuProspect(req, res)
+    if (eid === null) return
+    await supprimerEchantillons(eid)
+    res.json({ ok: true })
+  } catch (err) {
+    repondreEchantillons(res, err, 'deleting prospect samples')
   }
 })

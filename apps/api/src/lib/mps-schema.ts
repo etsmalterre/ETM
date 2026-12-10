@@ -3266,6 +3266,65 @@ WHERE a_jeter_depuis IS NOT NULL;
 ALTER TABLE envoi ADD COLUMN commentaire text NOT NULL DEFAULT '';
 `,
   },
+  {
+    // Samples to a prospect and free parcels (Vincent 2026-12-10, from
+    // Laetitia's paper table of « expéditions diverses »):
+    //   - prospect_echantillons: one sending of samples to a prospect, made in
+    //     ETM › Prospects › Demandes by Laetitia (or Isa, who has them on the
+    //     phone). Its lines are finished references (ref_fini), with a coloris
+    //     and a free precision (« Que B », « si possible en blanc »);
+    //     `a_joindre` holds what is no reference (cols, bande, fiche tarif).
+    //     A prospect may receive several (a parcel back, a second range). It
+    //     is a document Expe carries (envoi_document 'echantillons'), offered
+    //     in « À faire partir »; its carrier is written here, as on an avis.
+    //   - envoi_colis: a transport carrying no ETM document (a parcel for
+    //     anyone else: a study's types until they are structured, a personal
+    //     errand). What the documents give elsewhere is typed on it: where it
+    //     leaves from, who receives it, the address, what it holds, the carrier.
+    name: '0118_expe_echantillons_colis',
+    sql: `
+CREATE TABLE prospect_echantillons (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idprospect bigint NOT NULL,
+  a_joindre text NOT NULL DEFAULT '',
+  idtransporteur bigint NOT NULL DEFAULT 0,
+  cree_le timestamptz NOT NULL DEFAULT now(),
+  cree_par_id bigint NOT NULL DEFAULT 0,
+  cree_par text,
+  modifie_le timestamptz NOT NULL DEFAULT now(),
+  modifie_par_id bigint NOT NULL DEFAULT 0,
+  modifie_par text
+);
+CREATE INDEX prospect_echantillons_prospect ON prospect_echantillons (idprospect);
+CREATE TABLE prospect_echantillons_ligne (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idechantillons bigint NOT NULL REFERENCES prospect_echantillons (id) ON DELETE CASCADE,
+  ordre integer NOT NULL DEFAULT 0,
+  idref_fini bigint NOT NULL,
+  idref_fini_colori bigint NOT NULL DEFAULT 0,
+  precision text NOT NULL DEFAULT ''
+);
+CREATE INDEX prospect_echantillons_ligne_envoi ON prospect_echantillons_ligne (idechantillons);
+ALTER TABLE envoi_document DROP CONSTRAINT envoi_document_type_doc_check;
+ALTER TABLE envoi_document ADD CONSTRAINT envoi_document_type_doc_check
+  CHECK (type_doc IN ('avis', 'avis_divers', 'bon_transfert', 'echantillons'));
+CREATE TABLE envoi_colis (
+  idenvoi bigint PRIMARY KEY REFERENCES envoi (id) ON DELETE CASCADE,
+  idlieu bigint NOT NULL DEFAULT 0,
+  destinataire text NOT NULL,
+  adresse1 text NOT NULL DEFAULT '',
+  adresse2 text NOT NULL DEFAULT '',
+  cp text NOT NULL DEFAULT '',
+  ville text NOT NULL DEFAULT '',
+  pays text NOT NULL DEFAULT 'France',
+  contenu text NOT NULL DEFAULT '',
+  idtransporteur bigint NOT NULL DEFAULT 0
+);
+${grantApi('SELECT, INSERT, UPDATE, DELETE', 'prospect_echantillons, prospect_echantillons_ligne')}
+${grantApi('USAGE, SELECT', 'SEQUENCE prospect_echantillons_id_seq, prospect_echantillons_ligne_id_seq')}
+${grantApi('SELECT, INSERT, UPDATE', 'envoi_colis')}
+`,
+  },
 ]
 
 export interface MigrationStatus {

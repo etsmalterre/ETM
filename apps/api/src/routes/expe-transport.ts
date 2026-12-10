@@ -48,9 +48,11 @@ import { lireJours } from '../lib/expe-departs.js'
 import {
   RefusTransport, STATUT_REFUS, TAILLE_MAX_FICHIER, ajouterFichier, annulerFait, blocage, lireDocuments, aujourdHuiParis, changerStatut, creerTransport, declarerFait, libellePrix,
   defaireTransport, derniereDemande, enregistrerMail, lireCreation, lireFait, lireFichier, lireModifTransport, lireStatut, lireTransport, listerAFairePartir,
-  listerFichiers, listerTransports, modifierTransport, supprimerFichier,
+  listerFichiers, listerTransports, modifierColisTransport, modifierTransport, supprimerFichier,
   type DocumentTransporte, type Transport,
 } from '../lib/expe-transport.js'
+import { creerColis, lireSaisieColis } from '../lib/expe-colis.js'
+import { detailEchantillons } from '../lib/expe-echantillons.js'
 import { ajouterJoursOuvres } from '../lib/jours-ouvres.js'
 import { destinatairesDemande, lireFiche } from '../lib/expe-transporteurs.js'
 import { nouveauMessageId, sendMailDansFil } from '../lib/gmail.js'
@@ -86,10 +88,11 @@ export function prochainJourOuvre(ymd: string): string {
 
 /** « 84 rouleaux · 2 cartons ». */
 export function libelleContenu(t: Pick<Transport, 'nb_rouleaux' | 'nb_cartons'>): string {
+  // Samples and free parcels count no roll nor carton: one parcel.
   return [
     t.nb_rouleaux > 0 ? pluriel(t.nb_rouleaux, 'rouleau', 'x') : '',
     t.nb_cartons > 0 ? pluriel(t.nb_cartons, 'carton') : '',
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join(' · ') || 'un colis'
 }
 
 /** « Avis N°12500, N°12501 · Bordereaux de livraison N°4515 »: the documents
@@ -98,9 +101,11 @@ export function libelleDocuments(docs: readonly Pick<DocumentTransporte, 'type' 
   const numeros = (types: string[]) => docs.filter((d) => types.includes(d.type)).map((d) => `N°${d.id}`)
   const avis = numeros(['avis', 'avis_divers'])
   const bons = numeros(['bon_transfert'])
+  const echantillons = numeros(['echantillons'])
   return [
     avis.length ? `${avis.length > 1 ? 'Avis d’expédition' : 'Avis d’expédition'} ${avis.join(', ')}` : '',
     bons.length ? `${bons.length > 1 ? 'Bordereaux de livraison' : 'Bordereau de livraison'} ${bons.join(', ')}` : '',
+    echantillons.length ? `Échantillons ${echantillons.join(', ')}` : '',
   ].filter(Boolean).join(' · ')
 }
 
@@ -179,6 +184,49 @@ expeTransportRouter.post('/envois', async (req: Request, res: Response) => {
     res.status(201).json(await creerTransport(docs, await auteur(req)))
   } catch (err) {
     repondreErreur(res, err, 'creating Expe transport')
+  }
+})
+
+// A free parcel (lib/expe-colis.ts): made in « Transports » › « Nouveau colis ».
+expeTransportRouter.post('/colis', async (req: Request, res: Response) => {
+  try {
+    if (!(await peutModifier(req, res))) return
+    const s = lireSaisieColis(req.body)
+    if (!s) { res.status(400).json({ error: 'validation', message: 'Indiquez le destinataire, la rue, le code postal et la ville.' }); return }
+    const par = await auteur(req)
+    const cree = await creerColis(s, par)
+    if (!cree) { res.status(400).json({ error: 'validation', message: 'Ce lieu de départ n’existe plus.' }); return }
+    // The carrier and the tracking go through the one writer of a transport.
+    const modif = lireModifTransport({ idtransporteur: req.body?.idtransporteur, numero_suivi: req.body?.numero_suivi })
+    if (modif) await modifierTransport(cree.idenvoi, modif, par)
+    res.status(201).json(cree)
+  } catch (err) {
+    repondreErreur(res, err, 'creating Expe parcel')
+  }
+})
+
+expeTransportRouter.put('/colis/:id', async (req: Request, res: Response) => {
+  try {
+    if (!(await peutModifier(req, res))) return
+    const id = idDe(req.params.id)
+    const s = lireSaisieColis(req.body)
+    if (!id || !s) { res.status(400).json({ error: 'validation', message: 'Indiquez le destinataire, la rue, le code postal et la ville.' }); return }
+    await modifierColisTransport(id, s, await auteur(req))
+    res.json({ ok: true })
+  } catch (err) {
+    repondreErreur(res, err, 'updating Expe parcel')
+  }
+})
+
+// The eye on samples (« À faire partir », a transport): what to put in the parcel.
+expeTransportRouter.get('/echantillons/:id', async (req: Request, res: Response) => {
+  try {
+    const id = idDe(req.params.id)
+    const d = id ? await detailEchantillons(id) : null
+    if (!d) { res.status(404).json({ error: 'document_introuvable', message: 'Cet envoi d’échantillons n’existe plus.' }); return }
+    res.json(d)
+  } catch (err) {
+    repondreErreur(res, err, 'reading Expe samples')
   }
 })
 
@@ -383,6 +431,8 @@ async function pdfDocument(d: Pick<DocumentTransporte, 'type' | 'id'>): Promise<
     const data = await buildBlDiversPdfData(d.id)
     return data ? renderBlDiversPdfBuffer(data) : null
   }
+  // Samples have no printed document: their list is read in Expe.
+  if (d.type === 'echantillons') return null
   const data = await buildBonTransfertPdfData('rouleaux', d.id)
   return data ? renderBonTransfertPdfBuffer(data) : null
 }

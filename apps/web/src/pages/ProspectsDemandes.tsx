@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useHasPermission } from '@/contexts/PermissionsContext'
+import { EchantillonsCard } from '@/components/prospects/EchantillonsCard'
 import { UnsavedChangesDialog } from '@/components/shared/UnsavedChangesDialog'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
 import { useUnsavedGuard } from '@/hooks/useUnsavedGuard'
@@ -421,6 +422,7 @@ export function ProspectsDemandes() {
             isLoading={detailLoading && selectedId !== null}
             hasSelection={selectedId !== null}
             isEditing={isEditing}
+            canEdit={canEdit}
             editPrenom={editPrenom} onEditPrenom={setEditPrenom}
             editNom={editNom} onEditNom={setEditNom}
             editEmail={editEmail} onEditEmail={setEditEmail}
@@ -790,7 +792,7 @@ function SectionCard({
 }
 
 function DetailMain({
-  demande, isLoading, hasSelection, isEditing,
+  demande, isLoading, hasSelection, isEditing, canEdit,
   editPrenom, onEditPrenom,
   editNom, onEditNom,
   editEmail, onEditEmail,
@@ -802,6 +804,7 @@ function DetailMain({
   isLoading: boolean
   hasSelection: boolean
   isEditing: boolean
+  canEdit: boolean
   editPrenom: string; onEditPrenom: (v: string) => void
   editNom: string; onEditNom: (v: string) => void
   editEmail: string; onEditEmail: (v: string) => void
@@ -867,6 +870,8 @@ function DetailMain({
           <p className="text-sm text-muted-foreground italic">Aucune observation</p>
         )}
       </SectionCard>
+
+      <EchantillonsCard idprospect={demande.IDprospect} canEdit={canEdit} isEditing={isEditing} />
     </div>
   )
 }

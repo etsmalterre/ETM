@@ -16,8 +16,11 @@
 // lib/expe-transports.ts, only feeds the old GET /transports of Expe 0.3.x.)
 //
 // A transport is an `envoi` (migration 0086) and its documents
-// (`envoi_document`, type 'avis' | 'avis_divers' | 'bon_transfert'). Its
-// documents leave from the same place to the same delivery address.
+// (`envoi_document`, type 'avis' | 'avis_divers' | 'bon_transfert' |
+// 'echantillons', the samples sent to a prospect, lib/expe-echantillons.ts).
+// Its documents leave from the same place to the same delivery address. A
+// free parcel (lib/expe-colis.ts) carries no document: its row `envoi_colis`
+// gives the place, the receiver, the address and the carrier instead.
 //
 // THE STATUS IS COMPUTED from dated facts, never stored (docs/plan.md §3):
 //   en_preparation   the transport exists, the racks are not counted yet
@@ -50,6 +53,8 @@ import { destinationDe, lieuDe, lireDeparts, type Depart, type Destination, type
 import type { AdresseEnlevement } from './expe-transports.js'
 import type { Auteur } from './expe-envoi.js'
 import { lieuxQuiCommandent } from './expe-sous-traitants.js'
+import { blocageProspect, lireEchantillonsDocs, reporterSurProspects } from './expe-echantillons.js'
+import { colisDe, lireColis, modifierColis, type ColisBrut, type SaisieColis } from './expe-colis.js'
 import { loadEnlevementAdresse } from '../routes/expeditions.js'
 import {
   FENETRE_HO, actionConsultation, cotationsDe, lireConsultations, maintenantParis, offreARetenir, plusHeuresOuvrees, relanceDe,
@@ -65,7 +70,7 @@ export const TRANSPORTS_DEPUIS = '2026-11-30'
  *  returns of empty racks (2026-11): 640 kg for 16 racks, every time. */
 export const POIDS_RACK_VIDE_KG = 40
 
-export type TypeDoc = 'avis' | 'avis_divers' | 'bon_transfert'
+export type TypeDoc = 'avis' | 'avis_divers' | 'bon_transfert' | 'echantillons'
 export type StatutTransport = 'en_preparation' | 'pret_a_partir' | 'depart_demande' | 'en_transit' | 'livre'
 export type TypeFait = 'enlevement_demande' | 'destinataire_prevenu' | 'parti' | 'livre'
 
@@ -184,6 +189,9 @@ export interface Transport {
   /** 'YYYY-MM-DD': the latest delivery day the carrier announced. */
   livraison_prevue: string | null
   documents: DocumentTransporte[]
+  /** A free parcel (no document): what it holds, typed when it was made.
+   *  null for a transport of documents. */
+  colis: { contenu: string } | null
   nb_rouleaux: number
   nb_cartons: number
   poids: number
@@ -266,8 +274,16 @@ export function cleTrajet(lieu: LieuDepart, idadresse: number): string {
   return `l${lieu.id ?? 'x'}_a${idadresse}`
 }
 
+/** The trip of a document: samples have no address row, their prospect is
+ *  the address. */
+export function trajetDe(d: { type: TypeDoc; lieu: LieuDepart; idadresse: number; idprospect?: number }): string {
+  return d.type === 'echantillons' ? `l${d.lieu.id ?? 'x'}_p${d.idprospect ?? 0}` : cleTrajet(d.lieu, d.idadresse)
+}
+
 /** Why a document cannot go in a transport, or null. */
-export function blocage(d: { lieu: LieuDepart; destination: Destination | null; idadresse: number }): string | null {
+export function blocage(d: { type?: TypeDoc; lieu: LieuDepart; destination: Destination | null; idadresse: number }): string | null {
+  // Samples go to the prospect's own address, typed on its request.
+  if (d.type === 'echantillons') return blocageProspect(d.destination)
   if (d.destination?.a_definir) return 'Adresse de livraison à définir : choisissez-la sur l’avis dans ETM.'
   if (!(d.idadresse > 0)) return 'Aucune adresse de livraison : complétez le document dans ETM.'
   if (d.lieu.id === null) return 'Aucun rouleau sur l’avis : on ne sait pas d’où il part.'
@@ -430,6 +446,8 @@ export interface DocLu extends DocumentTransporte {
   transporteur: string
   transporteur_mail: string
   idenvoi: number | null
+  /** Samples: the prospect receiving them. */
+  idprospect?: number
 }
 
 interface BonBrut {
@@ -560,14 +578,15 @@ function pourEcran(d: DocLu): DocumentTransporte {
 /** « À faire partir »: every document made since TRANSPORTS_DEPUIS that no
  *  transport carries. A bon without a roll is still being filled in ETM. */
 export async function listerAFairePartir(sql: Sql = mpsPg()): Promise<DocumentAFairePartir[]> {
-  const [avis, bons] = await Promise.all([
+  const [avis, bons, echantillons] = await Promise.all([
     lireAvis(
       sql`ed.idenvoi IS NULL AND e.date >= ${TRANSPORTS_DEPUIS}::date`,
       sql`ed.idenvoi IS NULL AND d.date >= ${TRANSPORTS_DEPUIS}::date`,
     ),
     lireBons(sql, sql`ed.idenvoi IS NULL AND b.date >= ${TRANSPORTS_DEPUIS}::date`),
+    lireEchantillonsDocs(sql, sql`ed.idenvoi IS NULL`),
   ])
-  const docs = [...avis, ...bons.filter((b) => b.nb_rouleaux > 0)]
+  const docs = [...avis, ...bons.filter((b) => b.nb_rouleaux > 0), ...echantillons]
   // One read per delivery address (a handful), not per document.
   // The town each place ships from: its pickup address (one read per place).
   const villes = new Map<number | null, string>()
@@ -584,7 +603,7 @@ export async function listerAFairePartir(sql: Sql = mpsPg()): Promise<DocumentAF
       lieu: d.lieu,
       destinataire: d.destinataire,
       destination: d.destination,
-      trajet: cleTrajet(d.lieu, d.idadresse),
+      trajet: trajetDe(d),
       ville_depart: villes.get(d.lieu.id) ?? '',
       idtransporteur: d.idtransporteur,
       transporteur: d.transporteur,
@@ -784,12 +803,20 @@ export function transportDe(
   lignesJournal: readonly LigneJournalBrut[] = [], nbFichiers = 0, consultation: LignesConsultation = CONSULTATION_VIDE,
   /** The sous-traitants that order their own pickups (lib/expe-sous-traitants.ts). */
   lieuxQuiCommandent: ReadonlySet<number> = new Set(),
+  /** A free parcel's own row, for a transport without documents. */
+  colisBrut: ColisBrut | null = null,
 ): Transport {
-  const premier = docs.find((d) => d.type === 'bon_transfert') ?? docs[0]
+  const colis = colisBrut ? colisDe(colisBrut) : null
+  // What a transport's documents give, a free parcel gives itself.
+  const premier: Pick<DocLu, 'lieu' | 'destinataire' | 'destination' | 'idadresse' | 'idtransporteur' | 'transporteur' | 'transporteur_mail'> =
+    docs.find((d) => d.type === 'bon_transfert') ?? docs[0] ?? {
+      lieu: colis!.lieu, destinataire: colis!.destinataire, destination: colis!.destination, idadresse: 0,
+      idtransporteur: colis!.idtransporteur, transporteur: colis!.transporteur, transporteur_mail: colis!.transporteur_mail,
+    }
   // Cancelled facts are only for the journal: a status never reads them.
   const lesFaits = tousFaits.filter((f) => !f.annule_le).map(faitDe)
   const nbRacks = racksLus(e.nb_racks)
-  const idsTransporteur = new Set(docs.map((d) => d.idtransporteur))
+  const idsTransporteur = new Set(docs.length > 0 ? docs.map((d) => d.idtransporteur) : [premier.idtransporteur])
   const unSeul = idsTransporteur.size === 1 && premier.idtransporteur > 0
   const poids = docs.reduce((n, d) => n + d.poids, 0)
   const parLieu = premier.lieu.id != null && premier.lieu.id > 0 && lieuxQuiCommandent.has(premier.lieu.id)
@@ -820,6 +847,7 @@ export function transportDe(
     enlevement_prevu: e.enlevement_prevu,
     livraison_prevue: e.livraison_prevue,
     documents: [...docs].sort((a, b) => a.type.localeCompare(b.type) || a.id - b.id).map(pourEcran),
+    colis: colis ? { contenu: colis.contenu } : null,
     nb_rouleaux: docs.reduce((n, d) => n + d.nb_rouleaux, 0),
     nb_cartons: docs.reduce((n, d) => n + d.nb_cartons, 0),
     poids,
@@ -840,19 +868,20 @@ export function transportDe(
 /** The documents of some envois, with the carriers' addresses. */
 async function documentsDesEnvois(sql: Sql, ids: number[]): Promise<DocLu[]> {
   if (ids.length === 0) return []
-  const [avis, bons] = await Promise.all([
+  const [avis, bons, echantillons] = await Promise.all([
     lireAvis(sql`ed.idenvoi IN ${sql(ids)}`, sql`ed.idenvoi IN ${sql(ids)}`),
     lireBons(sql, sql`ed.idenvoi IN ${sql(ids)}`),
+    lireEchantillonsDocs(sql, sql`ed.idenvoi IN ${sql(ids)}`),
   ])
   const mails = await mailsTransporteurs(sql, avis.map((a) => a.idtransporteur))
   for (const a of avis) a.transporteur_mail = mails.get(a.idtransporteur) ?? ''
-  return [...avis, ...bons]
+  return [...avis, ...bons, ...echantillons]
 }
 
 async function lireTransports(sql: Sql, envois: EnvoiBrut[], maintenant: string): Promise<Transport[]> {
   if (envois.length === 0) return []
   const ids = envois.map((e) => Number(e.id))
-  const [docs, faits, lignes, fichiers, consultation, quiCommandent] = await Promise.all([
+  const [docs, faits, lignes, fichiers, consultation, quiCommandent, colis] = await Promise.all([
     documentsDesEnvois(sql, ids),
     sql<FaitBrut[]>`
       SELECT id, idenvoi, type, date_fait::text AS date,
@@ -873,12 +902,14 @@ async function lireTransports(sql: Sql, envois: EnvoiBrut[], maintenant: string)
        GROUP BY idenvoi`,
     lireConsultations(sql, ids),
     lieuxQuiCommandent(sql),
+    lireColis(sql, ids),
   ])
   const de = <T extends { idenvoi: number | null }>(rows: readonly T[], id: number) => rows.filter((r) => Number(r.idenvoi) === id)
   const transports = envois
     .map((e) => ({ e, sesDocs: de(docs, Number(e.id)) }))
-    // A transport whose every document was deleted in ETM carries nothing.
-    .filter(({ sesDocs }) => sesDocs.length > 0)
+    // A transport whose every document was deleted in ETM carries nothing;
+    // a free parcel carries itself.
+    .filter(({ e, sesDocs }) => sesDocs.length > 0 || colis.has(Number(e.id)))
     .map(({ e, sesDocs }) => transportDe(
       e, sesDocs, de(faits, Number(e.id)), maintenant, de(lignes, Number(e.id)), de(fichiers, Number(e.id))[0]?.n ?? 0,
       {
@@ -887,6 +918,7 @@ async function lireTransports(sql: Sql, envois: EnvoiBrut[], maintenant: string)
         relances: de(consultation.relances, Number(e.id)),
       },
       quiCommandent,
+      sesDocs.length > 0 ? null : colis.get(Number(e.id)) ?? null,
     ))
   const consignes = await consignesLivraison(sql, transports.map((t) => t.idadresse))
   for (const t of transports) t.consigne_livraison = consignes.get(t.idadresse) ?? ''
@@ -913,7 +945,7 @@ export async function listerTransports(jours: number, sql: Sql = mpsPg()): Promi
   const envois = await sql<EnvoiBrut[]>`
     SELECT ${ENVOI_COLONNES(sql)}
       FROM envoi e
-     WHERE EXISTS (SELECT 1 FROM envoi_document d WHERE d.idenvoi = e.id)
+     WHERE (EXISTS (SELECT 1 FROM envoi_document d WHERE d.idenvoi = e.id) OR EXISTS (SELECT 1 FROM envoi_colis c WHERE c.idenvoi = e.id))
        AND (e.cree_le >= now() - make_interval(days => ${jours}::int)
             OR NOT EXISTS (SELECT 1 FROM envoi_evenement v WHERE v.idenvoi = e.id AND v.type = 'livre' AND v.annule_le IS NULL))
      ORDER BY e.id DESC`
@@ -967,7 +999,7 @@ const jour = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((s) => !Number.isNaN
 export interface RefDocument { type: TypeDoc; id: number }
 
 const corpsCreation = z.object({
-  documents: z.array(z.object({ type: z.enum(['avis', 'avis_divers', 'bon_transfert']), id: z.number().int().positive() })).min(1).max(100),
+  documents: z.array(z.object({ type: z.enum(['avis', 'avis_divers', 'bon_transfert', 'echantillons']), id: z.number().int().positive() })).min(1).max(100),
   idtransporteur: z.number().int().nonnegative().optional(),
   nb_racks: z.number().int().nonnegative().max(200).nullable().optional(),
 })
@@ -1003,14 +1035,16 @@ export async function lireDocuments(sql: Sql, docs: readonly RefDocument[]): Pro
   const avis = idsDe(docs, 'avis')
   const divers = idsDe(docs, 'avis_divers')
   const bons = idsDe(docs, 'bon_transfert')
-  const [a, b] = await Promise.all([
+  const echantillons = idsDe(docs, 'echantillons')
+  const [a, b, e] = await Promise.all([
     avis.length + divers.length === 0 ? Promise.resolve([]) : lireAvis(
       avis.length ? sql`e.idexpedition IN ${sql(avis)}` : sql`false`,
       divers.length ? sql`d.idexpedition_divers IN ${sql(divers)}` : sql`false`,
     ),
     bons.length === 0 ? Promise.resolve([]) : lireBons(sql, sql`b.idbon_transfert IN ${sql(bons)}`),
+    echantillons.length === 0 ? Promise.resolve([]) : lireEchantillonsDocs(sql, sql`pe.id IN ${sql(echantillons)}`),
   ])
-  return [...a, ...b]
+  return [...a, ...b, ...e]
 }
 
 /** Make a transport of documents that travel together: same place, same
@@ -1027,7 +1061,7 @@ export async function creerTransport(c: Creation, par: Auteur, sql: Sql = mpsPg(
     const bloque = docs.map(blocage).find(Boolean)
     if (bloque) throw new RefusTransport('document_bloque', bloque)
     if (docs.some((d) => d.type === 'bon_transfert' && d.nb_rouleaux === 0)) throw new RefusTransport('bon_vide', 'Un de ces bons ne porte aucun rouleau.')
-    if (new Set(docs.map((d) => cleTrajet(d.lieu, d.idadresse))).size > 1) {
+    if (new Set(docs.map(trajetDe)).size > 1) {
       throw new RefusTransport('trajets_differents', 'Ces documents ne partent pas du même lieu vers la même adresse : ils ne peuvent pas voyager ensemble.')
     }
     const [cree] = await tx<{ id: number }[]>`
@@ -1045,6 +1079,8 @@ export async function creerTransport(c: Creation, par: Auteur, sql: Sql = mpsPg(
   const modif: ModifTransport = {}
   if (c.idtransporteur && c.idtransporteur > 0) modif.idtransporteur = c.idtransporteur
   if (c.nb_racks != null) modif.nb_racks = c.nb_racks
+  // Samples are one parcel: packed when they are sent, « Sans rack ».
+  else if (refs.every((d) => d.type === 'echantillons')) modif.nb_racks = 0
   if (Object.keys(modif).length > 0) await modifierTransport(idenvoi, modif, par, sql)
   return { idenvoi }
 }
@@ -1052,7 +1088,12 @@ export async function creerTransport(c: Creation, par: Auteur, sql: Sql = mpsPg(
 async function documentsDe(tx: Sql, idenvoi: number): Promise<RefDocument[]> {
   const docs = await tx<{ type_doc: TypeDoc; iddocument: number }[]>`
     SELECT type_doc, iddocument FROM envoi_document WHERE idenvoi = ${idenvoi}`
-  if (docs.length === 0) throw new RefusTransport('transport_introuvable', 'Ce transport n’existe plus. Actualisez la liste.')
+  if (docs.length === 0) {
+    // A free parcel carries no document.
+    const [colis] = await tx`SELECT 1 FROM envoi_colis WHERE idenvoi = ${idenvoi}`
+    if (colis) return []
+    throw new RefusTransport('transport_introuvable', 'Ce transport n’existe plus. Actualisez la liste.')
+  }
   return docs.map((d) => ({ type: d.type_doc, id: Number(d.iddocument) }))
 }
 
@@ -1165,6 +1206,9 @@ export async function modifierTransport(idenvoi: number, m: ModifTransport, par:
       if (avis.length) await tx`UPDATE expedition SET idtransporteur = ${m.idtransporteur} WHERE idsociete = 1 AND idexpedition IN ${tx(avis)}`
       if (divers.length) await tx`UPDATE expedition_divers SET idtransporteur = ${m.idtransporteur} WHERE idexpedition_divers IN ${tx(divers)}`
       if (bons.length) await tx`UPDATE bon_transfert SET idtransporteur = ${m.idtransporteur} WHERE idbon_transfert IN ${tx(bons)}`
+      const echantillons = idsDe(docs, 'echantillons')
+      if (echantillons.length) await tx`UPDATE prospect_echantillons SET idtransporteur = ${m.idtransporteur} WHERE id IN ${tx(echantillons)}`
+      if (docs.length === 0) await tx`UPDATE envoi_colis SET idtransporteur = ${m.idtransporteur} WHERE idenvoi = ${idenvoi}`
     }
     if (m.nb_racks !== undefined) await tx`UPDATE envoi SET nb_racks = ${m.nb_racks} WHERE id = ${idenvoi}`
     if (m.numero_suivi !== undefined) await tx`UPDATE envoi SET numero_suivi = ${m.numero_suivi} WHERE id = ${idenvoi}`
@@ -1179,6 +1223,20 @@ export async function modifierTransport(idenvoi: number, m: ModifTransport, par:
     // The journal keeps what changed, field by field (tab « Journal »).
     const changements = changementsTransport(avant, apres)
     if (changements.length > 0) await journaliser(tx, idenvoi, 'modifie', { changements }, par)
+    await reporterSurProspects(tx, idenvoi)
+  })
+}
+
+/** Rewrite a free parcel's own fields (place, receiver, address, content),
+ *  journaled like every field of a transport. */
+export async function modifierColisTransport(idenvoi: number, s: SaisieColis, par: Auteur, sql: Sql = mpsPg()): Promise<void> {
+  await sql.begin(async (t) => {
+    const tx = t as unknown as Sql
+    const changements = await modifierColis(tx, idenvoi, s)
+    if (changements === null) throw new RefusTransport('transport_introuvable', 'Ce colis n’existe plus, ou son lieu de départ. Actualisez la liste.')
+    if (changements.length === 0) return
+    await tx`UPDATE envoi SET modifie_le = now(), modifie_par_id = ${par.id}, modifie_par = ${par.nom} WHERE id = ${idenvoi}`
+    await journaliser(tx, idenvoi, 'modifie', { changements }, par)
   })
 }
 
@@ -1197,6 +1255,9 @@ async function etatModifiable(tx: Sql, idenvoi: number, docs: readonly RefDocume
   if (avis.length) await lire(tx`SELECT idtransporteur AS id FROM expedition WHERE idsociete = 1 AND idexpedition IN ${tx(avis)}`)
   if (divers.length) await lire(tx`SELECT idtransporteur AS id FROM expedition_divers WHERE idexpedition_divers IN ${tx(divers)}`)
   if (bons.length) await lire(tx`SELECT idtransporteur AS id FROM bon_transfert WHERE idbon_transfert IN ${tx(bons)}`)
+  const echantillons = idsDe(docs, 'echantillons')
+  if (echantillons.length) await lire(tx`SELECT idtransporteur AS id FROM prospect_echantillons WHERE id IN ${tx(echantillons)}`)
+  if (docs.length === 0) await lire(tx`SELECT idtransporteur AS id FROM envoi_colis WHERE idenvoi = ${idenvoi}`)
   let transporteur = ''
   if (ids.size > 1) transporteur = 'plusieurs'
   else if (ids.size === 1 && [...ids][0] > 0) {
@@ -1347,6 +1408,7 @@ export async function declarerFait(
     await tx`
       INSERT INTO envoi_evenement (idenvoi, type, date_fait, cree_par_id, cree_par)
       VALUES (${idenvoi}, ${fait.type}, ${fait.date}::date, ${par.id}, ${par.nom})`
+    await reporterSurProspects(tx, idenvoi)
   })
 }
 
@@ -1432,6 +1494,7 @@ export async function changerStatut(
         await journaliser(tx, idenvoi, 'modifie', { changements }, par)
       }
     }
+    await reporterSurProspects(tx, idenvoi)
   })
 }
 
