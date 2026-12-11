@@ -5561,6 +5561,12 @@ commandesClientRouter.put('/:id/lignes/:ligneId/lancement', async (req: Request,
       res.status(400).json({ error: 'date_invalide', message: 'Date de lancement invalide.' })
       return
     }
+    // A launch planned in the past turns the line red at once (order 3968: « 20/01 » typed, the year
+    // left at the current one). Removing the date stays allowed.
+    if (parsed.data.date !== null && parsed.data.date < aujourdhuiYmd()) {
+      res.status(409).json({ error: 'date_passee', message: 'Date de lancement passée : vérifiez l’année.' })
+      return
+    }
     // An urgency is planned only where it is the answer: the launch misses the client's date, the date
     // to ask of the partner holds it, and the launch is close (a delay known weeks ahead is solved by
     // launching earlier, never by pressing the partner).

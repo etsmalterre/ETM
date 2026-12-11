@@ -286,6 +286,11 @@ function LancementDialog({ commandeId, ligneId, etape, proposee, onClose }: {
 
   const actuelle = data?.date ?? null
   const choisie = date ? inputDateToHfsql(date) : null
+  // Never a launch in the past: it would turn the line red at once (order 3968, the year left at the
+  // current one). The API refuses it too.
+  const now = new Date()
+  const aujourdhui = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  const passee = !!date && date < aujourdhui
   // Launched on the date typed, when would the line be ready? Warned before saving, never refused.
   const { data: effet } = useQuery<EffetLancement>({
     queryKey: ['commande-client-lancement-prete', ligneId, choisie, etape],
@@ -323,8 +328,11 @@ function LancementDialog({ commandeId, ligneId, etape, proposee, onClose }: {
             <div className="h-10 bg-muted animate-pulse rounded-md" />
           ) : (
             <>
-              <input type="date" value={date} onChange={(e) => setDate(e.target.value)} disabled={mut.isPending} autoFocus
+              <input type="date" value={date} min={aujourdhui} onChange={(e) => setDate(e.target.value)} disabled={mut.isPending} autoFocus
                 className="w-full h-9 px-2.5 text-sm rounded-md border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring" />
+              {passee && (
+                <p className="text-xs font-medium text-destructive">Date passée : vérifiez l’année.</p>
+              )}
               {/* One short line, only when the date is too late and no urgency answers it (Vincent
                   2026-11-23: no paragraph, no history here — the line's hover tells the rest). */}
               {tropTard && !enUrgence && (
@@ -386,7 +394,7 @@ function LancementDialog({ commandeId, ligneId, etape, proposee, onClose }: {
             </Button>
           )}
           <Button variant="outline" onClick={onClose} disabled={mut.isPending}>Annuler</Button>
-          <Button onClick={() => mut.mutate(choisie)} disabled={!choisie || !change || mut.isPending}>
+          <Button onClick={() => mut.mutate(choisie)} disabled={!choisie || !change || passee || mut.isPending}>
             {mut.isPending ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Save className="h-3.5 w-3.5 mr-1.5" />}
             Enregistrer
           </Button>
