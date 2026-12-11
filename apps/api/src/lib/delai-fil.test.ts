@@ -55,6 +55,13 @@ describe('etapeCommandeFil — livraison', () => {
     expect(rougeEtapeFil(etapeCommandeFil({ dateCommande: BON, faits, lignes }, '2026-12-04'))).not.toBeNull()
   })
 
+  it('the day of the date is the supplier’s: neutral on it, red the working day after (2026-12-11)', () => {
+    const lignes = [{ delai: '2026-12-11', urgenceEnAttente: false }] // a Friday
+    expect(etapeCommandeFil({ dateCommande: BON, faits: vide, lignes }, '2026-12-11')!.livraison).toMatchObject({ depassee: false, joursRestants: 0 })
+    expect(rougeEtapeFil(etapeCommandeFil({ dateCommande: BON, faits: vide, lignes }, '2026-12-11'))).toBeNull()
+    expect(rougeEtapeFil(etapeCommandeFil({ dateCommande: BON, faits: vide, lignes }, '2026-12-14'))).toBe('Livraison du 11/12 dépassée : relancer le fournisseur')
+  })
+
   it('no open line: no step', () => {
     expect(etapeCommandeFil({ dateCommande: BON, faits: vide, lignes: [] }, '2026-12-03')).toBeNull()
   })

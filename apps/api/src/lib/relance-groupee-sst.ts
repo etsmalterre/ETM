@@ -155,7 +155,7 @@ async function dossiersDesCommandes(idsst: number | null, today: string, sql: Sq
       d.delais.push({ commande: id, articles: unique(sansDelai.map((x) => nomLigne.get(x) ?? '')), commandeLe: c.le })
     }
     if (delaiDepasse(e, today) && !retardChasse(e, today)) {
-      const enRetard = (f.lignesOuvertes ?? []).filter((l) => l.delai <= today)
+      const enRetard = (f.lignesOuvertes ?? []).filter((l) => l.delai < today)
       const vues = enRetard.length > 0 ? enRetard : (f.lignesOuvertes ?? [])
       d.retards.push({ commande: id, articles: unique(vues.map((l) => nomLigne.get(l.id) ?? '')), delai: vues.map((l) => l.delai).sort()[0] ?? e.relance! })
     }
@@ -181,7 +181,7 @@ async function dossiersDesCommandes(idsst: number | null, today: string, sql: Sq
     }
     if (e.delaiDepasse && !retardCalme(relancesRetard.get(id), e.delaiDepasse, today)) {
       const jour = today.replace(/-/g, '')
-      const enRetard = ouvertes.filter((l) => /^\d{8}$/.test(l.date_livraison) && l.date_livraison <= jour)
+      const enRetard = ouvertes.filter((l) => /^\d{8}$/.test(l.date_livraison) && l.date_livraison < jour)
       d.retards.push({ commande: id, articles: unique(enRetard.map((l) => nomLigne.get(l.id) ?? '')), delai: e.delaiDepasse })
     }
   }
@@ -209,7 +209,7 @@ export async function retardDeLaCommande(idcommande: number, today: string, sql:
   } else {
     const f = (await lireCommandesEnnoblissement([idcommande])).get(idcommande)
     const e = f ? etatCommande(f) : null
-    if (f && e && delaiDepasse(e, today)) { echeance = e.relance; delai = f.delai && f.delai <= today ? f.delai : e.relance }
+    if (f && e && delaiDepasse(e, today)) { echeance = e.relance; delai = f.delai && f.delai < today ? f.delai : e.relance }
   }
   if (!delai || !echeance) return null
   const relances = (await lireRelancesRetard([idcommande], sql)).get(idcommande) ?? []

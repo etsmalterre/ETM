@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { joursRetard } from './relance-retard-sst.js'
+import { delaiEchu, joursRetard } from './relance-retard-sst.js'
 
 // Order 9120 (MATEL): délai Friday 27/11/2026, relanced Tuesday 01/12 at 08:09.
 describe('joursRetard', () => {
@@ -27,7 +27,13 @@ describe('joursRetard', () => {
   it('never chased: from the day after the délai, every day red', () => {
     expect(joursRetard('2026-11-27', ['2026-11-20'], '2026-12-01')).toEqual({
       jours: [{ jour: '2026-11-30', du: true }, { jour: '2026-12-01', du: true }],
-      prochaine: '2026-11-27',
+      prochaine: '2026-11-30',
     })
+  })
+  it('the day of the délai is the partner’s whole: passed from the working day after (Vincent 2026-12-11, 9177)', () => {
+    expect(delaiEchu('2026-12-11', '2026-12-11')).toBe(false) // Friday: the délai day
+    expect(delaiEchu('2026-12-11', '2026-12-12')).toBe(false) // the weekend
+    expect(delaiEchu('2026-12-11', '2026-12-14')).toBe(true) // Monday
+    expect(delaiEchu('2026-12-11', '2026-12-15')).toBe(true)
   })
 })

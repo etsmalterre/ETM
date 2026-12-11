@@ -66,7 +66,7 @@ import { faitsReprises, receptionPasse } from './reprises.js'
 import { clientsDesLots, cleLotLigne } from './rapport-controle-lot.js'
 import { echeanceDelai, lireFaitsDelai, relanceDue, derniereRelance, historiqueDelai, type EvenementDelai, type FaitsDelai } from './delai-sst.js'
 import { urgenceDemandee, urgencesLignes, type UrgenceLigne } from './urgence-sst.js'
-import { lireRelancesRetard, retardCalme } from './relance-retard-sst.js'
+import { delaiEchu, lireRelancesRetard, retardCalme } from './relance-retard-sst.js'
 import { natureInferee, naturesDemandees, type NatureSoumission } from './soumission-lot.js'
 import { CONTROLES_PAR_DEFAUT, controlesDeRef, mesuresManquantes, type ControlesRef } from './controles-lot.js'
 import { colorisAControler } from './coloris-lot.js'
@@ -769,8 +769,11 @@ export function urgenceCommande(e: EtatCommande, today: string): 'late' | null {
   if (demandee === 'a_relancer') return 'late'
   if (e.etape === 'attente_delai' && demandee === 'attente' && e.urgences?.couvreAttente) return null
   if (!e.relance) return null
-  // A passed délai chased by mail is calm until the next working day (lib/relance-retard-sst.ts).
-  if (e.relance <= today) return retardChasse(e, today) ? null : 'late'
+  // The dyer holding the order: its relance day is its délai, whole — red from the working day
+  // after it (lib/relance-retard-sst.ts delaiEchu). A passed délai chased by mail is calm until
+  // the next working day.
+  const du = e.main === 'teinturier' && e.etape !== 'attente_delai' ? delaiEchu(e.relance, today) : e.relance <= today
+  if (du) return retardChasse(e, today) ? null : 'late'
   return null
 }
 
@@ -783,7 +786,7 @@ export function retardChasse(e: EtatCommande, today: string): boolean {
 /** True when the dyer holds the order past its délai: « Relancer le délai dépassé » is offered
  *  (every working day until a new délai is given). */
 export function delaiDepasse(e: EtatCommande, today: string): boolean {
-  return e.main === 'teinturier' && (e.etape === 'en_teinture' || e.etape === 'en_controle') && !!e.relance && e.relance <= today
+  return e.main === 'teinturier' && (e.etape === 'en_teinture' || e.etape === 'en_controle') && !!e.relance && delaiEchu(e.relance, today)
 }
 
 /** The order's urgency asked of the dyer: 'attente' while an answer is awaited, 'a_relancer' once
@@ -814,7 +817,13 @@ export function urgenceLot(l: LotFait, today: string): UrgenceLot | null {
     main = 'nous'
   }
   if (!relance) return null
-  // « En rame », due with its line: its order's passed délai chased by mail calms it too, until the next working day.
+  // « En rame », due with its line: the line's délai, the dyer's whole day — red from the working
+  // day after it, like its order (lib/relance-retard-sst.ts delaiEchu); its order's passed délai
+  // chased by mail calms it too, until the next working day.
+  if (e.etape === 'en_rame' && l.tempsLigne?.echeance) {
+    if (!delaiEchu(relance, today) || retardCalme(l.tempsLigne.relancesRetard, relance, today)) return null
+    return { niveau: 'rouge', raison: `Délai du ${relance.slice(8, 10)}/${relance.slice(5, 7)} dépassé` }
+  }
   if (e.etape === 'en_rame' && relance <= today && retardCalme(l.tempsLigne?.relancesRetard, relance, today)) return null
   if (relance > today) return null
   const quoi = main === 'teinturier' ? 'Relancer l’ennoblisseur' : main === 'client' ? 'Relancer le client' : 'À traiter'

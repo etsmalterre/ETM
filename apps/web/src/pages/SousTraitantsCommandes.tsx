@@ -8336,7 +8336,8 @@ function mailsCommande(commande: CommandeDetail, ouvrir: {
   if (tricotage ? commande.delai_depasse : commande.cycle?.delaiDepasse) {
     const jour = today.replace(/-/g, '')
     const ouvertes = commande.lignes.filter((l) => !!l.date_livraison && !l.livree_le)
-    const enRetard = ouvertes.filter((l) => l.date_livraison!.replace(/-/g, '').slice(0, 8) <= jour)
+    // A line due today is not late yet: the délai is the partner's whole day.
+    const enRetard = ouvertes.filter((l) => l.date_livraison!.replace(/-/g, '').slice(0, 8) < jour)
     mails.push({
       key: 'relance_retard', label: 'Relancer le délai dépassé', icon: BellRing,
       // Chased today: the card is calm (the API's colour), the mail stays offered.

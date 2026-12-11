@@ -15,6 +15,7 @@ import {
   prealablesDetail,
   prealablesValidation,
   urgenceCommande,
+  delaiDepasse,
   urgenceDemandeeDe,
   calendrierTraitement,
   avecTempsDesLignes,
@@ -437,7 +438,8 @@ describe('etatCommande', () => {
     const pousse = etatCommande({ ...c, delai: '2026-11-25', lignesOuvertes: [{ id: 9034, delai: '2026-11-25' }] })
     expect(pousse).toMatchObject({ etape: 'en_teinture', main: 'teinturier', relance: '2026-11-25' })
     expect(urgenceCommande(pousse, '2026-11-16')).toBeNull()
-    expect(urgenceCommande(pousse, '2026-11-25')).toBe('late')
+    expect(urgenceCommande(pousse, '2026-11-25')).toBeNull()
+    expect(urgenceCommande(pousse, '2026-11-26')).toBe('late')
     // A lot « en reprise » from before 2026-10-12 (état 2, no reprise row): the same.
     const ancien = etatCommande(commande({ lots: [lot({ etat: 2 })] }))
     expect(ancien).toMatchObject({ etape: 'en_teinture', main: 'teinturier', relance: '2026-10-20' })
@@ -506,9 +508,12 @@ describe('helpers', () => {
     expect(plusJoursOuvres('2026-10-09', 1)).toBe('2026-10-12')
     expect(plusJoursOuvres('2026-10-07', 3)).toBe('2026-10-12')
   })
-  it('urgency: red on the chase day, never amber before (2026-12-01)', () => {
+  it('urgency: red the working day after the délai, never on it nor amber before (2026-12-01, 2026-12-11)', () => {
     const e = etatCommande(commande()) // en traitement, délai 20/10
-    expect(urgenceCommande(e, '2026-10-20')).toBe('late')
+    expect(urgenceCommande(e, '2026-10-21')).toBe('late')
+    expect(delaiDepasse(e, '2026-10-21')).toBe(true)
+    expect(urgenceCommande(e, '2026-10-20')).toBeNull()
+    expect(delaiDepasse(e, '2026-10-20')).toBe(false)
     expect(urgenceCommande(e, '2026-10-19')).toBeNull()
     expect(urgenceCommande(e, '2026-10-16')).toBeNull()
   })
@@ -639,6 +644,16 @@ describe('a lot « en rame » is due with its line’s délai (Vincent 2026-11-2
     expect(etatLot(c.lots[0])).toMatchObject({ etape: 'en_rame', main: 'teinturier', relance: '2026-10-27' })
     // Sixteen working days from the bon to the pushed délai — no longer three from the « coloris validé » mail.
     expect(depuisEtape(c.lots[0])).toEqual({ depuis: '2026-10-05', delai: 16 })
+  })
+
+  it('on Suivi lots, the lot reads its line’s délai like its order: neutral on the day, red the working day after (2026-12-11)', () => {
+    const c = avecTempsDesLignes(commande({ ...base, lots: [enRame()] }), '2026-10-15')
+    expect(urgenceLot(c.lots[0], '2026-10-27')).toBeNull()
+    expect(urgenceLot(c.lots[0], '2026-10-28')).toEqual({ niveau: 'rouge', raison: 'Délai du 27/10 dépassé' })
+    // Chased by mail that day: calm until the next working day.
+    const chasse = { ...c.lots[0], tempsLigne: { ...c.lots[0].tempsLigne!, relancesRetard: ['2026-10-28'] } }
+    expect(urgenceLot(chasse, '2026-10-28')).toBeNull()
+    expect(urgenceLot(chasse, '2026-10-29')).not.toBeNull()
   })
 
   it('a lot whose line carries no délai keeps the three days after the mail', () => {

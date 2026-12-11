@@ -202,9 +202,9 @@ describe('urgenceTricotage', () => {
     const c = trm([ligne({ date_livraison, a_un_of: true, ...over })])
     return urgenceTricotage(c, phaseTricotage(c), null, TODAY)
   }
-  it('red on the day and after, nothing before (never amber, 2026-12-01)', () => {
+  it('red the working day after the délai, never on it nor before (never amber 2026-12-01; the knitter’s whole day 2026-12-11)', () => {
     expect(at('20261005')).toBe('late')
-    expect(at('20261006')).toBe('late')
+    expect(at('20261006')).toBeNull()
     expect(at('20261009')).toBeNull()
     expect(at('20261010')).toBeNull()
   })

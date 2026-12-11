@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { mailRelanceRetard, retardCalme } from './relance-retard-sst.js'
 import { mailRelanceGroupee, nombreDossiers, type DossiersARelancer } from './relance-groupee-sst.js'
 import { etatCommande, urgenceCommande, type CommandeFait } from './cycle-ennoblissement.js'
-import { urgenceTricotage, type CommandeTricotage } from './sst-tricotage.js'
+import { delaiDepasseTricotage, urgenceTricotage, type CommandeTricotage } from './sst-tricotage.js'
 
 describe('a passed délai chased by mail', () => {
   it('is calm the day of the relance, red again the next working day', () => {
@@ -23,10 +23,11 @@ describe('a passed délai chased by mail', () => {
     lignesOuvertes: [{ id: 1, delai: '2026-11-27' }], lots: [], ecruChezTeinturier: 3,
     ...(relancesRetard ? { relancesRetard } : {}),
   })
-  it('the dyer order: red on its délai, calm once chased, red the next working day', () => {
-    expect(urgenceCommande(etatCommande(commande()), '2026-11-27')).toBe('late')
-    expect(urgenceCommande(etatCommande(commande(['2026-11-27'])), '2026-11-27')).toBeNull()
-    expect(urgenceCommande(etatCommande(commande(['2026-11-27'])), '2026-11-30')).toBe('late')
+  it('the dyer order: neutral on its délai, red the working day after, calm once chased, red the next working day', () => {
+    expect(urgenceCommande(etatCommande(commande()), '2026-11-27')).toBeNull()
+    expect(urgenceCommande(etatCommande(commande()), '2026-11-30')).toBe('late')
+    expect(urgenceCommande(etatCommande(commande(['2026-11-30'])), '2026-11-30')).toBeNull()
+    expect(urgenceCommande(etatCommande(commande(['2026-11-30'])), '2026-12-01')).toBe('late')
   })
 
   const tricot: CommandeTricotage = {
@@ -35,9 +36,12 @@ describe('a passed délai chased by mail', () => {
   }
   it('the knitting order reads the same', () => {
     const le = (j: number) => new Date(2026, 10, j)
-    expect(urgenceTricotage(tricot, 'en_tricotage', null, le(27))).toBe('late')
-    expect(urgenceTricotage(tricot, 'en_tricotage', null, le(27), ['2026-11-27'])).toBeNull()
-    expect(urgenceTricotage(tricot, 'en_tricotage', null, le(30), ['2026-11-27'])).toBe('late')
+    expect(urgenceTricotage(tricot, 'en_tricotage', null, le(27))).toBeNull()
+    expect(urgenceTricotage(tricot, 'en_tricotage', null, le(30))).toBe('late')
+    expect(urgenceTricotage(tricot, 'en_tricotage', null, le(30), ['2026-11-30'])).toBeNull()
+    expect(urgenceTricotage(tricot, 'en_tricotage', null, new Date(2026, 11, 1), ['2026-11-30'])).toBe('late')
+    expect(delaiDepasseTricotage(tricot, 'en_tricotage', le(27))).toBeNull()
+    expect(delaiDepasseTricotage(tricot, 'en_tricotage', le(30))).toBe('2026-11-27')
   })
 
   it('its mail asks for a new délai', () => {

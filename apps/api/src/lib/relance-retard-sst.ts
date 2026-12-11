@@ -6,6 +6,11 @@
 // mail button or in the sous-traitant's grouped relance (lib/relance-groupee-sst.ts),
 // and recorded here (`relance_retard_sst`, migration 0089, append-only).
 //
+// ⚠️ The day of the délai is the partner's own, whole (Vincent 2026-12-11, order 9177 MATEL:
+// « il a toute la journée pour nous l'envoyer »): a délai is passed, red and chased, from the
+// working day AFTER it (`delaiEchu`), never on the day itself. One rule for dyers, knitters
+// and yarn suppliers.
+//
 // ⚠️ A passed délai may be chased EVERY working day until a new délai is given
 // (Vincent, same day): the relance calms the order for the day it is sent, and
 // it is red again the next working day. A new délai (a report) or the reception
@@ -14,6 +19,17 @@
 import type { Sql } from 'postgres'
 import { mpsPg } from './mps-pg.js'
 import { plusOuvres } from './delai-sst.js'
+
+/** The first day a délai (`echeance`, the day the partner was expected, 'YYYY-MM-DD') is passed:
+ *  the working day after it. Pure. */
+export function premierJourRetard(echeance: string): string {
+  return plusOuvres(echeance, 1)
+}
+
+/** True once the délai is passed (`today` on or after the working day after it): ours to chase. Pure. */
+export function delaiEchu(echeance: string, today: string): boolean {
+  return premierJourRetard(echeance) <= today
+}
 
 /** True while a passed délai (`echeance`, the day the partner was expected) was chased and the next
  *  chase day has not come: the working day after our latest relance. `relances` sorted, 'YYYY-MM-DD'. Pure. */
@@ -52,7 +68,7 @@ export interface RetardDetail {
  *  expected; `relances` = our relance days, sorted 'YYYY-MM-DD'. */
 export function joursRetard(echeance: string, relances: readonly string[], today: string): Pick<RetardDetail, 'jours' | 'prochaine'> {
   const derniere = relances.filter((r) => r >= echeance).at(-1)
-  const prochaine = derniere ? plusOuvres(derniere, 1) : echeance
+  const prochaine = plusOuvres(derniere ?? echeance, 1)
   const jours: RetardDetail['jours'] = []
   for (let d = derniere ?? plusOuvres(echeance, 1); d <= today && jours.length < 120; d = plusOuvres(d, 1)) {
     jours.push({ jour: d, du: d >= prochaine })

@@ -78,6 +78,7 @@ Mirrors the legacy WinDev main menu (top → bottom). **Per-screen rules, ticket
    - CGV, TVA legal mentions and facturation douanière: ETM only, never on TRM renders.
 4. **Sous-traitants** — Ennoblissement + Tricotage (one screen `SousTraitantsCommandes`, `famille` prop), Factures, Gestion. → `screen_notes.md` § 4, `sous_traitants_status_model.md`, `doctrine_delais.md`.
    - ⚠️ Statuses are computed (`lib/sst-tricotage.ts`, `lib/cycle-ennoblissement.ts`), never the legacy `sstatut`.
+   - ⚠️ **The day of a délai is the partner's, whole**: red / « délai dépassé » from the working day AFTER it (`delaiEchu()`, `lib/relance-retard-sst.ts`, dyer, knitter, yarn; 9177, 2026-12-11).
    - ⚠️ **A given délai is the sous-traitant's engagement**: frozen in `date_delai`, a later one is a report (motif + imputable), an earlier one an announcement only (`refusAvanceDelai()` on every writer). Tricotage Malterre gives its délai itself; a knitting order names no date.
    - ⚠️ **A relance is a mail sent from the order's ONE header « @ » button** (`MailMenuButton`): sending IS the relance. « Passer en urgence » is the one way to ask a date (`lib/urgence-sst.ts`, yarn twin `lib/urgence-fil.ts`); the siren `components/sst/UrgenceIcon.tsx` is the urgency's only icon. The daily Point is gone; the grouped relance replaced it (`lib/relance-groupee-sst.ts`).
    - ⚠️ A roll is received by ONE function, `recevoirPieceFini`: never a second INSERT into `stock_fini` for a réception.

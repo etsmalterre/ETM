@@ -40,7 +40,7 @@ import { SEUIL_EXPEDIE } from './statut-ligne-client.js'
 import { LINE_TYPE_RECTILIGNE } from './sst-line-kind.js'
 import { enAttenteDeReponse, urgenceDemandee, urgencesLignes, type UrgenceLigne } from './urgence-sst.js'
 import { joursOuvresEntre, type Periode } from './jours-ouvres.js'
-import { lireRelancesRetard, retardCalme } from './relance-retard-sst.js'
+import { delaiEchu, lireRelancesRetard, retardCalme } from './relance-retard-sst.js'
 import {
   DELAI_TRM_J, derniereRelance, echeanceDelai, historiqueDelai, lireFaitsDelai, ouvresEntre, relanceDue,
   type EvenementDelai, type FaitsDelai,
@@ -159,9 +159,16 @@ export function urgenceTricotage(
     if (d && (!earliest || d < earliest)) earliest = d
   }
   if (!earliest) return null
+  // The knitter knitting: the délai is its whole day, red from the working day after it
+  // (lib/relance-retard-sst.ts delaiEchu); a passed délai chased by mail is calm until the next
+  // working day. Before the knitting (yarn, launch), the délai coming is ours: red on the day.
+  if (phase === 'en_tricotage') {
+    const echeance = isoDe(ymdOf(earliest))
+    const jour = isoDe(ymdOf(t))
+    return delaiEchu(echeance, jour) && !retardCalme(relancesRetard, echeance, jour) ? 'late' : null
+  }
   const diff = Math.round((earliest.getTime() - t.getTime()) / 86_400_000)
-  if (diff <= 0) return phase === 'en_tricotage' && retardCalme(relancesRetard, isoDe(ymdOf(earliest)), isoDe(ymdOf(t))) ? null : 'late'
-  return null
+  return diff <= 0 ? 'late' : null
 }
 
 const isoDe = (ymd: string) => `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}`
@@ -171,7 +178,7 @@ const isoDe = (ymd: string) => `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slic
 export function delaiDepasseTricotage(c: CommandeTricotage, phase: TricotagePhase, today: Date = new Date()): string | null {
   if (phase !== 'en_tricotage') return null
   const dates = c.lignes.filter((l) => !ligneLivree(l) && /^\d{8}$/.test(l.date_livraison)).map((l) => l.date_livraison).sort()
-  return dates[0] && dates[0] <= ymdOf(today) ? isoDe(dates[0]) : null
+  return dates[0] && delaiEchu(isoDe(dates[0]), isoDe(ymdOf(today))) ? isoDe(dates[0]) : null
 }
 
 /** Where a knitting order stands INSIDE its status: the « Prochaines étapes »

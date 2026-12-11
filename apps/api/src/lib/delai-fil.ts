@@ -23,7 +23,7 @@
 import type { Sql } from 'postgres'
 import { mpsPg } from './mps-pg.js'
 import { ouvresEntre, relanceDue, RELANCE_SUIVANTE_J } from './delai-sst.js'
-import { retardCalme } from './relance-retard-sst.js'
+import { delaiEchu, retardCalme } from './relance-retard-sst.js'
 
 /** Working days a yarn supplier gets after the bon de commande to give its delivery date. */
 export const DELAI_FOURNISSEUR_J = 3
@@ -122,7 +122,8 @@ export function etapeCommandeFil(p: {
   if (datees.length > 0) {
     const date = datees[0]
     const total = Math.max(1, ouvresEntre(demandeLe, date))
-    const depassee = date <= aujourdhui
+    // The supplier's whole day: passed from the working day after it (lib/relance-retard-sst.ts).
+    const depassee = delaiEchu(date, aujourdhui)
     livraison = {
       date, joursTotal: total,
       joursEcoules: Math.min(total, Math.max(0, ouvresEntre(demandeLe, aujourdhui))),
