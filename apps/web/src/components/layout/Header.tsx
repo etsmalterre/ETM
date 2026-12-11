@@ -14,6 +14,7 @@ import { useHeaderActionsSlot } from '@/contexts/HeaderActionsContext'
 import { ProfileModal, userPhotoUrl, type UserProfileMe } from '@/components/profile/ProfileModal'
 import { TicketModal } from '@/components/tickets/TicketModal'
 import { useTicketNotifications } from '@/components/tickets/useTicketNotifications'
+import { fitScreenshot } from '@/components/tickets/screenshot'
 import { NotificationBell } from './NotificationBell'
 import { TacheBulle } from '@/components/notifications/TacheBulle'
 import { useTachesParEcran } from '@/components/notifications/taches-par-ecran'
@@ -82,7 +83,8 @@ export function Header({ onMenuClick }: HeaderProps) {
           filter: (node) => !(node instanceof Element && node.hasAttribute('data-dialog-root')),
         })
         if (blob) {
-          setScreenshot(new File([blob], `capture_${Date.now()}.png`, { type: 'image/png' }))
+          // A big screen's PNG can pass the tracker's 5 MB: re-encode it (#1460).
+          setScreenshot(await fitScreenshot(blob))
         }
       } catch {
         // Capture failure must not block reporting — the modal is already open.

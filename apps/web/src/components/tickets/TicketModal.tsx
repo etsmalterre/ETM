@@ -254,24 +254,26 @@ export function TicketModal({ open, onOpenChange, initialScreenshot, capturingSc
     if (view === 'list' && closedUnread > 0) setClosedOpen(true)
   }, [view, closedUnread])
 
-  const addFiles = (files: FileList | File[]) => {
+  /** Adds the files to the ticket; false (with the reason shown) when refused. */
+  const addFiles = (files: FileList | File[]): boolean => {
     setAttachmentError(null)
     const newFiles = Array.from(files)
     if (attachments.length + newFiles.length > MAX_FILES) {
       setAttachmentError(`Maximum ${MAX_FILES} fichiers`)
-      return
+      return false
     }
     for (const f of newFiles) {
       if (f.size > MAX_SIZE) {
         setAttachmentError(`"${f.name}" dépasse 5 Mo`)
-        return
+        return false
       }
       if (!ACCEPTED_TYPES.includes(f.type)) {
         setAttachmentError(`"${f.name}" : format non supporté (PNG, JPEG, WebP, PDF)`)
-        return
+        return false
       }
     }
     setAttachments((prev) => [...prev, ...newFiles])
+    return true
   }
 
   const removeAttachment = (index: number) => {
@@ -280,8 +282,9 @@ export function TicketModal({ open, onOpenChange, initialScreenshot, capturingSc
   }
 
   const addScreenshot = () => {
-    if (initialScreenshot) {
-      addFiles([initialScreenshot])
+    // "Capture ajoutée" only when it really is: a refused capture used to flip
+    // the button anyway, and the ticket left without it (#1460).
+    if (initialScreenshot && addFiles([initialScreenshot])) {
       setScreenshotUsed(true)
     }
   }
