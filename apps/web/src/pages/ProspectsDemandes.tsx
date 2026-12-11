@@ -772,6 +772,16 @@ function KV({ label, value }: { label: string; value: React.ReactNode }) {
   )
 }
 
+/** A read-mode field of the centre panel: label above, value under it. */
+function Champ({ label, value, className }: { label: string; value: React.ReactNode; className?: string }) {
+  return (
+    <div className={cn('min-w-0', className)}>
+      <p className="text-[11px] text-muted-foreground">{label}</p>
+      <div className="text-sm font-medium truncate mt-0.5">{value || <span className="text-muted-foreground font-normal">—</span>}</div>
+    </div>
+  )
+}
+
 function SectionCard({
   title, icon: Icon, isEditing, children,
 }: {
@@ -827,47 +837,59 @@ function DetailMain({
     <div className="flex-1 min-h-0 overflow-auto space-y-4 scrollbar-transparent pr-1">
       <SectionCard title="Coordonnées" icon={Info} isEditing={isEditing}>
         {isEditing ? (
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <LabeledInput label="Prénom" value={editPrenom} onChange={onEditPrenom} />
             <LabeledInput label="Nom" value={editNom} onChange={onEditNom} />
-            <LabeledInput label="Société" value={editSociete} onChange={onEditSociete} className="col-span-2" />
+            <LabeledInput label="Société" value={editSociete} onChange={onEditSociete} className="col-span-full" />
             <LabeledInput label="Email" value={editEmail} onChange={onEditEmail} type="email" />
             <LabeledInput label="Téléphone" value={editTelephone} onChange={onEditTelephone} />
           </div>
         ) : (
-          <div className="space-y-0.5">
-            <KV label="Prénom" value={demande.prenom} />
-            <KV label="Nom" value={demande.nom} />
-            <KV label="Société" value={demande.societe} />
-            <KV
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-6 gap-y-3">
+            <Champ label="Prénom" value={demande.prenom} />
+            <Champ label="Nom" value={demande.nom} />
+            <Champ label="Société" value={demande.societe} />
+            <Champ
               label="Email"
-              value={demande.email ? (
-                <span className="inline-flex items-center gap-1.5"><Mail className="h-3 w-3 text-muted-foreground" />{demande.email}</span>
+              className="sm:col-span-2"
+              value={demande.email.trim() ? (
+                <a href={`mailto:${demande.email.trim()}`} className="inline-flex items-center gap-1.5 text-accent-blue hover:underline min-w-0">
+                  <Mail className="h-3.5 w-3.5 flex-shrink-0" /><span className="truncate">{demande.email.trim()}</span>
+                </a>
               ) : ''}
             />
-            <KV
+            <Champ
               label="Téléphone"
-              value={demande.telephone ? (
-                <span className="inline-flex items-center gap-1.5"><Phone className="h-3 w-3 text-muted-foreground" />{demande.telephone}</span>
+              value={demande.telephone.trim() ? (
+                <a href={`tel:${demande.telephone.replace(/\s+/g, '')}`} className="inline-flex items-center gap-1.5 text-accent-blue hover:underline tabular-nums">
+                  <Phone className="h-3.5 w-3.5 flex-shrink-0" />{demande.telephone.trim()}
+                </a>
               ) : ''}
             />
           </div>
         )}
-      </SectionCard>
 
-      <SectionCard title="Observation" icon={StickyNote} isEditing={isEditing}>
-        {isEditing ? (
-          <textarea
-            value={editObservation}
-            onChange={(e) => onEditObservation(e.target.value)}
-            rows={4}
-            placeholder="Observation sur la demande..."
-            className="w-full rounded-md border border-input bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring resize-y"
-          />
-        ) : demande.observation.trim() ? (
-          <p className="text-sm text-muted-foreground whitespace-pre-line">{demande.observation}</p>
-        ) : (
-          <p className="text-sm text-muted-foreground italic">Aucune observation</p>
+        {/* The observation is the request's own words: it reads under the contact,
+            not in a card of its own. Hidden in view mode when there is none. */}
+        {(isEditing || demande.observation.trim()) && (
+          <div className="mt-4 pt-3 border-t border-border/60">
+            <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground mb-1.5">
+              <StickyNote className="h-3.5 w-3.5" />Observation
+            </p>
+            {isEditing ? (
+              <textarea
+                value={editObservation}
+                onChange={(e) => onEditObservation(e.target.value)}
+                rows={4}
+                placeholder="Observation sur la demande..."
+                className="w-full rounded-md border border-input bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring resize-y"
+              />
+            ) : (
+              <p className="text-sm whitespace-pre-line rounded-md bg-zinc-100/80 border-l-2 border-l-accent/60 px-3 py-2">
+                {demande.observation.trim()}
+              </p>
+            )}
+          </div>
         )}
       </SectionCard>
 

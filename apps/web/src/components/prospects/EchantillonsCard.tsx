@@ -5,9 +5,9 @@
 // read-only here and its shipping facts come back from Expe.
 // API: /prospects/:id/echantillons (routes/prospects.ts, lib/expe-echantillons.ts).
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Package, Plus, Pencil, Trash2, Loader2, AlertCircle, X, Truck, Paperclip } from 'lucide-react'
+import { Package, Plus, Pencil, Trash2, Loader2, AlertCircle, X, Truck, Paperclip, ChevronDown, CheckCircle2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { PopoverSelect, SearchableCombobox } from '@/components/ui/popover-select'
@@ -79,13 +79,6 @@ const inputClass = 'w-full h-9 px-2.5 text-sm rounded-md border border-input bg-
 function fmtJour(iso: string | null | undefined): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso ?? '')
   return m ? `${m[3]}/${m[2]}/${m[1]}` : ''
-}
-
-/** 'YYYY-MM-DD HH:MM:SS' to 'jj/mm/aaaa à HH:MM'. */
-function fmtMoment(iso: string): string {
-  const jour = fmtJour(iso)
-  const h = /[ T](\d{2}):(\d{2})/.exec(iso)
-  return h ? `${jour} à ${h[1]}:${h[2]}` : jour
 }
 
 /** The API's French reason of a 4xx, else a generic line. */
@@ -201,63 +194,128 @@ function EnvoiItem({
   onSupprimer: () => void
 }) {
   const libre = envoi.idenvoi === null
+  const livre = !!envoi.livre_le
+  // Only the envoi still to ship stays open: the ones gone are history.
+  const [ouvert, setOuvert] = useState(libre)
+
+  const jour = fmtJour(envoi.cree_le)
+  const heure = /[ T](\d{2}):(\d{2})/.exec(envoi.cree_le)
+  const auteur = envoi.cree_par.trim()
+  const sousTitre = [heure ? `${heure[1]}:${heure[2]}` : '', auteur].filter(Boolean).join(' · ')
   const parti = [
     envoi.parti_le ? `Parti le ${fmtJour(envoi.parti_le)}` : '',
     envoi.transporteur.trim(),
     envoi.numero_suivi.trim() ? `N° ${envoi.numero_suivi.trim()}` : '',
   ].filter(Boolean).join(' · ')
 
+  const avecColoris = envoi.lignes.some((l) => l.coloris.trim())
+  const avecPrecision = envoi.lignes.some((l) => l.precision.trim())
+  const nb = envoi.lignes.length
+
+  const Icone = livre ? CheckCircle2 : libre ? Package : Truck
+  const ton = livre
+    ? { edge: 'border-l-green-500/60', box: 'bg-green-500/10', icon: 'text-green-600' }
+    : libre
+      ? { edge: 'border-l-primary/50', box: 'bg-primary/10', icon: 'text-primary' }
+      : { edge: 'border-l-border', box: 'bg-muted', icon: 'text-muted-foreground' }
+
   return (
-    <div className="group rounded-lg border bg-card p-3">
-      <div className="flex items-start gap-2">
-        <div className="min-w-0 flex-1">
-          <p className="text-[11px] text-muted-foreground">
-            {fmtMoment(envoi.cree_le)}{envoi.cree_par.trim() ? ` · ${envoi.cree_par.trim()}` : ''}
-          </p>
+    <div className={cn('group rounded-lg border-l-4 border border-border/60 bg-zinc-100/80', ton.edge)}>
+      {/* Header: the envoi's identity, its Expe state, its gestures. A click folds it. */}
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={ouvert}
+        onClick={() => setOuvert((o) => !o)}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOuvert((o) => !o) } }}
+        className="flex items-center gap-2.5 p-3 cursor-pointer select-none"
+      >
+        <div className={cn('h-8 w-8 rounded-md flex items-center justify-center flex-shrink-0', ton.box)}>
+          <Icone className={cn('h-4 w-4', ton.icon)} />
         </div>
-        <span className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-700 flex-shrink-0">
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-semibold truncate">
+            Envoi du {jour}
+            <span className="ml-2 font-normal text-muted-foreground">
+              {nb} référence{nb > 1 ? 's' : ''}
+            </span>
+          </p>
+          <p className="text-[11px] text-muted-foreground truncate">{sousTitre}</p>
+        </div>
+        <span
+          className={cn(
+            'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium flex-shrink-0',
+            livre
+              ? 'border-green-200 bg-green-50 text-green-700'
+              : libre
+                ? 'border-primary/20 bg-primary/10 text-primary'
+                : 'border-zinc-200 bg-white text-zinc-700',
+          )}
+        >
           <Truck className="h-2.5 w-2.5" />
-          {libre ? 'À faire partir (Expe)' : `Transport N° ${envoi.idenvoi}`}
+          {livre ? `Livré le ${fmtJour(envoi.livre_le)}` : libre ? 'À faire partir (Expe)' : `Transport N° ${envoi.idenvoi}`}
         </span>
         {libre && peutEcrire && (
           <div className="flex items-center gap-0.5 flex-shrink-0">
-            <Button variant="ghost" size="icon" className="h-6 w-6" title="Modifier" onClick={onModifier}>
+            <Button
+              variant="ghost" size="icon" className="h-7 w-7" title="Modifier"
+              onClick={(e) => { e.stopPropagation(); onModifier() }}
+            >
               <Pencil className="h-3.5 w-3.5" />
             </Button>
-            <Button variant="ghost" size="icon" className="h-6 w-6 hover:text-destructive" title="Supprimer" onClick={onSupprimer}>
+            <Button
+              variant="ghost" size="icon" className="h-7 w-7 text-destructive hover:text-destructive" title="Supprimer"
+              onClick={(e) => { e.stopPropagation(); onSupprimer() }}
+            >
               <Trash2 className="h-3.5 w-3.5" />
             </Button>
           </div>
         )}
+        <ChevronDown className={cn('h-4 w-4 text-muted-foreground flex-shrink-0 transition-transform', ouvert && 'rotate-180')} />
       </div>
 
-      {envoi.lignes.length > 0 && (
-        <ul className="mt-2 space-y-1">
-          {envoi.lignes.map((l) => (
-            <li key={l.id} className="text-sm flex flex-wrap items-baseline gap-x-2">
-              <span className="font-semibold">{l.reference}</span>
-              {l.designation.trim() && <span className="text-xs text-muted-foreground">{l.designation.trim()}</span>}
-              {l.coloris.trim() && <span className="text-xs">{l.coloris.trim()}</span>}
-              {l.precision.trim() && <span className="text-xs text-muted-foreground italic">{l.precision.trim()}</span>}
-            </li>
-          ))}
-        </ul>
-      )}
+      {ouvert && (
+        <div className="px-3 pb-3 space-y-2">
+          {nb > 0 && (
+            <div className="rounded-md border border-border/60 bg-card overflow-hidden">
+              <table className="w-full text-sm">
+                <thead className="bg-zinc-200/60 border-b border-border/60">
+                  <tr className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                    <th className="px-3 py-1.5 text-left font-semibold w-24">Réf.</th>
+                    <th className="px-3 py-1.5 text-left font-semibold">Désignation</th>
+                    {avecColoris && <th className="px-3 py-1.5 text-left font-semibold">Coloris</th>}
+                    {avecPrecision && <th className="px-3 py-1.5 text-left font-semibold">Précision</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {envoi.lignes.map((l) => (
+                    <tr key={l.id} className="border-b border-border/40 last:border-b-0 align-baseline">
+                      <td className="px-3 py-1.5 font-semibold tabular-nums whitespace-nowrap">{l.reference}</td>
+                      <td className="px-3 py-1.5 text-muted-foreground">{l.designation.trim() || '—'}</td>
+                      {avecColoris && <td className="px-3 py-1.5">{l.coloris.trim() || <span className="text-muted-foreground">—</span>}</td>}
+                      {avecPrecision && <td className="px-3 py-1.5 text-muted-foreground italic">{l.precision.trim()}</td>}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
 
-      {envoi.a_joindre.trim() && (
-        <div className="flex items-start gap-1.5 mt-2">
-          <Paperclip className="h-3 w-3 text-muted-foreground/50 flex-shrink-0 mt-0.5" />
-          <p className="text-[11px] text-muted-foreground whitespace-pre-line">
-            <span className="font-medium">À joindre aussi : </span>{envoi.a_joindre.trim()}
-          </p>
-        </div>
-      )}
+          {envoi.a_joindre.trim() && (
+            <div className="flex items-start gap-1.5">
+              <Paperclip className="h-3.5 w-3.5 text-muted-foreground/60 flex-shrink-0 mt-0.5" />
+              <p className="text-xs text-muted-foreground whitespace-pre-line">
+                <span className="font-medium text-foreground">À joindre aussi : </span>{envoi.a_joindre.trim()}
+              </p>
+            </div>
+          )}
 
-      {!libre && (
-        <div className="mt-2 space-y-0.5 text-[11px] text-muted-foreground">
-          {parti && <p>{parti}</p>}
-          {envoi.livre_le && <p>Livré le {fmtJour(envoi.livre_le)}</p>}
-          {peutEcrire && <p className="italic">Dans le transport N° {envoi.idenvoi} d'Expe : défaites-le dans Expe pour modifier l'envoi.</p>}
+          {!libre && (
+            <div className="space-y-0.5 text-[11px] text-muted-foreground">
+              {parti && <p>{parti}</p>}
+              {peutEcrire && <p className="italic">Dans le transport N° {envoi.idenvoi} d'Expe : défaites-le dans Expe pour modifier l'envoi.</p>}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -307,21 +365,35 @@ function EnvoiEchantillonsDialog({
     setLignes((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)))
   const vide = lignes.every((l) => l.idref_fini === 0) && !aJoindre.trim()
 
+  // A line added lands at the bottom of a list that may scroll: bring it into view.
+  const listeRef = useRef<HTMLDivElement>(null)
+  const nbLignes = useRef(lignes.length)
+  useEffect(() => {
+    if (lignes.length > nbLignes.current) {
+      const el = listeRef.current
+      if (el) el.scrollTop = el.scrollHeight
+    }
+    nbLignes.current = lignes.length
+  }, [lignes.length])
+
   return (
     <Dialog open onOpenChange={(o) => (!o ? onClose() : undefined)}>
-      <DialogContent className="max-w-3xl" onClose={onClose}>
-        <DialogHeader>
+      {/* Capped to the screen: only the lines scroll, the title and the buttons stay (#1463). */}
+      <DialogContent className="max-w-3xl max-h-[90dvh] flex flex-col" onClose={onClose}>
+        <DialogHeader className="flex-shrink-0">
           <DialogTitle className="flex items-center gap-2">
             <Package className="h-5 w-5 text-accent" />
             {envoi ? "Modifier l'envoi d'échantillons" : 'Envoyer des échantillons'}
           </DialogTitle>
         </DialogHeader>
 
-        <div className="mt-4 space-y-4">
+        <div className="mt-4 flex-shrink-0 grid grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)_28px] gap-2 px-1 text-xs font-medium text-muted-foreground">
+          <span>Référence</span><span>Coloris</span><span>Précision</span><span />
+        </div>
+
+        {/* px-1 keeps the focus rings clear of the scroll clip. */}
+        <div ref={listeRef} className="mt-2 flex-1 min-h-0 overflow-y-auto scrollbar-transparent px-1 pb-1 space-y-4">
           <div className="space-y-2">
-            <div className="grid grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)_28px] gap-2 text-xs font-medium text-muted-foreground">
-              <span>Référence</span><span>Coloris</span><span>Précision</span><span />
-            </div>
             {lignes.map((l) => (
               <div key={l.key} className="grid grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)_28px] gap-2 items-center">
                 <SearchableCombobox<RefFiniRow>
@@ -356,8 +428,13 @@ function EnvoiEchantillonsDialog({
                 </Button>
               </div>
             ))}
-            <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground" onClick={() => setLignes((ls) => [...ls, ligneVide()])}>
-              <Plus className="h-4 w-4 mr-1.5" />Ajouter une référence
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setLignes((ls) => [...ls, ligneVide()])}
+              className="w-full text-muted-foreground hover:text-accent hover:bg-accent/5 border border-dashed border-border/60 hover:border-accent/40"
+            >
+              <Plus className="h-3.5 w-3.5 mr-1.5" />Ajouter une référence
             </Button>
           </div>
 
@@ -375,12 +452,12 @@ function EnvoiEchantillonsDialog({
         </div>
 
         {saveMut.isError && (
-          <div className="mt-3 flex items-center gap-1.5 text-xs text-destructive">
+          <div className="mt-3 flex-shrink-0 flex items-center gap-1.5 text-xs text-destructive">
             <AlertCircle className="h-3.5 w-3.5" /><span>{messageErreur(saveMut.error)}</span>
           </div>
         )}
 
-        <DialogFooter className="mt-4">
+        <DialogFooter className="mt-4 flex-shrink-0">
           <Button variant="outline" onClick={onClose}>Annuler</Button>
           <Button onClick={() => saveMut.mutate()} disabled={vide || saveMut.isPending}>
             {saveMut.isPending && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
