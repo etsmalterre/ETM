@@ -43,7 +43,7 @@ Règles :
 Réponds en JSON : "raison" = une phrase courte en français qui dit ce que tu as compris du mail, puis "categories" = la liste des catégories, la principale d’abord.`
 
 /** Replace one exact passage of a prompt; throws if it is not there. */
-function remplacer(prompt: string, avant: string, apres: string): string {
+export function remplacer(prompt: string, avant: string, apres: string): string {
   if (!prompt.includes(avant)) throw new Error(`prompt: passage introuvable « ${avant.slice(0, 60)} »`)
   return prompt.replace(avant, apres)
 }

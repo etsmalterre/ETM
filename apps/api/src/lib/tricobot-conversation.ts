@@ -10,9 +10,14 @@
 // data-legacy-message-id), which is what every run stores in `message`.
 // Those ids are PER MAILBOX: the same mail in isabelle@ has other ids, so a
 // conversation is only matched against the agents that read that mailbox.
+// One Triage per mailbox (contact@, isabelle@ since 2026-12-11): the panel
+// shows the one of the mailbox open in Gmail. A confidential Triage's runs are
+// masked for whoever is not one of its readers (lib/agents/triage/acces.ts).
 
 import { lireRuns, noteBinaire, type AgentRun, type Evaluation, type RunStatut } from './agents/store.js'
-import { correctionTransmet, TRIAGE_BOITE, TRIAGE_SLUG, resultatTriage } from './agents/triage/agent.js'
+import { correctionTransmet, resultatTriage } from './agents/triage/agent.js'
+import { TRIAGES, triageDe } from './agents/triage/constantes.js'
+import { masquerRunTriage } from './agents/triage/acces.js'
 import { CATEGORIES } from './agents/triage/categories.js'
 import { BL_ENNOBLISSEUR_BOITE, BL_ENNOBLISSEUR_SLUG, type ResultatBl } from './agents/bl-ennoblisseur.js'
 import { FACTURES_SST_BOITE, FACTURES_SST_SLUG, type ResultatFacture } from './agents/factures-sst/agent.js'
@@ -165,7 +170,7 @@ export function agentsDeLaBoite(boite: string | null): Set<string> {
   const b = boite?.trim().toLowerCase() ?? null
   const out = new Set<string>()
   const lit = (adresse: string) => b === null || adresse.toLowerCase() === b
-  if (lit(TRIAGE_BOITE)) out.add(TRIAGE_SLUG)
+  for (const t of TRIAGES) if (lit(t.boite)) out.add(t.slug)
   if (lit(BL_ENNOBLISSEUR_BOITE)) out.add(BL_ENNOBLISSEUR_SLUG)
   if (lit(FACTURES_SST_BOITE)) out.add(FACTURES_SST_SLUG)
   return out
@@ -193,9 +198,9 @@ function triageVue(r: AgentRun): TriageVue {
     piecesJointes: t.piecesJointes ?? [],
     transmissions: (t.transmissions ?? []).map((x) => ({ agent: x.agent, nom: x.nom, statut: x.statut, raison: x.raison, runs: x.runs ?? [] })),
     corrections: (t.corrections ?? []).map((c) => ({ avant: c.avant, apres: c.apres, commentaire: c.commentaire, par: c.par?.nom ?? '', le: c.le })),
-    cheminCorrection: `/agents-ia/${TRIAGE_SLUG}/runs/${encodeURIComponent(r.id)}/categories`,
+    cheminCorrection: `/agents-ia/${r.slug}/runs/${encodeURIComponent(r.id)}/categories`,
     correctionTransmet: correctionTransmet(r),
-    lien: lienRun(TRIAGE_SLUG, r.id),
+    lien: lienRun(r.slug, r.id),
   }
 }
 
@@ -317,7 +322,7 @@ export function construireConversation(e: EntreeConversation): ConversationVue {
 
   // Newest triage of a message wins (a failed one retried leaves several).
   const triageLe = new Map<string, string>()
-  for (const r of runsDe(TRIAGE_SLUG)) {
+  for (const r of TRIAGES.flatMap((t) => runsDe(t.slug))) {
     const v = message(r)
     if (!v.triage || r.createdAt >= triageLe.get(v.id)!) {
       v.triage = triageVue(r)
@@ -384,10 +389,17 @@ async function facturesPg(runs: readonly AgentRun[]): Promise<FacturePg[]> {
   return [...out.values()]
 }
 
-export async function chargerConversation(boite: string | null, threadId: string | null, messageIds: readonly string[]): Promise<ConversationVue> {
+/** `masques` = the confidential Triages the caller may not read: their runs
+ *  leave masked (no reason, attachment names nor words of a correction). */
+export async function chargerConversation(
+  boite: string | null, threadId: string | null, messageIds: readonly string[], masques: ReadonlySet<string> = new Set(),
+): Promise<ConversationVue> {
   const agents = agentsDeLaBoite(boite)
   const runs: Record<string, AgentRun[]> = {}
-  await Promise.all([...agents].map(async (slug) => { runs[slug] = await lireRuns(slug) }))
+  await Promise.all([...agents].map(async (slug) => {
+    const xs = await lireRuns(slug)
+    runs[slug] = masques.has(slug) && triageDe(slug) ? xs.map(masquerRunTriage) : xs
+  }))
   // Only the invoices of this conversation's runs are read from PG.
   const vide = construireConversation({ boite, threadId, messageIds, runs, factures: [] })
   const ids = new Set(vide.messages.flatMap((m) => m.factures.map((f) => f.runId)))

@@ -81,15 +81,28 @@ describe('construireConversation', () => {
   })
 
   it('matches nothing in a mailbox no agent reads (Gmail ids are per mailbox)', () => {
-    const c = construireConversation({ boite: 'isabelle@etsmalterre.com', threadId: MAIL.threadId, messageIds: [MAIL.id], runs, factures: [] })
+    const c = construireConversation({ boite: 'l.tellier@etsmalterre.com', threadId: MAIL.threadId, messageIds: [MAIL.id], runs, factures: [] })
     expect(c.suivie).toBe(false)
     expect(c.messages).toEqual([])
+  })
+
+  it('isabelle@ is read by its own Triage only: never contact@\'s runs, its own with its own correction path', () => {
+    const c = construireConversation({ boite: 'isabelle@etsmalterre.com', threadId: MAIL.threadId, messageIds: [MAIL.id], runs, factures: [] })
+    expect(c.suivie).toBe(true)
+    expect(c.messages).toEqual([])
+    const propre = (runs.triage ?? []).map((r) => ({ ...r, slug: 'triage-isabelle' }))
+    const d = construireConversation({ boite: 'isabelle@etsmalterre.com', threadId: MAIL.threadId, messageIds: [], runs: { 'triage-isabelle': propre }, factures: [] })
+    expect(d.messages.length).toBeGreaterThan(0)
+    const t = d.messages.find((m) => m.triage)!.triage!
+    expect(t.cheminCorrection.startsWith('/agents-ia/triage-isabelle/runs/')).toBe(true)
+    expect(t.correctionTransmet).toBe(false)
   })
 })
 
 describe('agentsDeLaBoite', () => {
   it('is case-insensitive', () => {
     expect([...agentsDeLaBoite('Contact@EtsMalterre.com')].sort()).toEqual(['bl-ennoblisseur', 'factures-ennoblisseur', 'triage'])
+    expect([...agentsDeLaBoite('Isabelle@EtsMalterre.com')]).toEqual(['triage-isabelle'])
   })
 })
 

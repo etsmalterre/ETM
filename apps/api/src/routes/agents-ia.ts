@@ -15,7 +15,7 @@ import multer from 'multer'
 import { z } from 'zod'
 import { query, queryRaw, fixEncoding } from '../lib/hfsql-auto.js'
 import { isEffectiveAdmin } from '../lib/auth.js'
-import { agentDef, agentsDe, type AgentDef } from '../lib/agents/catalog.js'
+import { agentDef, agentsDe, dossierDef, dossiersDe, type AgentDef } from '../lib/agents/catalog.js'
 import { avecScope, scopeDe, type AgentsIaScope, type DroitIa } from '../lib/agents/app-scope.js'
 import {
   AGENT_MODES,
@@ -45,7 +45,9 @@ import { formerTricobot, traiterPoint, TraitementInvalide } from '../lib/agents/
 import { lireHistorique, versionDesPoints } from '../lib/agents/superviseur/historique.js'
 import { CHAT_MODELS } from '../lib/mistral.js'
 import { gmailLectureErreur, lireFil, lirePieceJointe } from '../lib/gmail-reader.js'
-import { correctionTransmet, corrigerTriage, CorrectionInvalide, TRIAGE_BOITE, TRIAGE_SLUG } from '../lib/agents/triage/agent.js'
+import { correctionTransmet, corrigerTriage, CorrectionInvalide } from '../lib/agents/triage/agent.js'
+import { triageDe, type BoiteTriage } from '../lib/agents/triage/constantes.js'
+import { lecteurAgent, lecteurTriage, masquerRunTriage } from '../lib/agents/triage/acces.js'
 import { CATEGORIES } from '../lib/agents/triage/categories.js'
 import { BL_ENNOBLISSEUR_SLUG, etiqueterVerifie } from '../lib/agents/bl-ennoblisseur.js'
 import { rouleauxEnStock, type RouleauEnStock } from '../lib/agents/bl-ennoblisseur-db.js'
@@ -139,6 +141,16 @@ function agentOu404(req: Request, res: Response): AgentDef | null {
   const def = agentDef(req.params.slug, scopeDe(res).app)
   if (!def) res.status(404).json({ error: 'agent inconnu' })
   return def ?? null
+}
+
+/** A run as the caller may see it: a confidential Triage's content is masked
+ *  for whoever is not one of its readers (lib/agents/triage/acces.ts). */
+const vuPar = (lecteur: boolean) => (r: AgentRun): AgentRun => (lecteur ? r : masquerRunTriage(r))
+
+/** One run sent back after a write (notes, « vérifié »), as the caller may see it. */
+async function envoyerRun(req: Request, res: Response, def: AgentDef, r: AgentRun): Promise<void> {
+  const v = vuPar(await lecteurAgent(req, def.slug))(r)
+  res.json({ ...v, ...apportDuRun(def, v) })
 }
 
 /** The skill a run exercised: the one it names, else the agent's first skill
@@ -237,19 +249,27 @@ function allege(r: AgentRun) {
   }
 }
 
-async function vueAgent(def: AgentDef) {
+async function vueAgent(def: AgentDef, req: Request) {
   // BL read in observation: compared with the réception once the lot is in stock (throttled, never throws).
   if (def.slug === BL_ENNOBLISSEUR_SLUG) void comparerObservationsBl(def.slug)
   const [state, runs] = await Promise.all([lireEtat(def.slug, def.versionInitiale), runsDe(def)])
   const v = versionActive(state)
   // An agent the Triage hands mail to: where its mail comes from right now.
   const relais = def.slug in DESTINATAIRES ? await relaisTriage() : null
+  const dossier = def.groupe ? dossierDef(def.groupe) ?? null : null
+  // A Triage (one per mailbox): its mailbox, whether it hands mail over, and
+  // whether the caller may read its mails and correct them.
+  const t = triageDe(def.slug)
+  const triage = t ? { boite: t.boite, transmet: t.transmet, confidentiel: t.lecteurs !== null, lecteur: await lecteurTriage(req, t) } : null
   return {
     relais,
+    triage,
     slug: def.slug,
     nom: def.nom,
     /** The agent whose group shows it (« Factures » under « Flux Ennoblisseur »); null = on its own. */
     groupe: def.groupe ?? null,
+    /** The folder `groupe` names (« Triage »), null when it names an agent or nothing. */
+    dossier: dossier ? { cle: dossier.cle, nom: dossier.nom, description: dossier.description } : null,
     description: def.description,
     declencheur: def.declencheur,
     ecritures: def.ecritures,
@@ -332,11 +352,18 @@ async function vueCompetences(def: AgentDef, runs: AgentRun[], state: AgentState
 routes.get('/', async (req, res) => {
   if (session(req, res) === null) return
   try {
-    res.json(await Promise.all(agentsDe(scopeDe(res).app).map(vueAgent)))
+    res.json(await Promise.all(agentsDe(scopeDe(res).app).map((d) => vueAgent(d, req))))
   } catch (err) {
     console.error('[agents-ia] list failed:', err)
     res.status(500).json({ error: 'Internal server error' })
   }
+})
+
+/** Agents IA's folders (« Triage »): a name over agents, never an agent — no
+ *  prompt, mode nor score. Its agents name it in their `groupe`. */
+routes.get('/dossiers', (req, res) => {
+  if (session(req, res) === null) return
+  res.json(dossiersDe(scopeDe(res).app).map((d) => ({ cle: d.cle, nom: d.nom, description: d.description })))
 })
 
 routes.get('/:slug', async (req, res) => {
@@ -346,7 +373,7 @@ routes.get('/:slug', async (req, res) => {
   try {
     const state = await lireEtat(def.slug, def.versionInitiale)
     res.json({
-      ...(await vueAgent(def)),
+      ...(await vueAgent(def, req)),
       activeVersion: state.activeVersion,
       versions: [...state.versions].reverse(),
       // The prompts one version reads with, when there are several (the BL: one per dyer).
@@ -375,7 +402,7 @@ routes.patch('/:slug', async (req, res) => {
   if (def.competences?.length) { res.status(400).json({ error: 'Le mode se règle compétence par compétence.' }); return }
   try {
     await changerMode(def.slug, def.versionInitiale, p.data.mode as AgentState['mode'], await auteur(uid))
-    res.json(await vueAgent(def))
+    res.json(await vueAgent(def, req))
   } catch (err) {
     console.error('[agents-ia] mode failed:', err)
     res.status(500).json({ error: 'Internal server error' })
@@ -403,7 +430,7 @@ routes.patch('/:slug/competences/:cle', async (req, res) => {
   try {
     const defauts = Object.fromEntries((def.competences ?? []).map((x) => [x.cle, x.defaut]))
     await changerModeCompetence(def.slug, def.versionInitiale, c.cle, { mode: p.data.mode, taux: p.data.taux, fenetre: p.data.fenetre ?? FENETRE_DEFAUT }, await auteur(uid), defauts)
-    res.json(await vueAgent(def))
+    res.json(await vueAgent(def, req))
   } catch (err) {
     console.error('[agents-ia] competence mode failed:', err)
     res.status(500).json({ error: 'Internal server error' })
@@ -425,7 +452,7 @@ routes.patch('/:slug/competences/:cle/cycle', async (req, res) => {
   if (!p.success) { res.status(400).json({ error: 'cycle invalide' }); return }
   try {
     await reglerCycle(def.slug, def.versionInitiale, c.cle, c.defaut, p.data)
-    res.json(await vueAgent(def))
+    res.json(await vueAgent(def, req))
   } catch (err) {
     console.error('[agents-ia] competence cycle failed:', err)
     res.status(500).json({ error: 'Internal server error' })
@@ -494,7 +521,7 @@ routes.patch('/:slug/options', async (req, res) => {
   try {
     await changerOption(def.slug, def.versionInitiale, p.data.cle, p.data.valeur)
     console.log(`[agents-ia] ${def.slug}: option ${p.data.cle} = ${p.data.valeur} by user ${uid}`)
-    res.json(await vueAgent(def))
+    res.json(await vueAgent(def, req))
   } catch (err) {
     console.error('[agents-ia] option failed:', err)
     res.status(500).json({ error: 'Internal server error' })
@@ -576,7 +603,7 @@ routes.get('/:slug/runs', async (req, res) => {
       .filter((r) => (!version || r.version === version) && parCompetence(r) && (!statut || statut.includes(r.statut)) && !sans.includes(r.statut) && parNote(r) && parCategorie(r))
       .reverse()
     const limit = Math.min(500, Math.max(1, parseInt(String(req.query.limit ?? '200'), 10) || 200))
-    const page = runs.slice(0, limit)
+    const page = runs.slice(0, limit).map(vuPar(await lecteurAgent(req, def.slug)))
     // `notes`: the scores ?note= matches on, so the screen can filter its tags without a round trip.
     res.json({ total: runs.length, runs: page.map((r) => ({ ...allege(r), notes: [...notesDuRun(r)], ...apportDuRun(def, r) })) })
   } catch (err) {
@@ -589,8 +616,10 @@ routes.get('/:slug/runs/:id', async (req, res) => {
   if (session(req, res) === null) return
   const def = agentOu404(req, res)
   if (!def) return
-  const r = await runDe(def, req.params.id)
-  if (!r) { res.status(404).json({ error: 'exécution introuvable' }); return }
+  const brut = await runDe(def, req.params.id)
+  if (!brut) { res.status(404).json({ error: 'exécution introuvable' }); return }
+  const lecteur = await lecteurAgent(req, def.slug)
+  const r = vuPar(lecteur)(brut)
   // A BL: the rolls of its lot as they stand in stock, so the dialog shows what
   // the réception kept, whether or not Tricobot pre-filled it. Best effort.
   let enStock: RouleauEnStock[] | null = null
@@ -604,7 +633,8 @@ routes.get('/:slug/runs/:id', async (req, res) => {
   // A Triage run: whether correcting it now would hand the mail to the new
   // category's agent (never for an old mail), so no dialog promises a
   // hand-over that will not happen.
-  const triage = def.slug === TRIAGE_SLUG ? { correctionTransmet: correctionTransmet(r) } : {}
+  // `lecteur`: whether the caller may open its mail and correct it (a confidential mailbox).
+  const triage = triageDe(def.slug) ? { correctionTransmet: correctionTransmet(r), lecteur } : {}
   res.json({ ...r, ...(enStock ? { enStock } : {}), ...apportDuRun(def, r), ...triage })
 })
 
@@ -674,7 +704,7 @@ routes.post('/:slug/runs/:id/notes-dev', async (req, res) => {
   const note = { commentaire: p.data.commentaire, par: await auteur(uid), le: new Date().toISOString() }
   const r = await modifierRun(def.slug, req.params.id, (x) => { x.notesDev = [...(x.notesDev ?? []), note] })
   if (!r) { res.status(404).json({ error: 'exécution introuvable' }); return }
-  res.json({ ...r, ...apportDuRun(def, r) })
+  await envoyerRun(req, res, def, r)
 })
 
 /** Remove one note, identified by its timestamp. */
@@ -685,7 +715,7 @@ routes.delete('/:slug/runs/:id/notes-dev/:le', async (req, res) => {
   if (!def) return
   const r = await modifierRun(def.slug, req.params.id, (x) => { x.notesDev = (x.notesDev ?? []).filter((n) => n.le !== req.params.le) })
   if (!r) { res.status(404).json({ error: 'exécution introuvable' }); return }
-  res.json({ ...r, ...apportDuRun(def, r) })
+  await envoyerRun(req, res, def, r)
 })
 
 // ── Score correction (BL Ennoblisseur) ───────────────────
@@ -707,7 +737,7 @@ routes.put('/:slug/runs/:id/evaluation', async (req, res) => {
   if (uid === null) return
   const def = agentOu404(req, res)
   if (!def) return
-  if (def.points || def.slug === TRIAGE_SLUG) { res.status(409).json({ error: 'cet agent est noté là où le travail est fait' }); return }
+  if (def.points || triageDe(def.slug)) { res.status(409).json({ error: 'cet agent est noté là où le travail est fait' }); return }
   const p = evaluationBody.safeParse(req.body)
   if (!p.success) {
     const sansPourquoi = p.error.issues.some((i) => i.path[0] === 'commentaire')
@@ -722,7 +752,7 @@ routes.put('/:slug/runs/:id/evaluation', async (req, res) => {
     x.evaluation = { note: p.data.note, commentaire: p.data.commentaire, par, le: new Date().toISOString(), avant }
   })
   if (!r) { res.status(404).json({ error: 'exécution introuvable' }); return }
-  res.json({ ...r, ...apportDuRun(def, r) })
+  await envoyerRun(req, res, def, r)
 })
 
 // ── « Vérifié » ──────────────────────────────────────────
@@ -749,7 +779,7 @@ routes.post('/:slug/runs/:id/verifie', async (req, res) => {
   if (!r) { res.status(404).json({ error: 'exécution introuvable' }); return }
   if (refus) { res.status(409).json({ error: refus }); return }
   if (def.slug === BL_ENNOBLISSEUR_SLUG && r.message?.id && r.mode === 'actif') await etiqueterVerifie(r.message.id)
-  res.json({ ...r, ...apportDuRun(def, r) })
+  await envoyerRun(req, res, def, r)
 })
 
 // ── Triage ───────────────────────────────────────────────
@@ -757,9 +787,17 @@ routes.post('/:slug/runs/:id/verifie', async (req, res) => {
 // 2026-10-05) — the one agent scored from Agents IA. Correct by default: a
 // correction is an échec with why (lib/agents/triage/agent.ts corrigerTriage).
 
-function triageOu409(def: AgentDef, res: Response): boolean {
-  if (def.slug === TRIAGE_SLUG) return true
-  res.status(409).json({ error: 'réservé à l’agent Triage' })
+/** The Triage this agent is (one per mailbox), or a 409. */
+function triageOu409(def: AgentDef, res: Response): BoiteTriage | null {
+  const t = triageDe(def.slug)
+  if (!t) res.status(409).json({ error: 'réservé à l’agent Triage' })
+  return t ?? null
+}
+
+/** A 403 unless the caller may read this Triage's mails (a confidential mailbox). */
+async function lecteurOu403(req: Request, res: Response, t: BoiteTriage): Promise<boolean> {
+  if (await lecteurTriage(req, t)) return true
+  res.status(403).json({ error: 'contenu_reserve', message: `Le contenu des mails de ${t.boite} est réservé à ${t.lecteurs?.join(' et ')}.` })
   return false
 }
 
@@ -776,7 +814,8 @@ routes.get('/:slug/categories', async (req, res) => {
 routes.get('/:slug/runs/:id/mail', async (req, res) => {
   if (session(req, res) === null) return
   const def = agentOu404(req, res)
-  if (!def || !triageOu409(def, res)) return
+  const t = def && triageOu409(def, res)
+  if (!def || !t || !(await lecteurOu403(req, res, t))) return
   // Every run read once: the run itself, and the Triage of each message of the thread.
   const runs = await lireRuns(def.slug)
   const r = runs.find((x) => x.id === req.params.id)
@@ -785,7 +824,7 @@ routes.get('/:slug/runs/:id/mail', async (req, res) => {
   // same index as Charge opérationnelle.
   const triage = indexerTriage(runs)
   try {
-    const fil = await lireFil(TRIAGE_BOITE, r.message.threadId)
+    const fil = await lireFil(t.boite, r.message.threadId)
     res.json({
       messageId: r.message.id,
       messages: fil.map((m, i) => {
@@ -814,15 +853,16 @@ routes.get('/:slug/runs/:id/mail', async (req, res) => {
 routes.get('/:slug/runs/:id/mail/:messageId/pieces/:n', async (req, res) => {
   if (session(req, res) === null) return
   const def = agentOu404(req, res)
-  if (!def || !triageOu409(def, res)) return
+  const t = def && triageOu409(def, res)
+  if (!def || !t || !(await lecteurOu403(req, res, t))) return
   const r = await lireRun(def.slug, req.params.id)
   if (!r?.message?.threadId) { res.status(404).json({ error: 'exécution introuvable' }); return }
   try {
     // Only a message of THIS run's thread: the route never reads the mailbox at large.
-    const m = (await lireFil(TRIAGE_BOITE, r.message.threadId)).find((x) => x.id === req.params.messageId)
+    const m = (await lireFil(t.boite, r.message.threadId)).find((x) => x.id === req.params.messageId)
     const p = m?.piecesJointes[parseInt(req.params.n, 10)]
     if (!m || !p) { res.status(404).json({ error: 'pièce jointe introuvable' }); return }
-    const buf = await lirePieceJointe(TRIAGE_BOITE, m.id, p.attachmentId)
+    const buf = await lirePieceJointe(t.boite, m.id, p.attachmentId)
     res.setHeader('Content-Type', p.mimeType || 'application/octet-stream')
     res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(p.nom)}"`)
     res.removeHeader('X-Frame-Options')
@@ -842,11 +882,14 @@ const categoriesBody = z.object({
   remplace: z.boolean().optional(),
 })
 
-/** 401 / 403 unless the caller may correct the Triage: a pilot, or the
- *  holder of `corriger_triage` (who handles contact@ without piloting). */
-async function correcteurTriage(req: Request, res: Response): Promise<number | null> {
+/** 401 / 403 unless the caller may correct this Triage: a pilot, or the
+ *  holder of `corriger_triage` (who handles contact@ without piloting). A
+ *  confidential mailbox (isabelle@): its readers, and they alone — reading the
+ *  mail is what a correction needs, a right never opens it to someone else. */
+async function correcteurTriage(req: Request, res: Response, t: BoiteTriage): Promise<number | null> {
   const id = session(req, res)
   if (id === null) return null
+  if (t.lecteurs) return (await lecteurOu403(req, res, t)) ? id : null
   const [pilot, correcteur] = await Promise.all([aLeDroit(req, res, id, 'edit_agents_ia'), aLeDroit(req, res, id, 'corriger_triage')])
   if (!pilot && !correcteur) {
     res.status(403).json({ error: 'permission denied: corriger_triage' })
@@ -860,14 +903,15 @@ async function correcteurTriage(req: Request, res: Response): Promise<number | n
  *  (`correctionTransmet`); the answer lists what an agent already did for a
  *  category now removed (never undone). */
 routes.put('/:slug/runs/:id/categories', async (req, res) => {
-  const uid = await correcteurTriage(req, res)
-  if (uid === null) return
   const def = agentOu404(req, res)
-  if (!def || !triageOu409(def, res)) return
+  const t = def && triageOu409(def, res)
+  if (!def || !t) return
+  const uid = await correcteurTriage(req, res, t)
+  if (uid === null) return
   const p = categoriesBody.safeParse(req.body)
   if (!p.success || p.data.categories.some((c) => !CATEGORIES.some((x) => x.cle === c))) { res.status(400).json({ error: 'catégories invalides' }); return }
   try {
-    const r = await corrigerTriage(req.params.id, p.data.categories, p.data.commentaire, await auteur(uid), undefined, undefined, { remplace: p.data.remplace })
+    const r = await corrigerTriage(req.params.id, p.data.categories, p.data.commentaire, await auteur(uid), undefined, undefined, { remplace: p.data.remplace, triage: t })
     if (!r) { res.status(404).json({ error: 'exécution introuvable' }); return }
     res.json({ run: r.run, dejaTraites: r.dejaTraites })
   } catch (err) {
@@ -1004,7 +1048,8 @@ routes.get('/:slug/retours', async (req, res) => {
     const lecons: Array<{ runId: string; runLe: string; titre: string; commentaire: string; par: Auteur; le: string }> = []
     /** Pilots' notes on runs, for the next version (POST /:slug/runs/:id/notes-dev). */
     const notesDev: Array<{ runId: string; runLe: string; titre: string; commentaire: string; par: Auteur; le: string }> = []
-    for (const r of await runsDe(def)) {
+    const vu = vuPar(await lecteurAgent(req, def.slug))
+    for (const r of (await runsDe(def)).map(vu)) {
       if (r.version !== version) continue
       if (competence && competenceDe(def, r) !== competence.cle) continue
       const base = { runId: r.id, runLe: r.createdAt, source: r.source }

@@ -4,14 +4,15 @@
 //
 // ⚠️ The series leave with counts only. The list behind a chart part
 // (lireMailsListe, Vincent 2026-12-05) leaves with a date, a correspondent and
-// a subject, never a body, and on the shared mailbox the id of the mail's
-// Triage run (the console opens that run to correct the triage; the body is
-// read live by the Triage's own route, never stored). Nothing leaves with a
+// a subject, never a body, and on a mailbox a Triage reads (contact@,
+// isabelle@) the id of the mail's Triage run (the console opens that run to
+// correct the triage; the body is read live by the Triage's own route, never
+// stored, behind that Triage's readers: lib/agents/triage/acces.ts). Nothing leaves with a
 // Gmail id: it only joins a mail to its Triage run and to its thread.
 
 import { lireRuns, type AgentRun } from '../agents/store.js'
 import { CATEGORIES, normaliserCategories, triageCorrige } from '../agents/triage/categories.js'
-import { TRIAGE_SLUG } from '../agents/triage/constantes.js'
+import { triageDeBoite, type BoiteTriage } from '../agents/triage/constantes.js'
 import { mpsPg } from '../mps-pg.js'
 import { BOITE_PARTAGEE, BOITES_CHARGE } from './boites.js'
 import { ID_TRICOBOT, jourDe } from './regles.js'
@@ -166,12 +167,17 @@ export interface CategoriesTriage {
   depuis: string | null
 }
 
-/** The Triage's categories, read from its runs (data/agents/runs-triage.json on
- *  the API host: a worktree API has none unless the file was copied). Never a
+/** The Triage that reads a mailbox (one per mailbox), null without one. */
+export const triageDeLaBoite = (boite: string): BoiteTriage | null => triageDeBoite(boite) ?? null
+
+/** A mailbox's categories, read from the runs of ITS Triage
+ *  (data/agents/runs-<slug>.json on the API host: a worktree API has none
+ *  unless the file was copied); null for a mailbox no Triage reads. Never a
  *  second classification: `resultat.categories` is what stands, the model's or
  *  a person's correction. A mail triaged twice keeps its latest run. */
-export async function categoriesTriage(): Promise<CategoriesTriage> {
-  return indexerTriage(await lireRuns(TRIAGE_SLUG))
+export async function categoriesTriage(boite: string): Promise<CategoriesTriage | null> {
+  const t = triageDeBoite(boite)
+  return t ? indexerTriage(await lireRuns(t.slug)) : null
 }
 
 /** Pure (tests): the runs, oldest first, as the series and the list read them. */
@@ -202,8 +208,8 @@ export const LEGENDE_CATEGORIES: ReadonlyArray<{ cle: string; libelle: string }>
 export interface MailListe extends MailSerie {
   objet: string | null
   correspondant: string | null
-  /** A received mail of the shared mailbox: the Triage run that classified it,
-   *  null without one (and for every sent mail, every personal mailbox). */
+  /** A received mail of a mailbox a Triage reads: the run that classified it,
+   *  null without one (and for every sent mail, every mailbox without a Triage). */
   runId: string | null
   /** A person corrected that run. */
   corrige: boolean

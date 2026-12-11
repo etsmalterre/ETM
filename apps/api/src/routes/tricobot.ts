@@ -33,6 +33,8 @@ import { blsDeLigne, runSurLaLigne } from '../lib/agents/bls-ligne.js'
 import { receptionFaite } from '../lib/agents/flux-ennoblisseur/saisies.js'
 import { lireFichier, lireRuns, modifierRun } from '../lib/agents/store.js'
 import { agentsDeLaBoite, chargerConversation, filConnu, lireFilConversation } from '../lib/tricobot-conversation.js'
+import { TRIAGES, triageDeBoite } from '../lib/agents/triage/constantes.js'
+import { lecteurTriage } from '../lib/agents/triage/acces.js'
 import { gmailLectureErreur, lireFil, lirePieceJointe } from '../lib/gmail-reader.js'
 import { ECRAN_FACTURES_SST } from './factures-sst.js'
 
@@ -177,8 +179,12 @@ tricobotRouter.get('/conversation', async (req, res) => {
   if (boite !== null && !/^[^\s@]+@[^\s@]+$/.test(boite)) { res.status(400).json({ error: 'boîte invalide' }); return }
   try {
     const admin = isEffectiveAdmin(req)
+    // The confidential Triages (isabelle@) the caller may not read: masked.
+    const masques = new Set<string>()
+    for (const t of TRIAGES) if (t.lecteurs && !(await lecteurTriage(req, t))) masques.add(t.slug)
+    const confidentiel = boite !== null ? triageDeBoite(boite) : undefined
     const [conversation, piloter, correcteur, factures] = await Promise.all([
-      chargerConversation(boite, thread, messages),
+      chargerConversation(boite, thread, messages, masques),
       userHasPermission(uid, admin, 'edit_agents_ia'),
       userHasPermission(uid, admin, 'corriger_triage'),
       userCanOpenScreen(uid, admin, '/sous-traitants', ECRAN_FACTURES_SST),
@@ -188,7 +194,12 @@ tricobotRouter.get('/conversation', async (req, res) => {
       // Triage: pilot or corriger_triage (routes/agents-ia.ts correcteurTriage).
       // BL « vérifié » / échec: the pilot's gestures (pilote). Invoice lines:
       // whoever checks the invoices.
-      droits: { corrigerTriage: piloter || correcteur, piloter, factures },
+      // A confidential mailbox: its readers correct its Triage, and they alone.
+      droits: {
+        corrigerTriage: confidentiel?.lecteurs ? !masques.has(confidentiel.slug) : piloter || correcteur,
+        piloter,
+        factures,
+      },
     })
   } catch (err) {
     console.error('[tricobot] conversation failed:', err)
@@ -206,6 +217,9 @@ async function filAutorise(req: Request, res: Response): Promise<{ boite: string
   const thread = String(req.params.thread ?? req.query.thread ?? '').trim()
   if (!GMAIL_ID.test(thread)) { res.status(400).json({ error: 'thread invalide' }); return null }
   if (!boite || agentsDeLaBoite(boite).size === 0) { res.status(404).json({ error: 'boîte non suivie' }); return null }
+  // A confidential mailbox (isabelle@): its readers only (lib/agents/triage/acces.ts).
+  const t = triageDeBoite(boite)
+  if (t?.lecteurs && !(await lecteurTriage(req, t))) { res.status(403).json({ error: 'contenu_reserve' }); return null }
   if (!(await filConnu(boite, thread))) { res.status(404).json({ error: 'Tricobot n’a pas traité cette conversation.' }); return null }
   return { boite, thread }
 }

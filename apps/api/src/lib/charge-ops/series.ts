@@ -128,9 +128,11 @@ export type Destinataire = 'externes' | 'internes'
 
 /** What classifies a mail, beside the mail itself. */
 export interface ContexteMails {
-  /** The shared mailbox: categories and « who handled ». */
+  /** The shared mailbox: « who handled » (Tricobot alone, then a person…). */
   partagee: boolean
-  /** First day the Triage has a run, null = none at all. */
+  /** First day the mailbox's Triage has a run, null = none at all, or a
+   *  mailbox no Triage reads (categories exist wherever one does: contact@,
+   *  isabelle@ since 2026-12-11). */
   categoriesDepuis: string | null
   /** First day the sender of a sent mail is known, null = not yet. */
   expediteursDepuis: string | null
@@ -144,7 +146,7 @@ export interface Classement {
   /** Sent: whom it went to. */
   destinataire: Destinataire | null
   /** The category keys it is counted under (SANS_TRIAGE without a run). Null =
-   *  not counted by category: not the shared mailbox, or a mail from before the
+   *  not counted by category: a mailbox no Triage reads, or a mail from before the
    *  Triage's first day (a rule per MAIL, so a sum over a period does not
    *  depend on the step). */
   categories: string[] | null
@@ -157,7 +159,7 @@ export interface Classement {
 
 export function classerMail(m: MailSerie, c: ContexteMails): Classement {
   const recu = m.sens === 'recu'
-  const trie = c.partagee && c.categoriesDepuis !== null && m.jour >= c.categoriesDepuis
+  const trie = c.categoriesDepuis !== null && m.jour >= c.categoriesDepuis
   return {
     sens: m.sens,
     origine: recu ? origineDe(m) : null,
@@ -314,7 +316,7 @@ export function serieMails(mails: readonly MailSerie[], suivisTous: readonly Mai
         else enAttente++
       }
     }
-    const trie = o.partagee && o.categoriesDepuis !== null && fin >= o.categoriesDepuis
+    const trie = o.categoriesDepuis !== null && fin >= o.categoriesDepuis
     points.set(debut, {
       debut,
       recus: 0, recusAuto: 0, recusInternes: 0, recusExternes: 0, envoyes: 0, envoyesInternes: 0,

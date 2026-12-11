@@ -109,10 +109,17 @@ describe('serieMails', () => {
     expect(p[2]).toMatchObject({ recus: 1, recusExternes: 1 })
   })
 
-  it('a personal mailbox has neither categories nor bands', () => {
-    const [p] = serieMails([mail({ le: '2026-12-01 09:00', categories: ['qualite'] })], [], opts({ categoriesDepuis: '2026-10-05' }))
+  it('a personal mailbox no Triage reads has neither categories nor bands', () => {
+    const [p] = serieMails([mail({ le: '2026-12-01 09:00', categories: ['qualite'] })], [], opts())
     expect(p.categories).toBeNull()
     expect(p.categoriesParOrigine).toBeNull()
+    expect(p.traitement).toBeNull()
+  })
+
+  it('a personal mailbox its own Triage reads (isabelle@) has categories, never the bands', () => {
+    const [p] = serieMails([mail({ le: '2026-12-01 09:00', categories: ['qualite'] }), mail({ le: '2026-12-01 10:00' })], [], opts({ categoriesDepuis: '2026-12-01' }))
+    expect(p.categories).toEqual({ qualite: 1, [SANS_TRIAGE]: 1 })
+    expect(p.categoriesParOrigine).not.toBeNull()
     expect(p.traitement).toBeNull()
   })
 
@@ -206,8 +213,9 @@ describe('serieMails', () => {
     const [p] = serieMails(mails, [], opts({ partagee: true, categoriesDepuis: '2026-10-05' }))
     expect(p.categoriesEnvoyes).toEqual({ bl_ennoblisseur: 1, qualite: 2, [SANS_TRIAGE]: 2 })
     expect(p.categories).toEqual({ transport: 1 })
-    // A personal mailbox, a bucket before the Triage's first day, no Triage at all.
-    expect(serieMails(mails, [], opts({ categoriesDepuis: '2026-10-05' }))[0].categoriesEnvoyes).toBeNull()
+    // A personal mailbox its own Triage reads: the same rule.
+    expect(serieMails(mails, [], opts({ categoriesDepuis: '2026-10-05' }))[0].categoriesEnvoyes).toEqual(p.categoriesEnvoyes)
+    // A bucket before the Triage's first day, no Triage at all.
     expect(serieMails(mails, [], opts({ partagee: true, categoriesDepuis: '2026-12-02' }))[0].categoriesEnvoyes).toBeNull()
     expect(serieMails(mails, [], opts({ partagee: true }))[0].categoriesEnvoyes).toBeNull()
   })
@@ -229,8 +237,8 @@ describe('serieMails', () => {
     const d = p.categoriesEnvoyesParDestinataire!
     const cles = new Set([...Object.keys(p.categoriesEnvoyes!), ...Object.keys(d.externes), ...Object.keys(d.internes)])
     for (const k of cles) expect((d.externes[k] ?? 0) + (d.internes[k] ?? 0)).toBe(p.categoriesEnvoyes![k])
-    // Null where the sent categories are: a personal mailbox, before the Triage's first day, no Triage.
-    expect(serieMails(mails, [], opts({ categoriesDepuis: '2026-10-05' }))[0].categoriesEnvoyesParDestinataire).toBeNull()
+    // Null where the sent categories are: before the Triage's first day, no Triage.
+    expect(serieMails(mails, [], opts({ categoriesDepuis: '2026-10-05' }))[0].categoriesEnvoyesParDestinataire).toEqual(p.categoriesEnvoyesParDestinataire)
     expect(serieMails(mails, [], opts({ partagee: true, categoriesDepuis: '2026-12-02' }))[0].categoriesEnvoyesParDestinataire).toBeNull()
     expect(serieMails(mails, [], opts({ partagee: true }))[0].categoriesEnvoyesParDestinataire).toBeNull()
     // Not null: both keys are there, even empty.

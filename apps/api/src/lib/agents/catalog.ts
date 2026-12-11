@@ -23,7 +23,8 @@ import {
   executer as executerSuperviseur,
 } from './superviseur/superviseur.js'
 import { CONTROLES } from './superviseur/controles/index.js'
-import { resultatTriage, sonderBoite as sonderTriage, TRIAGE_BOITE, TRIAGE_PROMPT_LIVRE, TRIAGE_SLUG, TRIAGE_VERSION_INITIALE } from './triage/agent.js'
+import { resultatTriage, sonderBoite as sonderTriage, TRIAGE_PROMPT_LIVRE, TRIAGE_VERSION_INITIALE, versionInitialeBoite } from './triage/agent.js'
+import { TRIAGES, type BoiteTriage } from './triage/constantes.js'
 import { CATEGORIES, triageCorrige } from './triage/categories.js'
 import { DESTINATAIRES } from './triage/transmission.js'
 import {
@@ -77,9 +78,11 @@ export interface AgentDef {
   app?: AppIa
   nom: string
   /** The agent whose group shows this one, as one more of its agents (Vincent 2026-11-11:
-   *  « Factures » under « Flux Ennoblisseur », beside its skills). Presentation
-   *  only: its state, runs, prompt, mode and score stay its own. Its `nom` is then read
-   *  under the group's (« Flux Ennoblisseur › Factures »). */
+   *  « Factures » under « Flux Ennoblisseur », beside its skills), or a FOLDER
+   *  (`DOSSIERS`, Vincent 2026-12-11: « Triage », its agents equal, one per
+   *  mailbox). Presentation only: its state, runs, prompt, mode and score stay
+   *  its own. Its `nom` is then read under the group's (« Flux Ennoblisseur ›
+   *  Factures », « Triage › isabelle@etsmalterre.com »). */
   groupe?: string
   /** What one of its runs read, in a few words (« Facture FA2865 »), for the group's mails list. */
   titreRun?(run: AgentRun): string
@@ -161,27 +164,70 @@ export interface AgentDef {
 
 const MODELES_MISTRAL = ['mistral-small-latest', 'mistral-medium-latest', 'mistral-large-latest', 'ministral-8b-latest'].filter(isChatModel)
 
-export const AGENTS: readonly AgentDef[] = [
+/** Agents IA's folders: a group that is no agent (Vincent 2026-12-11) — no
+ *  prompt, mode nor score, only a name over its agents (`groupe` = its `cle`).
+ *  A `cle` never collides with an agent's slug. */
+export interface DossierDef {
+  cle: string
+  nom: string
+  description: string
+  /** Absent = ETM. */
+  app?: AppIa
+}
+
+export const DOSSIER_TRIAGE = 'dossier-triage'
+
+export const DOSSIERS: readonly DossierDef[] = [
   {
-    slug: TRIAGE_SLUG,
+    cle: DOSSIER_TRIAGE,
     nom: 'Triage',
-    description:
-      `L’agent de tête de la boîte ${TRIAGE_BOITE} : chaque mail reçu prend une ou plusieurs catégories (BL ennoblisseur, facture sous-traitant, commande client, qualité, transport…), un libellé Gmail sous « ETM/ », et part vers l’agent qui le traite — les BL, les échanges et les factures des ennoblisseurs vers Flux Ennoblisseur (les factures à son agent Factures). Son tri est tenu pour juste tant que personne ne le corrige.`,
+    description: 'Un agent par boîte mail, chacun avec ses exécutions, ses versions, son prompt, son mode et son score ; les mêmes catégories au départ.',
+  },
+]
+
+export function dossierDef(cle: string, app?: AppIa): DossierDef | undefined {
+  return DOSSIERS.find((d) => d.cle === cle && (!app || (d.app ?? 'etm') === app))
+}
+
+export function dossiersDe(app: AppIa): DossierDef[] {
+  return DOSSIERS.filter((d) => (d.app ?? 'etm') === app)
+}
+
+/** « Le contenu … est réservé à … » of a confidential mailbox, '' otherwise. */
+function lecteursTexte(t: BoiteTriage): string {
+  return t.lecteurs ? ` Le contenu des mails (fil, pièces jointes, extrait, raison du modèle) et la correction du tri sont réservés à ${t.lecteurs.join(' et ')} ; les autres voient la date, l’expéditeur, l’objet et les catégories.` : ''
+}
+
+/** One Triage per mailbox (constantes.ts `TRIAGES`): the same agent, its texts
+ *  saying what this mailbox's does (contact@ hands over, another only labels). */
+function agentTriage(t: BoiteTriage): AgentDef {
+  return {
+    slug: t.slug,
+    // Named by its mailbox, in the folder « Triage » (Vincent 2026-12-11).
+    nom: t.boite,
+    groupe: DOSSIER_TRIAGE,
+    description: t.transmet
+      ? `L’agent de tête de la boîte ${t.boite} : chaque mail reçu prend une ou plusieurs catégories (BL ennoblisseur, facture sous-traitant, commande client, qualité, transport…), un libellé Gmail sous « ETM/ », et part vers l’agent qui le traite — les BL, les échanges et les factures des ennoblisseurs vers Flux Ennoblisseur (les factures à son agent Factures). Son tri est tenu pour juste tant que personne ne le corrige.`
+      : `Trie les mails reçus dans la boîte ${t.boite} : chaque mail prend une ou plusieurs catégories (les mêmes que le Triage de ${TRIAGES[0].boite}) et un libellé Gmail sous « ETM/ ». Il ne transmet rien aux autres agents. Son tri est tenu pour juste tant que personne ne le corrige.${lecteursTexte(t)}`,
     declenchement: { type: 'releve', intervalleMs: 60_000 },
-    declencheur: `Relève chaque minute la boîte ${TRIAGE_BOITE} : tous les mails reçus (jamais ceux qu’elle envoie), depuis sa mise en route et au plus les 7 derniers jours, du plus ancien au plus récent. L’expéditeur est reconnu dans les contacts d’ETM (clients, sous-traitants, fournisseurs, transporteurs, prospects) ; le modèle lit l’objet, le corps, les noms des pièces jointes et les deux messages précédents du fil.`,
-    ecritures: [
+    declencheur: `Relève chaque minute la boîte ${t.boite} : tous les mails reçus (jamais ceux qu’elle envoie), depuis sa mise en route et au plus les 7 derniers jours, du plus ancien au plus récent. L’expéditeur est reconnu dans les contacts d’ETM (clients, sous-traitants, fournisseurs, transporteurs, prospects) ; le modèle lit l’objet, le corps, les noms des pièces jointes et les deux messages précédents du fil.`,
+    ecritures: t.transmet ? [
       `Un libellé Gmail par catégorie sur le mail : « ETM/Transport », « ETM/Qualité »… ; pour un BL ou une facture d’ennoblisseur, un niveau de plus avec l’ennoblisseur (« ETM/BL ennoblisseur/MATEL » — reconnu dans le PDF par l’agent qui le lit, sinon par l’expéditeur, « Inconnu » à défaut). Mode actif seulement.`,
       `Le mail transmis à l’agent de sa catégorie (${CATEGORIES.filter((c) => c.cible).map((c) => `${c.libelle} → ${DESTINATAIRES[c.cible!]?.nom ?? c.cible}`).join(', ')}), quand cet agent est en service. Cet agent lit et enregistre selon son propre mode. Tant que le Triage est en service, ces agents ne relèvent plus la boîte eux-mêmes ; ils la relèvent de nouveau s’il est à l’arrêt, en essai ou en panne (aucun relevé réussi depuis 15 min, ou ses 3 derniers tris en échec). Sauf ${FACTURES_TRANSPORT_NOM} (Expe), qui ne relève jamais de boîte : sans le Triage, les factures des transporteurs restent dans contact@. Il ne reçoit que les mails d’un transporteur d’Expe.`,
+    ] : [
+      `Un libellé Gmail par catégorie sur le mail : « ETM/Transport », « ETM/Qualité »… ; pour un BL ou une facture d’ennoblisseur, un niveau de plus avec l’ennoblisseur reconnu par l’expéditeur (« Inconnu » à défaut). Mode actif seulement.`,
+      `Rien d’autre : aucun mail n’est transmis aux agents (BL, factures, transport), aucun n’est archivé.`,
     ],
-    abstention:
-      'En essai, il trie et garde l’exécution, sans libellé ni transmission. Un mail dont le tri échoue (Gmail ou Mistral indisponible) est retenté aux relevés suivants, 3 fois au plus ; une transmission en erreur aussi, pendant 3 jours. Corriger les catégories d’un mail (Exécutions) déplace ses libellés et transmet le mail à l’agent d’une nouvelle catégorie (un mail de plus de 7 jours n’est plus transmis : seuls ses catégories et ses libellés changent) — ce qu’un agent a déjà fait pour une catégorie retirée n’est pas défait.',
+    abstention: !t.transmet
+      ? `En essai, il trie et garde l’exécution, sans libellé. Un mail dont le tri échoue (Gmail ou Mistral indisponible) est retenté aux relevés suivants, 3 fois au plus. Corriger les catégories d’un mail déplace ses libellés, rien d’autre.`
+      : 'En essai, il trie et garde l’exécution, sans libellé ni transmission. Un mail dont le tri échoue (Gmail ou Mistral indisponible) est retenté aux relevés suivants, 3 fois au plus ; une transmission en erreur aussi, pendant 3 jours. Corriger les catégories d’un mail (Exécutions) déplace ses libellés et transmet le mail à l’agent d’une nouvelle catégorie (un mail de plus de 7 jours n’est plus transmis : seuls ses catégories et ses libellés changent) — ce qu’un agent a déjà fait pour une catégorie retirée n’est pas défait.',
     evaluation: {
       reussite: 'Juste par défaut : personne n’a corrigé ses catégories.',
       echec: 'Corrigé : une personne a changé les catégories du mail dans Exécutions, en disant pourquoi.',
       guide: {
-        question: 'Est-ce que ce mail serait arrivé au bon service, au bon agent ? Oui → rien à faire (réussite). Non → « Corriger le tri », en disant pourquoi (échec).',
+        question: t.transmet ? 'Est-ce que ce mail serait arrivé au bon service, au bon agent ? Oui → rien à faire (réussite). Non → « Corriger le tri », en disant pourquoi (échec).' : 'Est-ce que ce mail a la bonne catégorie ? Oui → rien à faire (réussite). Non → « Corriger le tri », en disant pourquoi (échec).',
         exemples: {
-          reussite: '« BL métrages 109235 » de MATEL → BL ennoblisseur (MATEL), transmis à Flux Ennoblisseur.',
+          reussite: t.transmet ? '« BL métrages 109235 » de MATEL → BL ennoblisseur (MATEL), transmis à Flux Ennoblisseur.' : '« Commande 4512 » du Slip Français → Commande client.',
           echec: 'Une demande de certificat Oeko-Tex classée « Suivi client » au lieu de « Qualité ».',
         },
         remarques: [
@@ -196,12 +242,13 @@ export const AGENTS: readonly AgentDef[] = [
     modes: {
       off: 'Ne lit pas la boîte mail.',
       essai: 'Trie les mails, sans libellé ni transmission.',
-      actif: 'Trie, pose les libellés Gmail et transmet aux agents.',
+      actif: t.transmet ? 'Trie, pose les libellés Gmail et transmet aux agents.' : 'Trie et pose les libellés Gmail, sans rien transmettre.',
     },
-    versionInitiale: TRIAGE_VERSION_INITIALE,
-    promptLivre: TRIAGE_PROMPT_LIVRE,
+    // contact@ keeps its history; another mailbox starts from contact@'s v3.
+    versionInitiale: t.transmet ? TRIAGE_VERSION_INITIALE : versionInitialeBoite(t.boite),
+    promptLivre: t.transmet ? TRIAGE_PROMPT_LIVRE : undefined,
     modeles: MODELES_MISTRAL,
-    sonder: sonderTriage,
+    sonder: (state, version, par) => sonderTriage(state, version, par, t),
     ligne: (run) => {
       const res = resultatTriage(run)
       return {
@@ -214,7 +261,11 @@ export const AGENTS: readonly AgentDef[] = [
         extrait: res.extrait ?? '',
       }
     },
-  },
+}
+}
+
+export const AGENTS: readonly AgentDef[] = [
+  ...TRIAGES.map(agentTriage),
   {
     slug: BL_ENNOBLISSEUR_SLUG,
     nom: 'Flux Ennoblisseur',

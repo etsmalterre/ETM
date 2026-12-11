@@ -23,14 +23,16 @@ vi.mock('../store.js', () => ({
 }))
 
 const labels: Array<{ op: 'add' | 'remove'; nom: string }> = []
+/** Every mailbox Gmail was asked about (read, listed, labelled). */
+const boites = new Set<string>()
 let fil: MessageComplet[] = []
 vi.mock('../../gmail-reader.js', () => ({
-  lireFil: async () => fil,
-  lireMessage: async (_b: string, id: string) => fil.find((m) => m.id === id),
-  listerTousMessages: async () => fil.map((m) => ({ id: m.id, threadId: m.threadId })).reverse(), // Gmail: newest first
-  assurerLibelle: async (_b: string, nom: string) => nom,
-  ajouterLibelle: async (_b: string, _id: string, nom: string) => { labels.push({ op: 'add', nom }) },
-  retirerLibelle: async (_b: string, _id: string, nom: string) => { labels.push({ op: 'remove', nom }) },
+  lireFil: async (b: string) => { boites.add(b); return fil },
+  lireMessage: async (b: string, id: string) => { boites.add(b); return fil.find((m) => m.id === id) },
+  listerTousMessages: async (b: string) => { boites.add(b); return fil.map((m) => ({ id: m.id, threadId: m.threadId })).reverse() }, // Gmail: newest first
+  assurerLibelle: async (b: string, nom: string) => { boites.add(b); return nom },
+  ajouterLibelle: async (b: string, _id: string, nom: string) => { boites.add(b); labels.push({ op: 'add', nom }) },
+  retirerLibelle: async (b: string, _id: string, nom: string) => { boites.add(b); labels.push({ op: 'remove', nom }) },
   sansCitation: (t: string) => t,
 }))
 
@@ -91,7 +93,7 @@ const mail = (id: string, extra: Partial<MessageComplet> = {}): MessageComplet =
 })
 
 beforeEach(() => {
-  runs.clear(); etats.clear(); labels.length = 0; recusBl.length = 0; recusFactures.length = 0; recusTransport.length = 0
+  runs.clear(); etats.clear(); labels.length = 0; boites.clear(); recusBl.length = 0; recusFactures.length = 0; recusTransport.length = 0
   fil = [mail('m1')]
   reponse = { raison: 'BL de MATEL.', categories: ['bl_ennoblisseur'] }
 })
@@ -351,5 +353,66 @@ describe('corrigerTriage', () => {
     await corrigerTriage(r.id, ['facture_sous_traitant'], 'Facture.', par)
     expect(recusFactures).toEqual([])
     expect(labels).toEqual([])
+  })
+})
+
+// ── One Triage per mailbox (Vincent 2026-12-11) ──────────
+
+const { TRIAGES, TRIAGE_ISABELLE_SLUG, triageDe } = await import('./constantes.js')
+const isabelle = triageDe(TRIAGE_ISABELLE_SLUG)!
+
+describe('Triage of isabelle@ (labels only)', () => {
+  it('actif: labels in isabelle@, no hand-off to any agent, the dyer from the sender', async () => {
+    etats.set('bl-ennoblisseur', { mode: 'actif', options: {} })
+    const r = await trierMessage('m1', 't1', { mode: 'actif', version, source: 'gmail', lancePar: null, triage: isabelle })
+    const res = resultatTriage(r)
+    expect(r.slug).toBe(TRIAGE_ISABELLE_SLUG)
+    expect(res.transmissions).toEqual([])
+    expect(recusBl).toEqual([])
+    expect(res.sousCategories.bl_ennoblisseur).toBe('MATEL')
+    expect(labels).toEqual([{ op: 'add', nom: 'ETM/BL ennoblisseur/MATEL' }])
+    expect([...boites]).toEqual(['isabelle@etsmalterre.com'])
+    expect(runs.get('triage')).toBeUndefined()
+  })
+
+  it('a carrier\'s invoice stays in isabelle@: never handed to Transport', async () => {
+    fil = [mail('m9', { de: 'MAZET <facturation@mazet.fr>', sujet: 'Facture 61118041' })]
+    reponse = { raison: 'Facture Mazet.', categories: ['facture_transport'] }
+    const r = await trierMessage('m9', 't1', { mode: 'actif', version, source: 'gmail', lancePar: null, triage: isabelle })
+    expect(resultatTriage(r).transmissions).toEqual([])
+    expect(recusTransport).toEqual([])
+  })
+
+  it('polls its own mailbox into its own runs', async () => {
+    const state = { mode: 'actif', startedAt: new Date(Date.now() - 3_600_000).toISOString() } as AgentState
+    fil = [mail('m1', { date: new Date().toISOString() })]
+    const faits = await sonderBoite(state, version, null, isabelle)
+    expect(faits.map((r) => r.slug)).toEqual([TRIAGE_ISABELLE_SLUG])
+    expect([...boites]).toEqual(['isabelle@etsmalterre.com'])
+    // Its runs are its own: contact@'s Triage would still triage the same id.
+    expect(runs.get('triage')).toBeUndefined()
+  })
+
+  it('a correction moves its labels only, never hands over, whatever the mail\'s age', async () => {
+    fil = [mail('m1', { date: new Date().toISOString() })]
+    reponse = { raison: 'x', categories: ['autre'] }
+    const r = await trierMessage('m1', 't1', { mode: 'actif', version, source: 'gmail', lancePar: null, triage: isabelle })
+    expect(correctionTransmet(r)).toBe(false)
+    labels.length = 0
+    const c = await corrigerTriage(r.id, ['facture_sous_traitant'], 'facture MATEL', par, undefined, undefined, { triage: isabelle })
+    expect(c!.run.slug).toBe(TRIAGE_ISABELLE_SLUG)
+    expect(resultatTriage(c!.run).transmissions).toEqual([])
+    expect(recusFactures).toEqual([])
+    expect(labels).toEqual([{ op: 'remove', nom: 'ETM/Autre' }, { op: 'add', nom: 'ETM/Facture sous-traitant/MATEL' }])
+    expect(c!.run.evaluation?.note).toBe('echec')
+    // contact@'s Triage does not know that run.
+    expect(await corrigerTriage(r.id, ['qualite'], 'x', par)).toBeNull()
+  })
+
+  it('contact@ keeps its slug and is the only one that hands over', () => {
+    expect(TRIAGES.map((t) => [t.slug, t.boite, t.transmet])).toEqual([
+      ['triage', 'contact@etsmalterre.com', true],
+      ['triage-isabelle', 'isabelle@etsmalterre.com', false],
+    ])
   })
 })

@@ -18,9 +18,10 @@
 //
 // ⚠️ The series carry counts only. /mails/liste alone names mails (Vincent
 // 2026-12-05: a click on a chart part lists what it counts): a date, a
-// correspondent and a subject, kept one year, and on the shared mailbox the
-// id of the mail's Triage run (the console opens that run, whose own route
-// reads the mail live from Gmail, to correct the triage). NEVER a body, a
+// correspondent and a subject, kept one year, and on a mailbox a Triage reads
+// (contact@, isabelle@: one Triage per mailbox) the id of the mail's Triage
+// run and that Triage's slug (the console opens that run, whose own route
+// reads the mail live from Gmail behind the Triage's readers, to correct it). NEVER a body, a
 // snippet, an attachment nor a Gmail id, on any route here. The series and the list's filter
 // are pure and share ONE per-mail classification (lib/charge-ops/series.ts),
 // the reads are in lib/charge-ops/lecture.ts: keep these routes thin.
@@ -28,12 +29,13 @@
 import { Router, type Request, type Response, type Router as RouterType } from 'express'
 import { z } from 'zod'
 import {
-  categoriesTriage, CLE_AUTRES, CLE_EQUIPE, CLE_TRICOBOT, compteDe, expediteursDepuis, LEGENDE_CATEGORIES, lireEcritures, lireMails, lireMailsListe,
+  categoriesTriage, triageDeLaBoite, CLE_AUTRES, CLE_EQUIPE, CLE_TRICOBOT, compteDe, expediteursDepuis, LEGENDE_CATEGORIES, lireEcritures, lireMails, lireMailsListe,
   listerComptes,
   type ChargeOpsScope, type MailListe,
 } from '../lib/charge-ops/lecture.js'
 import { decalerJour, ID_TRICOBOT, jourDe } from '../lib/charge-ops/regles.js'
 import { compterCorrespondants } from '../lib/charge-ops/correspondants.js'
+import { lecteurTriage } from '../lib/agents/triage/acces.js'
 import { filtrerMails, finJourMs, PAS, serieEcritures, serieMails, type FiltreMails, type ListeMails } from '../lib/charge-ops/series.js'
 
 /** Three years of days is the most one answer draws. */
@@ -48,11 +50,11 @@ const jour = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((s) => !isNaN(Date.p
 const categorie = z.string().min(1).max(400).optional()
 
 /** The keys of a `categorie=`, checked against the legend. A refusal = a 400
- *  message; categories exist on the shared mailbox only. */
-function lireCategories(brut: string | undefined, partagee: boolean): { categories?: string[] } | { refus: string } {
+ *  message; categories exist on a mailbox a Triage reads only. */
+function lireCategories(brut: string | undefined, triee: boolean): { categories?: string[] } | { refus: string } {
   const categories = brut?.split(',').map((c) => c.trim()).filter(Boolean)
   if (!categories?.length) return {}
-  if (!partagee) return { refus: 'categorie : boîte partagée seulement' }
+  if (!triee) return { refus: 'categorie : boîte sans Triage' }
   const inconnue = categories.find((c) => !LIBELLES_CATEGORIES.has(c))
   if (inconnue) return { refus: `catégorie inconnue : ${inconnue}` }
   return { categories }
@@ -140,12 +142,13 @@ export function createChargeOpsRouter(scope: ChargeOpsScope): RouterType {
         return
       }
       const partagee = compte.boite === scope.boitePartagee
-      const filtre = lireCategories(p.categorie, partagee)
+      const triee = triageDeLaBoite(compte.boite) !== null
+      const filtre = lireCategories(p.categorie, triee)
       if ('refus' in filtre) {
         res.status(400).json({ error: 'requete_invalide', message: filtre.refus })
         return
       }
-      const triage = partagee ? await categoriesTriage() : null
+      const triage = await categoriesTriage(compte.boite)
       // A period wholly in the future has no day left once cut at today.
       const vide = p.du > p.au
       const l = await lireMails(compte.boite, finJourMs(decalerJour(p.du, -1)), finJourMs(p.au), triage?.parMail ?? null)
@@ -159,7 +162,7 @@ export function createChargeOpsRouter(scope: ChargeOpsScope): RouterType {
         // Filtered by category, no mail before the Triage's first day has one,
         // so the series starts there (the later of both days; none = null).
         bornes: { mails: filtre.categories ? plusTard(l.mailsDepuis, triage?.depuis ?? null) : l.mailsDepuis, categories: triage?.depuis ?? null, archives: l.archivesDepuis, expediteurs: l.expediteursDepuis },
-        categories: partagee ? LEGENDE_CATEGORIES : null,
+        categories: triee ? LEGENDE_CATEGORIES : null,
         points: vide ? [] : serieMails(l.mails, l.suivis, {
           du: p.du, au: p.au, pas: p.pas, partagee, categoriesDepuis: triage?.depuis ?? null, archivesDepuis: l.archivesDepuis, expediteursDepuis: l.expediteursDepuis,
           maintenantMs: p.maintenantMs, categories: filtre.categories,
@@ -174,7 +177,7 @@ export function createChargeOpsRouter(scope: ChargeOpsScope): RouterType {
    *  Null = the refusal is already sent. */
   async function mailsDuFiltre(
     schema: typeof liste, req: Request, res: Response,
-  ): Promise<{ q: z.infer<typeof liste>; compte: string; boite: string; du: string; au: string; l: ListeMails<MailListe> } | null> {
+  ): Promise<{ q: z.infer<typeof liste>; compte: string; boite: string; du: string; au: string; l: ListeMails<MailListe>; triage: { slug: string; lecteur: boolean } | null } | null> {
     const q = schema.safeParse(req.query)
     const refus = (message: string) => {
       res.status(400).json({ error: 'requete_invalide', message })
@@ -188,13 +191,14 @@ export function createChargeOpsRouter(scope: ChargeOpsScope): RouterType {
     }
     const partagee = compte.boite === scope.boitePartagee
     if (!partagee && q.data.traitement) return refus('traitement : boîte partagée seulement')
-    const lues = lireCategories(q.data.categorie, partagee)
+    const t = triageDeLaBoite(compte.boite)
+    const lues = lireCategories(q.data.categorie, t !== null)
     if ('refus' in lues) return refus(lues.refus)
     const { categories } = lues
     const aujourdhui = jourDe(Date.now())
     const au = q.data.au > aujourdhui ? aujourdhui : q.data.au
     const du = q.data.du
-    const triage = partagee ? await categoriesTriage() : null
+    const triage = await categoriesTriage(compte.boite)
     const filtre: FiltreMails = {
       sens: q.data.sens, origine: q.data.origine, destinataire: q.data.destinataire, categories,
       traitement: q.data.traitement, expediteur: q.data.expediteur, correspondant: q.data.correspondant,
@@ -204,7 +208,7 @@ export function createChargeOpsRouter(scope: ChargeOpsScope): RouterType {
       expediteursDepuis(),
     ])
     const l = filtrerMails(lus, { partagee, categoriesDepuis: triage?.depuis ?? null, expediteursDepuis: depuis }, filtre, du, au)
-    return { q: q.data, compte: compte.cle, boite: compte.boite, du, au, l }
+    return { q: q.data, compte: compte.cle, boite: compte.boite, du, au, l, triage: t ? { slug: t.slug, lecteur: await lecteurTriage(req, t) } : null }
   }
 
   router.get('/mails/correspondants', async (req: Request, res: Response) => {
@@ -233,6 +237,10 @@ export function createChargeOpsRouter(scope: ChargeOpsScope): RouterType {
         du,
         au,
         sens: q.sens,
+        // The Triage of this mailbox: the agent whose run `runId` names, and
+        // whether the caller may open it (read the mail, correct the triage).
+        // Null = no Triage reads it.
+        triage: m.triage,
         // Every matching mail, beyond the rows returned.
         total: l.mails.length,
         // What the category series add up to for them (a mail under two of the
@@ -249,8 +257,9 @@ export function createChargeOpsRouter(scope: ChargeOpsScope): RouterType {
           categories: classement.categories?.map((cle) => ({ cle, libelle: LIBELLES_CATEGORIES.get(cle) ?? cle })) ?? null,
           traitement: classement.traitement,
           envoyePar: classement.envoyePar,
-          // The Triage run behind `categories` (shared mailbox, received): the
-          // console opens it to read the mail and correct the triage.
+          // The Triage run behind `categories` (a received mail of a mailbox a
+          // Triage reads): the console opens it, as `triage.slug`'s run, to read
+          // the mail and correct the triage (`triage.lecteur`).
           runId: mail.runId,
           corrige: mail.corrige,
         })),
