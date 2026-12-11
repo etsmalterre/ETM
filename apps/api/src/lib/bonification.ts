@@ -9,6 +9,9 @@
 // MATEL applies exactly that on Simone Pérèle's rolls: over the 47 rolls it
 // measured by hand (prod, 2026-12-09), net = brut − 10 cm × defects, and a
 // defect written with its length (« aiguille/5m ») takes that length.
+// A count before a length is ONE zone (Vincent 2026-12-11): « 2 aig sur 1m50 »
+// = two needles side by side over the same 1,50 m: 2 defects, 1,50 m. A count
+// times a length is distinct pieces: « 3*2m mal uni » = 3 defects, 6 m.
 //
 // The dyer writes the defects on its BL, each its own way: MATEL « 2 trous,
 // 1aiguille/2m, 4 taches », TAD « 2J 4V 5R » (a legend at the foot of its
@@ -50,12 +53,17 @@ const LONGUEUR = /(?:\/|\bsur\s+)\s*(\d+(?:[.,]\d+)?)\s*(?:(?:premiers?|derniers
 const MULTIPLE = /(\d+)\s*[*x×]\s*(\d+(?:[.,]\d+)?)\s*(cm|m)\b/i
 const MULTIPLE_APRES = /(\d+(?:[.,]\d+)?)\s*(cm|m)\s*[*x×]\s*(\d+)\b/i
 
+/** A count written after the defect's word, MATEL's other form: « cassures*4 »
+ *  = 4 ponctual defects (a length after it is MULTIPLE / MULTIPLE_APRES). */
+const MOT_FOIS = /^[^\d*×]*[^\d\s*×]\s*(?:[*×]|\s+x)\s*(\d+)$/i
+
 /** TAD's codes, its BL's legend: B tache, V trou, J tricotage / tissage,
  *  R aiguille / chaîne, FC couture. « 2J 4V 5R » = 11 ponctual defects. */
 const CODES_TAD = /^(?:\d+\s*[A-Za-z]{1,2}\b\s*)+\*?$/
 
-/** Parts of an observation that are no defect, known as such. */
-const PAS_UN_DEFAUT = /^(?:tirelles?|avec\s+pi[eè]ces?\b.*)$/i
+/** Parts of an observation that are no defect, known as such: « Tirelles »,
+ *  « avec pièce 3496/3 », a lone « * » (MATEL's and TAD's mark, no count). */
+const PAS_UN_DEFAUT = /^(?:tirelles?|avec\s+pi[eè]ces?\b.*|\*)$/i
 
 /** Reads the defects of a dyer's observation (`lireDefauts`), and says
  *  whether every part of it was understood (`complet`): a count and a word,
@@ -83,10 +91,18 @@ export function analyserDefauts(observation: string | null | undefined): { defau
     const m = /^\s*(\d+)\s*(?=[^\d\s.,])/.exec(avant)
     const long = x ? { n: Number(x[1]), l: x[2], u: x[3] } : lg ? { n: m ? Number(m[1]) : 1, l: lg[1], u: lg[2] } : null
     if (long) {
-      defauts.longs.push({ nombre: long.n, longueurM: Number(long.l.replace(',', '.')) / (long.u.toLowerCase() === 'cm' ? 100 : 1) })
+      // « 2 aig sur 1m50 », « 2 passages TH/6m »: a count before a length is one zone.
+      const zone = !x && long.n > 1
+      // A figure before the length that is not the count: « tirelles 2 aig sur
+      // 1m50 », « 5 TB dont 2/2m », « Trace noire à 5cm du bord/30m ».
+      if (lg && /\d/.test(m ? avant.slice(m[0].length) : avant)) complet = false
+      defauts.longs.push({ nombre: long.n, longueurM: Number(long.l.replace(',', '.')) / (long.u.toLowerCase() === 'cm' ? 100 : 1), ...(zone ? { zone } : {}) })
       continue
     }
-    if (m) {
+    const fois = m ? null : MOT_FOIS.exec(part)
+    if (fois) {
+      defauts.ponctuels += Number(fois[1])
+    } else if (m) {
       defauts.ponctuels += Number(m[1])
       // « 5J 1B 6V 11 »: a figure after the count is a form the rule does not know.
       if (/\d/.test(part.slice(m[0].length))) complet = false
@@ -100,8 +116,9 @@ export function analyserDefauts(observation: string | null | undefined): { defau
  *  « 1FC » = 1, « Tirelles » = 0: no number, not a counted defect); a run of
  *  TAD codes counts every number (« 2J 4V 5R » = 11). A part that carries a
  *  length (« aiguille/5m ») is a long defect: its count (1 when none is
- *  written) and that length each; « 3*2m » is 3 long defects of 2 m each. A
- *  leading « 2e choix » is not a count. Pure. */
+ *  written) over that length, one zone (« 2 aig sur 1m50 » = 2, 1,50 m);
+ *  « 3*2m » is 3 long defects of 2 m each. « cassures*4 » is 4. A leading
+ *  « 2e choix » is not a count. Pure. */
 export function lireDefauts(observation: string | null | undefined): DefautsLus {
   return bonificationDesDefauts(analyserDefauts(observation).defauts)
 }
@@ -110,12 +127,16 @@ export function lireDefauts(observation: string | null | undefined): DefautsLus 
 export interface DefautsBl {
   /** Ponctual or localised defects (taches, trous, coupes, coutures…). */
   ponctuels: number
-  /** Long defects: how many, and the length of each, metres. */
-  longs: Array<{ nombre: number; longueurM: number }>
+  /** Long defects: how many, and their length, metres. `zone`: the `nombre`
+   *  defects lie on one stretch of `longueurM` (« 2 aig sur 1m50 »), counted
+   *  once; absent, each is its own piece of that length (« 3*2m », and every
+   *  run stored before 2026-12-11). */
+  longs: Array<{ nombre: number; longueurM: number; zone?: boolean }>
 }
 
 /** The charter applied to what Tricobot read: 10 cm per ponctual defect, the
- *  length of a long one (a « long » one of 10 cm or less counts 10 cm). Pure. */
+ *  length of a long one, once for a zone (a « long » one of 10 cm or less
+ *  counts 10 cm per defect). Pure. */
 export function bonificationDesDefauts(d: DefautsBl): DefautsLus {
   let nb = Math.max(0, Math.round(d.ponctuels))
   let ponctuels = nb
@@ -123,7 +144,7 @@ export function bonificationDesDefauts(d: DefautsBl): DefautsLus {
   for (const l of d.longs) {
     const n = Math.max(0, Math.round(l.nombre))
     nb += n
-    if (l.longueurM > BONIFICATION_PAR_DEFAUT_ML) longueur += n * l.longueurM
+    if (l.longueurM > BONIFICATION_PAR_DEFAUT_ML) longueur += (l.zone && n > 0 ? 1 : n) * l.longueurM
     else ponctuels += n
   }
   return { nbDefauts: nb, bonificationMl: r2(ponctuels * BONIFICATION_PAR_DEFAUT_ML + longueur) }
@@ -141,7 +162,7 @@ export function defautsDuModele(ponctuels: unknown, longs: unknown): DefautsBl |
       const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>
       const n = Number(o.nombre ?? 1)
       const l = Number(String(o.longueur_m ?? o.longueurM ?? 0).replace(',', '.'))
-      return { nombre: Number.isFinite(n) && n > 0 ? Math.round(n) : 1, longueurM: Number.isFinite(l) && l > 0 ? l : 0 }
+      return { nombre: Number.isFinite(n) && n > 0 ? Math.round(n) : 1, longueurM: Number.isFinite(l) && l > 0 ? l : 0, ...(o.zone === true ? { zone: true } : {}) }
     }),
   }
 }

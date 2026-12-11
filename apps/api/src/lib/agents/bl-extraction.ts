@@ -15,7 +15,7 @@
 //     Poids total en Kg / Métrage total ».
 
 import { messageMetragesSuspects, metragesSuspects } from './bl-diagnostics.js'
-import { analyserDefauts, bonificationDesDefauts, defautsDuModele, lireDefauts, type DefautsBl } from '../bonification.js'
+import { analyserDefauts, defautsDuModele, type DefautsBl } from '../bonification.js'
 export const BL_PROMPT_V1 = `Tu extrais les données d'un bordereau de livraison (BL) du teinturier MATEL COULEURS TEXTILES adressé à Malterre.
 
 Champs :
@@ -41,9 +41,11 @@ Ne calcule rien, ne devine rien : recopie ce qui est imprimé. Réponds uniqueme
 //     the backtest, where the model added wrong now and then;
 //   - the model, the rest: plain words (« Traces noires début de pièce »),
 //     a part that opens on a word (« tirelles 1 tache »), « Marbrures » it
-//     leaves to a person (defauts_a_compter);
-//   - where the code reads part of what the model read, both must agree, or
-//     the réception is warned (`defautsRelus`).
+//     leaves to a person (defauts_a_compter).
+// No cross-check of the two (the v6 `defauts_relus` warning, removed
+// 2026-12-11): the model only gets what the code cannot read whole, so the
+// code's partial reading of it can only disagree, never catch a mistake
+// (« Tirelles, cassures*4 »: Tricobot 4, the code 0, the model right).
 //
 // Two calls, never one: asked in the same call as the BL, the defects moved
 // what v5 read right (the backtest of 2026-12-09: a métrage 28,6 read 25,5, a
@@ -68,16 +70,16 @@ export const lisDefauts = (prompt: string) => partiesDuPrompt(prompt).defauts !=
 
 /** The defects' counting, for every dyer; `conventions` says how this one writes them. */
 export const consigneDefauts = (ennoblisseur: string, conventions: string) => `Tu comptes les défauts que l'ennoblisseur ${ennoblisseur} a écrits dans l'observation de chaque pièce d'un bon de livraison, pour Malterre. Tu reçois les pièces, chacune avec son observation telle qu'imprimée. Rends une entrée par pièce, dans le même ordre, avec le même numero_piece :
-- defauts_ponctuels : le nombre de défauts ponctuels ou localisés que l'observation compte : taches, trous, salissures, coutures, coupes, cassures, défauts de tricotage, aiguilles sans longueur écrite… Le nombre écrit devant un défaut est son nombre, ni plus ni moins : "4 taches" = 4, "1 trou, 2 défauts" = 3, "2 coupes, 1 tache" = 3. Un défaut au singulier sans nombre compte 1 ("trou, 2 taches" = 3). 0 s'il n'y en a pas.
-- defauts_longs : un élément { nombre, longueur_m } par défaut dont l'observation écrit la longueur, en mètres : "aiguille/5m" = { nombre: 1, longueur_m: 5 } ; "2 passages TH/6m" = { nombre: 2, longueur_m: 6 } ; "barre/30cm" = { nombre: 1, longueur_m: 0.3 } ; "3*2m mal uni" (3 fois 2 m) = { nombre: 3, longueur_m: 2 } ; "cassure/10 premiers m" = { nombre: 1, longueur_m: 10 }. Un défaut long n'est pas compté une seconde fois dans defauts_ponctuels. Une position dans la pièce ("à 19 mètres", "début de pièce") n'est pas une longueur. longueur_m n'est jamais 0 : un défaut sans longueur écrite est ponctuel. [] s'il n'y en a pas.
-- defauts_a_compter : true seulement si l'observation signale des défauts sans aucun nombre qui dise combien ("Nombreux défauts", "Taches", "Marbrures" sur toute la pièce) : ne compte pas ceux-là, une personne le fera. Un nombre écrit se compte toujours : "5 défauts" = 5 ponctuels, pas à compter. false sinon.
-Ne sont pas des défauts : "Tirelles", "avec pièce 3496/3", "2e choix" (c'est le choix), un nombre seul sans mot ("74,9").
+- defauts_ponctuels : le nombre de défauts ponctuels ou localisés que l'observation compte : taches, trous, salissures, coutures, coupes, cassures, défauts de tricotage, aiguilles sans longueur écrite… Le nombre écrit devant un défaut est son nombre, ni plus ni moins : "4 taches" = 4, "1 trou, 2 défauts" = 3, "2 coupes, 1 tache" = 3. Un nombre après le défaut, derrière une étoile, l'est aussi : "cassures*4" = 4. Un défaut au singulier sans nombre compte 1 ("trou, 2 taches" = 3). 0 s'il n'y en a pas.
+- defauts_longs : un élément { nombre, longueur_m, zone } par défaut dont l'observation écrit la longueur, en mètres : "aiguille/5m" = { nombre: 1, longueur_m: 5, zone: false } ; "barre/30cm" = { nombre: 1, longueur_m: 0.3, zone: false } ; "cassure/10 premiers m" = { nombre: 1, longueur_m: 10, zone: false }. Un nombre de défauts suivi d'une longueur, c'est ce nombre de défauts sur une même zone de cette longueur : "2 aig sur 1m50" = { nombre: 2, longueur_m: 1.5, zone: true } ; "2 passages TH/6m" = { nombre: 2, longueur_m: 6, zone: true }. Un nombre de fois une longueur, ou la longueur de chacun, ce sont des morceaux distincts : "3*2m mal uni" (3 fois 2 m) = { nombre: 3, longueur_m: 2, zone: false } ; "2 TB de 4m" (2 traces de 4 m chacune) = { nombre: 2, longueur_m: 4, zone: false }. Un défaut long n'est pas compté une seconde fois dans defauts_ponctuels. Une position dans la pièce ("à 19 mètres", "début de pièce") n'est pas une longueur. longueur_m n'est jamais 0 : un défaut sans longueur écrite est ponctuel. [] s'il n'y en a pas.
+- defauts_a_compter : true seulement si l'observation signale des défauts sans aucun nombre qui dise combien ("Nombreux défauts", "Taches", "Cassures", "Marbrures" sur toute la pièce), même à côté d'autres défauts comptés ("1 FC, cassures") : ne compte pas ceux-là, une personne le fera. Un nombre écrit se compte toujours : "5 défauts" = 5 ponctuels, pas à compter. false sinon.
+Ne sont pas des défauts : "Tirelles", "avec pièce 3496/3", une étoile seule ("1 salissure, *" = 1), "2e choix" (c'est le choix), un nombre seul sans mot ("74,9").
 ${conventions}
 Tu comptes les défauts écrits, tu ne calcules jamais de longueur à déduire. Réponds uniquement avec le JSON.`
 
 /** v6 for MATEL: v5's reading, word for word, and its defects. */
 export const BL_PROMPT_V6 = `${BL_PROMPT_V1}${SEPARATEUR_DEFAUTS}${consigneDefauts('MATEL COULEURS TEXTILES',
-  `MATEL écrit "nombre + défaut" séparés par des virgules, la longueur d'un défaut long après une barre : "1FC, aiguille/5m, 6 taches" = 7 ponctuels (FC = fausse couture) et { nombre: 1, longueur_m: 5 }. "TB" (trace blanche) est un défaut : "2 TB" = 2. MATEL abrège parfois : "2df" = 2 défauts, "3ta" = 3 taches.`)}`
+  `MATEL écrit "nombre + défaut" séparés par des virgules, la longueur d'un défaut long après une barre : "1FC, aiguille/5m, 6 taches" = 7 ponctuels (FC = fausse couture) et { nombre: 1, longueur_m: 5, zone: false } ; "5 TB dont 2/2m" = 3 ponctuels et { nombre: 2, longueur_m: 2, zone: true }. "TB" (trace blanche) est un défaut : "2 TB" = 2. MATEL abrège parfois : "2df" = 2 défauts, "3ta" = 3 taches.`)}`
 
 /** What the defects' call returns. */
 export const DEFAUTS_SCHEMA = {
@@ -97,8 +99,8 @@ export const DEFAUTS_SCHEMA = {
             items: {
               type: 'object',
               additionalProperties: false,
-              properties: { nombre: { type: 'integer' }, longueur_m: { type: 'number' } },
-              required: ['nombre', 'longueur_m'],
+              properties: { nombre: { type: 'integer' }, longueur_m: { type: 'number' }, zone: { type: 'boolean' } },
+              required: ['nombre', 'longueur_m', 'zone'],
             },
           },
           defauts_a_compter: { type: 'boolean' },
@@ -435,14 +437,6 @@ export function controlerExtraction(e: BlExtraction, regles: ReglesControle = RE
   if (aCompter.length) {
     avertit('defauts_a_compter', `Défauts signalés sans leur nombre : ${aCompter.map((p) => `${p.numero_piece} (« ${p.observations || '?'} »)`).join(', ')}. Comptez-les à la réception : la bonification en dépend.`)
   }
-  // « Le modèle lit, le code vérifie » (v6): where the code can read the
-  // observation too (it carries a figure: « 3 taches, aiguille/5m », TAD's
-  // codes), both readings must agree, or a person settles it. Plain words
-  // (« Traces noires début de pièce ») are the model's alone.
-  const relus = defautsRelus(e.pieces)
-  if (relus.length) {
-    avertit('defauts_relus', `Défauts lus de deux façons : ${relus.map((r) => `${r.numero} « ${r.observation} » : Tricobot ${r.tricobot}, relecture ${r.relecture}`).join(' ; ')}. Vérifiez-les à la réception : la bonification en dépend.`)
-  }
   if (e.poids_total == null && e.metrage_total == null) {
     avertit('totaux_absents', 'Aucun total imprimé sur ce document (BL sur plusieurs pages ?) : les pièces n’ont pas pu être recoupées.')
   }
@@ -450,20 +444,3 @@ export function controlerExtraction(e: BlExtraction, regles: ReglesControle = RE
 }
 
 export const estBloquant = (cs: readonly Controle[]) => cs.some((c) => c.gravite === 'bloquant')
-
-/** The pieces whose defects the model and the code's own reading of the
- *  observation (lib/bonification.ts lireDefauts) count differently, where the
- *  code can read it (a figure in it). A piece left to a person (« à compter »)
- *  or without defects read is not compared. Pure. */
-export function defautsRelus(pieces: readonly BlPiece[]): Array<{ numero: string; observation: string; tricobot: string; relecture: string }> {
-  const dire = (d: { nbDefauts: number; bonificationMl: number }) => `${d.nbDefauts} (${String(d.bonificationMl).replace('.', ',')} m)`
-  const out: Array<{ numero: string; observation: string; tricobot: string; relecture: string }> = []
-  for (const p of pieces) {
-    if (!p.defauts || p.defauts_a_compter || !/\d/.test(p.observations)) continue
-    const m = bonificationDesDefauts(p.defauts)
-    const c = lireDefauts(p.observations)
-    if (m.nbDefauts === c.nbDefauts && Math.abs(m.bonificationMl - c.bonificationMl) < 0.005) continue
-    out.push({ numero: p.numero_piece, observation: p.observations, tricobot: dire(m), relecture: dire(c) })
-  }
-  return out
-}

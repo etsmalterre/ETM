@@ -61,7 +61,7 @@ export const texteReception = (p: PropositionReception): string =>
     ennoblisseur: p.ennoblisseur,
     pieces: p.pieces.map((x) => ({
       numero: x.numero, poids: nombre(x.poids), metrage: nombre(x.metrage), observations: x.observations,
-      ...(x.defauts ? { defauts_ponctuels: x.defauts.ponctuels, defauts_longs: x.defauts.longs.map((l) => ({ nombre: l.nombre, longueur_m: l.longueurM })) } : {}),
+      ...(x.defauts ? { defauts_ponctuels: x.defauts.ponctuels, defauts_longs: x.defauts.longs.map((l) => ({ nombre: l.nombre, longueur_m: l.longueurM, ...(l.zone ? { zone: true } : {}) })) } : {}),
     })),
   })
 

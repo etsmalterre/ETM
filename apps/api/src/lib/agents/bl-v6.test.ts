@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BL_PROMPT_V1, BL_PROMPT_V6, avecDefautsLus, controlerExtraction, defautsRelus, estBloquant, lisDefauts, normaliserExtraction, partiesDuPrompt, piecesACompter, roulesCombinees } from './bl-extraction.js'
+import { BL_PROMPT_V1, BL_PROMPT_V6, avecDefautsLus, controlerExtraction, estBloquant, lisDefauts, normaliserExtraction, partiesDuPrompt, piecesACompter, roulesCombinees } from './bl-extraction.js'
 import { PROMPT_BONTEMPS, PROMPT_TAD, PROMPTS_PROFILS_V6, profilDe, promptDe, reglesDe } from './bl-profils.js'
 import { piecesComparees } from './bl-ennoblisseur-db.js'
 
@@ -82,25 +82,22 @@ describe('defects named without their number', () => {
   })
 })
 
-describe('the model reads, the code checks: defects counted differently', () => {
-  const avec = (obs: string, ponctuels: number, longs: Array<{ nombre: number; longueurM: number }> = []) => ({ ...piece('3589/1', 20, 100, obs), defauts: { ponctuels, longs } })
-  it('a figure in the observation: both readings must agree', () => {
-    expect(defautsRelus([avec('2 taches, aiguille/5m', 2, [{ nombre: 1, longueurM: 5 }])])).toEqual([])
-    // Counted twice by the model (backtest 2026-12-09).
-    expect(defautsRelus([avec('1 salissure/2m', 1, [{ nombre: 1, longueurM: 2 }])])).toEqual([
-      { numero: '3589/1', observation: '1 salissure/2m', tricobot: '2 (2,1 m)', relecture: '1 (2 m)' },
-    ])
+describe('no cross-check of the code against the model (removed 2026-12-11)', () => {
+  // BL 109986A (MATEL, 2026-12-11): the model read 4, the code, which could
+  // not read the observation whole, 0: the warning sounded on the right reading.
+  it('« Tirelles, cassures*4 » read by the code now, and no defauts_relus', () => {
+    const e = normaliserExtraction({ numero_commande: '9227', numero_bordereau: '109986A', ligne: 1, nombre_pieces: 1, poids_total: 20, metrage_total: 100,
+      pieces: [{ numero_piece: '3140/10', poids: 20, metrage: 100, observations: 'Tirelles, cassures*4' }] })
+    expect(piecesACompter(e)).toEqual([])
+    const lu = avecDefautsLus(e, { pieces: [] })
+    expect(lu.pieces[0].defauts).toEqual({ ponctuels: 4, longs: [] })
+    expect(controlerExtraction(lu).map((c) => c.code)).not.toContain('defauts_relus')
   })
-  it('plain words are the model\'s alone; a piece left to a person is not compared', () => {
-    expect(defautsRelus([avec('Traces noires début de pièce', 1)])).toEqual([])
-    expect(defautsRelus([{ ...avec('3 taches, nombreux trous', 3), defauts_a_compter: true }])).toEqual([])
-  })
-  it('warns, never blocks', () => {
-    const e = { numero_commande: '9194', numero_bordereau: '109963A', ligne: 1, numero_of: '', destinataire: '', nombre_pieces: 1, poids_total: 20, metrage_total: 100,
-      pieces: [avec('1 salissure/2m', 1, [{ nombre: 1, longueurM: 2 }])] }
-    const cs = controlerExtraction(e)
-    expect(estBloquant(cs)).toBe(false)
-    expect(cs.find((c) => c.code === 'defauts_relus')?.message).toContain('3589/1 « 1 salissure/2m » : Tricobot 2 (2,1 m), relecture 1 (2 m)')
+  it('the model\'s zone is kept', () => {
+    const e = normaliserExtraction({ numero_commande: '9194', numero_bordereau: '1', ligne: 1, nombre_pieces: 1, poids_total: null, metrage_total: null,
+      pieces: [{ numero_piece: '3617/4', poids: 20, metrage: 70, observations: 'Marbrures, 2 aig sur 1m50' }] })
+    const lu = avecDefautsLus(e, { pieces: [{ numero_piece: '3617/4', defauts_ponctuels: 0, defauts_longs: [{ nombre: 2, longueur_m: 1.5, zone: true }], defauts_a_compter: false }] })
+    expect(lu.pieces[0].defauts).toEqual({ ponctuels: 0, longs: [{ nombre: 2, longueurM: 1.5, zone: true }] })
   })
 })
 

@@ -109,10 +109,13 @@ export const BL_ENNOBLISSEUR_VERSION_INITIALE: VersionInitiale = {
  *  for its bonification, in every dyer's prompt, stored in the version itself
  *  (`promptsProfils`) so v2 to v5 keep the prompts they read with; the
  *  schema follows the prompt (`schemaDe`). Defects named without their
- *  number warn, the code's reading of the observation cross-checks the
- *  model's, and a TAD BL's combined rolls are checked against its mise à
+ *  number warn (the code's cross-check of the model, `defauts_relus`, was
+ *  removed 2026-12-11: it could only contradict the model), and a TAD BL's combined rolls are checked against its mise à
  *  dispo (bl-ennoblisseur-db.ts). Replayed on every stored run before
- *  shipping (scripts/backtest-bl-v6.ts). Never a version number in the note:
+ *  shipping (scripts/backtest-bl-v6.ts). Corrected in place on 2026-12-11
+ *  (« cassures*4 », a count before a length = one zone): the stored v6
+ *  prompts by scripts/bl-v6-defauts-en-place.ts, replayed by
+ *  scripts/backtest-defauts-bl.ts. Never a version number in the note:
  *  the store numbers versions in publication order. */
 export const BL_ENNOBLISSEUR_PROMPT_LIVRE: VersionInitiale = {
   model: 'mistral-small-latest',

@@ -42,7 +42,29 @@ describe('lireDefauts — the charter as MATEL applies it', () => {
   })
 
   it('« 1m50 » is 1,50 m', () => {
-    expect(lireDefauts('2 aig sur 1m50')).toEqual({ nbDefauts: 2, bonificationMl: 3 })
+    expect(lireDefauts('aig sur 1m50')).toEqual({ nbDefauts: 1, bonificationMl: 1.5 })
+  })
+
+  it('a count before a length is one zone (Vincent 2026-12-11), a count times a length distinct pieces', () => {
+    expect(lireDefauts('2 aig sur 1m50')).toEqual({ nbDefauts: 2, bonificationMl: 1.5 })
+    expect(lireDefauts('2 passages TH/6m')).toEqual({ nbDefauts: 2, bonificationMl: 6 })
+    expect(lireDefauts('3 taches, 2 barres/30cm')).toEqual({ nbDefauts: 5, bonificationMl: 0.6 })
+    expect(analyserDefauts('2 aig sur 1m50').defauts).toEqual({ ponctuels: 0, longs: [{ nombre: 2, longueurM: 1.5, zone: true }] })
+    // Unchanged: N*L, L*N, no count.
+    expect(analyserDefauts('3*2m mal uni').defauts.longs).toEqual([{ nombre: 3, longueurM: 2 }])
+    expect(analyserDefauts('barrures/2m*2').defauts.longs).toEqual([{ nombre: 2, longueurM: 2 }])
+    expect(analyserDefauts('aiguille/5m').defauts.longs).toEqual([{ nombre: 1, longueurM: 5 }])
+  })
+
+  it('« mot*N » is N ponctual defects (MATEL, BL 109986A)', () => {
+    expect(lireDefauts('Tirelles, cassures*4')).toEqual({ nbDefauts: 4, bonificationMl: 0.4 })
+    expect(lireDefauts('taches * 2, 1 trou')).toEqual({ nbDefauts: 3, bonificationMl: 0.3 })
+    expect(lireDefauts('trous x3')).toEqual({ nbDefauts: 3, bonificationMl: 0.3 })
+    expect(analyserDefauts('Tirelles, cassures*4').complet).toBe(true)
+    expect(analyserDefauts('1 salissure, *').complet).toBe(true)
+    expect(lireDefauts('1 salissure, *')).toEqual({ nbDefauts: 1, bonificationMl: 0.1 })
+    // A leading count and a trailing one: a form the rule does not know.
+    expect(analyserDefauts('1 cassure*4').complet).toBe(false)
   })
 
   it('« /10 premiers m »: the roll\'s first or last metres are one long defect', () => {
@@ -79,6 +101,12 @@ describe('bonificationDesDefauts — what Tricobot read', () => {
   it('10 cm per ponctual defect, the length of a long one', () => {
     expect(bonificationDesDefauts({ ponctuels: 10, longs: [{ nombre: 1, longueurM: 5 }] })).toEqual({ nbDefauts: 11, bonificationMl: 6 })
     expect(bonificationDesDefauts({ ponctuels: 0, longs: [{ nombre: 2, longueurM: 0.05 }] })).toEqual({ nbDefauts: 2, bonificationMl: 0.2 })
+  })
+  it('a zone counts its length once; without `zone` (runs before 2026-12-11) each piece its length', () => {
+    expect(bonificationDesDefauts({ ponctuels: 0, longs: [{ nombre: 2, longueurM: 1.5, zone: true }] })).toEqual({ nbDefauts: 2, bonificationMl: 1.5 })
+    expect(bonificationDesDefauts({ ponctuels: 0, longs: [{ nombre: 2, longueurM: 1.5 }] })).toEqual({ nbDefauts: 2, bonificationMl: 3 })
+    expect(defautsDuModele(0, [{ nombre: 2, longueur_m: 6, zone: true }])).toEqual({ ponctuels: 0, longs: [{ nombre: 2, longueurM: 6, zone: true }] })
+    expect(defautsDuModele(0, [{ nombre: 2, longueur_m: 6, zone: false }])).toEqual({ ponctuels: 0, longs: [{ nombre: 2, longueurM: 6 }] })
   })
   it('defautsDuModele: null without figures, tolerant otherwise', () => {
     expect(defautsDuModele(undefined, undefined)).toBeNull()
@@ -131,7 +159,7 @@ describe('analyserDefauts: what the rule understands whole', () => {
     expect(analyserDefauts('2 trous, 1aiguille/2m, 4 taches').defauts).toEqual({ ponctuels: 6, longs: [{ nombre: 1, longueurM: 2 }] })
   })
   it('plain words, a part opening on a word, a figure after the count are not', () => {
-    for (const o of ['Traces noires début de pièce', 'Marbrures', 'tirelles 1 tache', '5J 1B 6V 11', '1TB, aiguille', '74,9', '?'])
+    for (const o of ['Traces noires début de pièce', 'Marbrures', 'tirelles 1 tache', 'tirelles 2 aig sur 1m50', '5 TB dont 2/2m', 'Trace noire à 5cm du bord/30m', '5J 1B 6V 11', '1TB, aiguille', '74,9', '?'])
       expect(analyserDefauts(o).complet).toBe(false)
   })
 })

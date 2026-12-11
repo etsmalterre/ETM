@@ -419,9 +419,14 @@ runs, libellés Gmail, notification `notif_agent_bl`) ; seul le nom change.
       inconnue). Interrogé sur tout, le modèle se trompait de temps en temps
       dans ses sommes (« 3V 2R » = 9) et chaque retouche du prompt déplaçait
       ses erreurs sans les réduire ; la règle ne se trompe pas sur ces formes.
-      Là où le code lit une partie de ce que le modèle a compté, les deux
-      doivent concorder, sinon un avertissement (`defauts_relus`) le dit à la
-      réception. Des défauts signalés sans leur nombre (« Marbrures »,
+      Plus de recoupement des deux (l'avertissement `defauts_relus`, retiré le
+      2026-12-11) : le modèle ne reçoit que ce que le code ne lit pas en entier,
+      la lecture partielle du code ne pouvait que le contredire, jamais le
+      reprendre (« Tirelles, cassures*4 » : Tricobot 4, le code 0, Tricobot
+      avait raison). Un nombre devant une longueur est une zone (« 2 aig sur
+      1m50 » = 2 défauts, 1,50 m), un nombre fois une longueur des morceaux
+      (« 3*2m » = 6 m) ; la consigne de la v6 stockée corrigée en place
+      (`scripts/bl-v6-defauts-en-place.ts`, rejeu `backtest-defauts-bl.ts`). Des défauts signalés sans leur nombre (« Marbrures »,
       « Cassures ») : avertissement `defauts_a_compter`, une personne les compte.
       Jamais bloquant : la bonification se corrige à la réception, et une
       correction des défauts compte contre Tricobot (`correctionsRouleau`,
