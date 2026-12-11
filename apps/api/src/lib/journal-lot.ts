@@ -203,9 +203,9 @@ export async function lireJournalLot(idsuivilot: number, sql: Sql = mpsPg()): Pr
     sql<{ nature: string; le: Date; par: string | null; destinataires: string | null; prevue: string | null }[]>`
       SELECT nature, relance_le AS le, relance_par AS par, destinataires,
              to_char(relance_prevue, 'YYYY-MM-DD') AS prevue FROM relance_soumission WHERE idsuivilot = ${idsuivilot}`,
-    // « Relancer l'ennoblisseur »: the relance e-mails for the dyer's controls (lib/relance-controle.ts, 0088).
-    sql<{ le: Date; par: string | null; destinataires: string | null }[]>`
-      SELECT relance_le AS le, relance_par AS par, destinataires FROM relance_controle WHERE idsuivilot = ${idsuivilot}`,
+    // « Relancer l'ennoblisseur »: the relance e-mails for the dyer's controls or the tirelle (lib/relance-controle.ts, 0088, 0125).
+    sql<{ le: Date; par: string | null; destinataires: string | null; motif: string }[]>`
+      SELECT relance_le AS le, relance_par AS par, destinataires, motif FROM relance_controle WHERE idsuivilot = ${idsuivilot}`,
   ])
 
   const out: EntreeJournal[] = []
@@ -266,7 +266,7 @@ export async function lireJournalLot(idsuivilot: number, sql: Sql = mpsPg()): Pr
   // Not in the partner's journal (lib/espace-partenaire-journal.ts, a closed list): it received the mail.
   for (const r of relancesControle) {
     out.push({
-      le: iso(r.le), type: 'relance_ennoblisseur', titre: 'Ennoblisseur relancé pour ses contrôles',
+      le: iso(r.le), type: 'relance_ennoblisseur', titre: r.motif === 'tirelle' ? 'Ennoblisseur relancé pour la tirelle' : 'Ennoblisseur relancé pour ses contrôles',
       detail: r.destinataires ? `À ${r.destinataires}` : null, par: r.par, auteur: r.par ? 'personne' : 'inconnu',
     })
   }

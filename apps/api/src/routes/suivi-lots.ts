@@ -38,7 +38,7 @@ import type { Sql } from 'postgres'
 import { sendMail } from '../lib/gmail.js'
 import { getUserEmail } from '../lib/user-emails.js'
 import {
-  cleLot, depuisEtape, etapeLot, etatCommande, joursOuvresDepuis, lireCommandesEnnoblissement, prealableAttendu, prealablesDetail, relanceChoisie, relanceClientDue, relanceControleDue, relanceDialogue, RELANCE_J, urgenceLot, type Prealable, type EtapeLot, type LotFait, type SoumissionFait,
+  cleLot, depuisEtape, etapeLot, etatCommande, joursOuvresDepuis, lireCommandesEnnoblissement, prealableAttendu, prealablesDetail, relanceChoisie, relanceClientDue, relanceControleDue, motifRelanceControle, relanceDialogue, RELANCE_J, urgenceLot, type Prealable, type EtapeLot, type LotFait, type SoumissionFait,
 } from '../lib/cycle-ennoblissement.js'
 import { aujourdhuiParis } from '../lib/echantillons.js'
 import { enregistrerOkRamer, enregistrerRelanceClient, mailRelanceClient, type LotARelancer, type NatureSoumission } from '../lib/soumission-lot.js'
@@ -829,9 +829,10 @@ function relanceClientDuDetail(etape: EtapeLot | null, f: LotFait | undefined) {
  *  waits for the dyer's controls. `due` = the day it is ours to chase (again), the rule
  *  of the card's colour (lib/cycle-ennoblissement.ts `relanceControleDue`). */
 function relanceEnnoblisseurDuDetail(etape: EtapeLot | null, f: LotFait | undefined) {
-  if (etape !== 'attente_mesures' || !f?.reception) return null
-  const relances = f.relancesControle ?? []
-  return { recu_le: f.reception, derniere: relances.at(-1) ?? null, nombre: relances.length, due: relanceControleDue(f)! }
+  const motif = etape ? motifRelanceControle(etape) : null
+  if (!motif || !f?.reception) return null
+  const relances = (motif === 'tirelle' ? f.relancesTirelle : f.relancesControle) ?? []
+  return { motif, recu_le: f.reception, derniere: relances.at(-1) ?? null, nombre: relances.length, due: relanceControleDue(f, motif)! }
 }
 
 /** The detail's cycle block: step, the controls the reference asks, what blocks the validation, both
@@ -1798,7 +1799,8 @@ suiviLotsRouter.post('/:id/relance-client/email', async (req: Request, res: Resp
 // the dyer's contacts and recorded in relance_controle (lib/relance-controle.ts):
 // the lot is calm again for 2 working days, then red again, and so on
 // (lib/cycle-ennoblissement.ts `relanceControleDue`). Offered while the lot waits
-// for the dyer's controls, whatever the day.
+// for the dyer's controls, or for the tirelle of our own control (motif 'tirelle',
+// 0125: the dyer did not send it), whatever the day.
 //   GET  /suivi-lots/:id/relance-ennoblisseur/email-defaults
 //   POST /suivi-lots/:id/relance-ennoblisseur/email
 
@@ -1808,7 +1810,7 @@ interface LotRelanceEnnoblisseur extends LotControleARelancer {
   sousTraitant: string
 }
 
-/** The lot, while it is received and waits for the dyer's controls. */
+/** The lot, while it is received and waits for the dyer: its controls or the tirelle. */
 async function lotRelanceEnnoblisseur(req: Request, res: Response): Promise<LotRelanceEnnoblisseur | null> {
   const id = parseInt(req.params.id, 10)
   if (isNaN(id)) { res.status(400).json({ error: 'Invalid ID' }); return null }
@@ -1824,12 +1826,14 @@ async function lotRelanceEnnoblisseur(req: Request, res: Response): Promise<LotR
     WHERE s.idsuivilot = ${id}`
   if (!s) { res.status(404).json({ error: 'Lot introuvable' }); return null }
   const cycle = await etapeDuLot(id)
-  if (!cycle || cycle.etape !== 'attente_mesures' || !cycle.fait.reception) {
-    res.status(409).json({ error: 'pas_en_attente', message: 'Ce lot n’attend pas les contrôles de l’ennoblisseur.' })
+  const motif = cycle ? motifRelanceControle(cycle.etape) : null
+  if (!cycle || !motif || !cycle.fait.reception) {
+    res.status(409).json({ error: 'pas_en_attente', message: 'Ce lot n’attend rien de l’ennoblisseur.' })
     return null
   }
   return {
-    id, commande: Number(s.cmd), lot: s.lot, recuLe: cycle.fait.reception, relances: cycle.fait.relancesControle ?? [],
+    id, commande: Number(s.cmd), lot: s.lot, recuLe: cycle.fait.reception, motif,
+    relances: (motif === 'tirelle' ? cycle.fait.relancesTirelle : cycle.fait.relancesControle) ?? [],
     manque: cycle.fait.manqueTeinturier ?? [], reference: (s.reference ?? '').trim(), coloris: (s.coloris ?? '').trim(),
     idsousTraitant: Number(s.sst), sousTraitant: (s.sst_nom ?? '').trim(),
   }
@@ -1887,7 +1891,7 @@ suiviLotsRouter.post('/:id/relance-ennoblisseur/email', async (req: Request, res
     }
     // The mail left: the relance is this fact.
     await enregistrerRelanceControle({
-      idsuivilot: l.id, idcommande: l.commande, lot: l.lot,
+      idsuivilot: l.id, idcommande: l.commande, lot: l.lot, motif: l.motif ?? 'controles',
       par: { id: req.userId ?? 0, nom }, destinataires: [...parsed.data.to, ...(parsed.data.cc ?? [])],
     })
     res.json({ ok: true, messageId })

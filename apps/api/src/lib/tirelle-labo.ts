@@ -164,7 +164,10 @@ export function horsTolerance(m: MesuresTirelle, t: Tolerances): HorsTolerance {
 /** Where a lot stands against the lab's window: the tirelle reaches us ~3 days
  *  after the BL, +2 to wash and dry it — RELANCE_J.controle (5 working days,
  *  public holidays excluded) from the reception, the very échéance Qualité ›
- *  Suivi lots turns red on. Red from that day on (to do now), blue before. */
+ *  Suivi lots turns red on. Red from that day on (to do now), blue before.
+ *  The dyer chased for a tirelle it did not send (« Relancer l'ennoblisseur pour
+ *  la tirelle », 2026-12-11) gets RELANCE_J.relance_tirelle days from that
+ *  relance, as on Suivi lots (`relanceControleDue`). */
 export interface DelaiControle {
   /** ISO date the controls are due. */
   echeance: string
@@ -175,10 +178,12 @@ export interface DelaiControle {
   rouge: boolean
 }
 
-export function delaiControle(reception: string | null, today: string): DelaiControle | null {
+export function delaiControle(reception: string | null, today: string, relanceTirelle?: string | null): DelaiControle | null {
   if (!reception) return null
   const r = reception.slice(0, 10)
-  const echeance = plusJoursOuvres(r, RELANCE_J.controle)
+  const fin = plusJoursOuvres(r, RELANCE_J.controle)
+  const apres = relanceTirelle && relanceTirelle >= r ? plusJoursOuvres(relanceTirelle, RELANCE_J.relance_tirelle) : null
+  const echeance = apres && apres > fin ? apres : fin
   const joursDepuis = Math.max(0, Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${r}T00:00:00Z`)) / 86_400_000))
   const restants = joursOuvresEntre(today.replace(/-/g, ''), echeance.replace(/-/g, ''))
   return { echeance, joursDepuis, restants, rouge: echeance <= today }
@@ -319,6 +324,15 @@ export async function lireLotsLabo(opts: { ids?: number[] } = {}, sql: Sql = mps
   const today = aujourdhui()
   const bibParColoris = await bibs(rows.map((r) => num(r.coloris_id)))
   const passes = await passesCourantes(rows.map((r) => Number(r.idsuivilot)), sql)
+  // The latest « Relancer l'ennoblisseur pour la tirelle » of each lot (0125).
+  const relancesTirelle = new Map<number, string>()
+  const idsLots = rows.map((r) => Number(r.idsuivilot))
+  if (idsLots.length > 0) {
+    const rel = await sql<{ id: number; jour: string }[]>`
+      SELECT idsuivilot AS id, to_char(max(relance_le) AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour
+        FROM relance_controle WHERE motif = 'tirelle' AND idsuivilot = ANY(${idsLots}) GROUP BY idsuivilot`
+    for (const x of rel) relancesTirelle.set(Number(x.id), x.jour)
+  }
   const precedentes = await mesuresPassesPrecedentes(rows.filter((r) => passes.has(Number(r.idsuivilot))).map((r) => Number(r.idsuivilot)), sql)
 
   const out: LotLabo[] = []
@@ -386,7 +400,7 @@ export async function lireLotsLabo(opts: { ids?: number[] } = {}, sql: Sql = mps
       emplacement: (r.emplacement ?? '').trim(),
       observations: (r.observations ?? '').trim(),
       clients: clients.get(id) ?? [],
-      delai: delaiControle(receptionPasse(r.reception, passes.get(id)?.recueLe), today),
+      delai: delaiControle(receptionPasse(r.reception, passes.get(id)?.recueLe), today, relancesTirelle.get(id)),
       passe: passes.get(id)?.passe ?? 0,
       passePrecedente: precedentes.get(id) ?? null,
     })

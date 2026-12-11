@@ -103,4 +103,10 @@ describe('delaiControle', () => {
   it('has nothing without a reception', () => {
     expect(delaiControle(null, '2026-11-09')).toBeNull()
   })
+  it('a tirelle chased from the dyer gives 3 working days from the relance (2026-12-11)', () => {
+    // Due Mon 09/11; chased Tue 10/11 → Mon 16/11 (11/11 a holiday).
+    expect(delaiControle('2026-11-02', '2026-11-12', '2026-11-10')).toMatchObject({ echeance: '2026-11-16', rouge: false })
+    // A relance of an earlier pass (before this reception) does not count.
+    expect(delaiControle('2026-11-02', '2026-11-12', '2026-10-30')?.echeance).toBe('2026-11-09')
+  })
 })

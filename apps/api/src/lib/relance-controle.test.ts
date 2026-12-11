@@ -21,4 +21,11 @@ describe('« Relancer l’ennoblisseur »: the mail as it opens (Vincent 2026-11
     expect(m.body).toContain('Nous avons reçu le lot TA532112 le 17/11/2026 et n’avons pas encore vos contrôles.')
     expect(mailRelanceEnnoblisseur(lot({ manque: ['vrillage'] })).body).toContain('vos contrôles : vrillage.')
   })
+  it('the tirelle the dyer did not send (2026-12-11)', () => {
+    const m = mailRelanceEnnoblisseur(lot({ motif: 'tirelle' }))
+    expect(m.subject).toBe('Relance - Tirelle du lot TA532112 - 180B - ecru')
+    expect(m.body).toContain('Nous avons reçu le lot TA532112 (180B - ecru, notre commande 9098) le 17/11/2026 mais nous n’avons pas reçu sa tirelle.')
+    expect(mailRelanceEnnoblisseur(lot({ motif: 'tirelle', relances: ['2026-11-27'] })).body)
+      .toContain('et, malgré notre relance du 27/11/2026, nous n’avons pas reçu sa tirelle.')
+  })
 })

@@ -101,8 +101,10 @@ export interface RelanceClientLot {
 }
 
 /** « Relancer l'ennoblisseur » (API `relanceEnnoblisseurDuDetail`): present while a
- *  received lot waits for the dyer's controls. Dates 'YYYY-MM-DD'. */
+ *  received lot waits for the dyer: its controls, or the tirelle of our control
+ *  (`motif`, 2026-12-11). Dates 'YYYY-MM-DD'. */
 export interface RelanceEnnoblisseurLot {
+  motif: 'controles' | 'tirelle'
   recu_le: string
   /** Our latest relance; null = not chased yet. */
   derniere: string | null
@@ -233,7 +235,9 @@ export function LotCycleFooter({
           {etape === 'soumis' && item('accepte', 'Le client accepte les stabilités', ThumbsUp, 'text-green-600')}
           {etape === 'soumis' && item('refuse', 'Le client refuse les stabilités…', ThumbsDown, 'text-red-600')}
           {(etape === 'coloris_soumis' || etape === 'soumis') && item('relance_client', 'Relancer le client…', BellRing, 'text-violet-600')}
-          {etape === 'attente_mesures' && recu && item('relance_ennoblisseur', 'Relancer l’ennoblisseur…', BellRing, 'text-sky-600')}
+          {(etape === 'attente_mesures' || etape === 'attente_tirelle') && recu && item(
+            'relance_ennoblisseur', etape === 'attente_tirelle' ? 'Relancer l’ennoblisseur pour la tirelle…' : 'Relancer l’ennoblisseur…', BellRing, 'text-sky-600',
+          )}
           {(etape === 'ok_ramer_a_envoyer' || etape === 'en_rame') && item(
             'ok_ramer', etape === 'en_rame' ? 'Retransmettre la validation du coloris à l’ennoblisseur…' : 'Transmettre la validation du coloris à l’ennoblisseur…', MailCheck, 'text-primary',
           )}

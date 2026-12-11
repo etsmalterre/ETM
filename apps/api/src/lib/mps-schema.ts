@@ -3500,6 +3500,17 @@ ALTER TABLE transporteur_facture
   ADD COLUMN tricobot_doute_pourquoi text NOT NULL DEFAULT '';
 `,
   },
+  {
+    // « Relancer l'ennoblisseur » for the TIRELLE too (Vincent 2026-12-11, lot
+    // MA109880: the dyer forgot to send it, our control could not start). What
+    // the relance chased: its controls (every row so far) or the tirelle. The
+    // cycle reads each against its own step (lib/cycle-ennoblissement.ts).
+    name: '0125_relance_controle_motif',
+    sql: `
+ALTER TABLE relance_controle
+  ADD COLUMN motif text NOT NULL DEFAULT 'controles' CHECK (motif IN ('controles', 'tirelle'));
+`,
+  },
 ]
 
 export interface MigrationStatus {

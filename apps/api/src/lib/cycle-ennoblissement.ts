@@ -56,7 +56,10 @@
 // and while the answer is waited it has no clock (`calendrierTraitement`). The DYER's controls of a received lot
 // are chased the same way (« Relancer l'ennoblisseur », relance_controle, same
 // day): red once the control window is over, calm RELANCE_J.relance_controle
-// working days after each relance. Delays below are first estimates, to be
+// working days after each relance. So is the TIRELLE our own control waits for
+// (« Contrôle Malterre »), when the dyer did not send it (motif 'tirelle', 0125,
+// Vincent 2026-12-11): never a « repousser le délai », the mail is the fact.
+// Delays below are first estimates, to be
 // corrected from PE's use like the point's rules.
 
 import { mpsPg } from './mps-pg.js'
@@ -139,6 +142,9 @@ export interface LotFait {
   /** The days we chased the dyer for its controls since the lot came (back) to us
    *  (« Relancer l'ennoblisseur », relance_controle), sorted. 'YYYY-MM-DD'. Absent = never. */
   relancesControle?: string[]
+  /** The days we chased the dyer for the TIRELLE our control waits for
+   *  (« Relancer l'ennoblisseur » at « Contrôle Malterre », motif 'tirelle'), sorted. */
+  relancesTirelle?: string[]
   /** What the lot's reference asks. Absent = both controls. */
   controles?: ControlesRef
   coloris: SoumissionFait
@@ -173,6 +179,9 @@ export const RELANCE_J = {
    *  chase again (Vincent 2026-11-27) — what it gets after a relance of its délai
    *  too (lib/delai-sst.ts RELANCE_SUIVANTE_J). */
   relance_controle: 2,
+  /** The tirelle chased (« Relancer l'ennoblisseur pour la tirelle »): the time
+   *  to send it, receive it and do our controls (Vincent 2026-12-11). */
+  relance_tirelle: 3,
   /** The client answers a soumission; and, once we chased it, the days it gets
    *  again before the next relance (Vincent 2026-11-27: « repartir pour 5 jours »).
    *  Only the day proposed since 2026-12-09: the person sending the mail may move
@@ -266,13 +275,34 @@ export function refusRelancePrevue(jour: string, date: string): string | null {
  *  RELANCE_J.relance_controle working days after our latest relance when that is
  *  later — calm in between, then due again, and so on. A relance sent before the
  *  window ended never shortens it. null = not received. Pure. */
-export function relanceControleDue(l: Pick<LotFait, 'reception' | 'receptionPasse' | 'relancesControle'>): string | null {
+export function relanceControleDue(
+  l: Pick<LotFait, 'reception' | 'receptionPasse' | 'relancesControle' | 'relancesTirelle'>,
+  motif: MotifRelanceControle = 'controles',
+): string | null {
   const r = debutControle(l)
   if (!r) return null
   const fin = plusJoursOuvres(r, RELANCE_J.controle)
-  const derniere = l.relancesControle?.at(-1)
-  const apres = derniere ? plusJoursOuvres(derniere, RELANCE_J.relance_controle) : null
+  const derniere = relancesDuMotif(l, motif).at(-1)
+  const apres = derniere ? plusJoursOuvres(derniere, joursApresRelance(motif)) : null
   return apres && apres > fin ? apres : fin
+}
+
+/** What a « Relancer l'ennoblisseur » chases: its controls (« Contrôle
+ *  ennoblisseur ») or the tirelle our own control waits for (« Contrôle Malterre »). */
+export type MotifRelanceControle = 'controles' | 'tirelle'
+
+/** The motif a relance takes at this step; null = the dyer holds nothing we wait for. */
+export function motifRelanceControle(etape: EtapeLot): MotifRelanceControle | null {
+  return etape === 'attente_mesures' ? 'controles' : etape === 'attente_tirelle' ? 'tirelle' : null
+}
+
+/** Working days the dyer gets after a relance of this motif. */
+export function joursApresRelance(motif: MotifRelanceControle): number {
+  return motif === 'tirelle' ? RELANCE_J.relance_tirelle : RELANCE_J.relance_controle
+}
+
+function relancesDuMotif(l: Pick<LotFait, 'relancesControle' | 'relancesTirelle'>, motif: MotifRelanceControle): string[] {
+  return (motif === 'tirelle' ? l.relancesTirelle : l.relancesControle) ?? []
 }
 
 /** Where the controls' window starts: the reception of the current pass. Pure. */
@@ -378,9 +408,11 @@ const CONTROLE_RECU: EtapeLot[] = ['attente_mesures', 'attente_tirelle', 'colori
  *  null = no date known (en reprise, reteinture: the dyer gives it back in the point). */
 export function depuisEtape(l: LotFait, etape: EtapeLot = etapeLot(l)): { depuis: string; delai: number } | null {
   const r = debutControle(l)
-  // The dyer chased once its window was over: its days since we last asked.
-  const relanceControle = etape === 'attente_mesures' && r ? l.relancesControle?.at(-1) : undefined
-  if (relanceControle && relanceControleDue(l)! > plusJoursOuvres(r!, RELANCE_J.controle)) return { depuis: relanceControle, delai: RELANCE_J.relance_controle }
+  // The dyer chased once its window was over (its controls, or the tirelle it did
+  // not send): its days since we last asked.
+  const motif = r ? motifRelanceControle(etape) : null
+  const relanceControle = motif ? relancesDuMotif(l, motif).at(-1) : undefined
+  if (motif && relanceControle && relanceControleDue(l, motif)! > plusJoursOuvres(r!, RELANCE_J.controle)) return { depuis: relanceControle, delai: joursApresRelance(motif) }
   if (CONTROLE_RECU.includes(etape) && r) return { depuis: r, delai: RELANCE_J.controle }
   // The client's window starts again at each relance: the days since we last asked.
   if (etape === 'coloris_soumis' && l.coloris.envoyeeLe) return fenetreClient(l.coloris)
@@ -411,7 +443,7 @@ export function etatLot(l: LotFait): EtatLot {
   const etape = etapeLot(l)
   const r = debutControle(l)
   let relance: string | null = null
-  if (etape === 'attente_mesures' && r) relance = relanceControleDue(l)
+  if ((etape === 'attente_mesures' || etape === 'attente_tirelle') && r) relance = relanceControleDue(l, motifRelanceControle(etape)!)
   else if (CONTROLE_RECU.includes(etape) && r) relance = plusJoursOuvres(r, RELANCE_J.controle)
   else if (etape === 'coloris_soumis') relance = relanceClientDue(l.coloris)
   else if (etape === 'soumis') relance = relanceClientDue(l.stabilites)
@@ -946,8 +978,8 @@ export async function lireCommandesEnnoblissement(ids: number[]): Promise<Map<nu
              to_char(relance_prevue, 'YYYY-MM-DD') AS prevue
       FROM relance_soumission WHERE idcommande_sous_traitant = ANY(${cmdIds})`,
     // « Relancer l'ennoblisseur »: our relances for its controls (0088).
-    sql<{ idsuivilot: number; jour: string }[]>`
-      SELECT idsuivilot, to_char(relance_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour
+    sql<{ idsuivilot: number; jour: string; motif: MotifRelanceControle }[]>`
+      SELECT idsuivilot, to_char(relance_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') AS jour, motif
       FROM relance_controle WHERE idcommande_sous_traitant = ANY(${cmdIds})`,
   ])
 
@@ -1123,13 +1155,16 @@ export async function lireCommandesEnnoblissement(ids: number[]): Promise<Map<nu
     const k = `${r.cmd}:${cleLot(r.lot)}`
     relancesParCle.set(k, [...(relancesParCle.get(k) ?? []), { nature: r.nature, jour: r.jour, ts: r.ts, relancePrevue: r.prevue }])
   }
-  const relancesControleParLot = new Map<number, string[]>()
-  for (const r of relancesControle) relancesControleParLot.set(Number(r.idsuivilot), [...(relancesControleParLot.get(Number(r.idsuivilot)) ?? []), r.jour])
-  /** Our relances of the dyer's controls since the lot came (back) to us: an
-   *  older one chased the controls of before its reprise. */
-  const relancesControleDuLot = (idsuivilot: number, reception: string | null, dernierRetour: string | null | undefined): string[] => {
+  const relancesControleParLot = new Map<string, string[]>()
+  for (const r of relancesControle) {
+    const k = `${Number(r.idsuivilot)}:${r.motif}`
+    relancesControleParLot.set(k, [...(relancesControleParLot.get(k) ?? []), r.jour])
+  }
+  /** Our relances of the dyer (its controls, or the tirelle) since the lot came
+   *  (back) to us: an older one chased the controls of before its reprise. */
+  const relancesControleDuLot = (idsuivilot: number, motif: MotifRelanceControle, reception: string | null, dernierRetour: string | null | undefined): string[] => {
     const depuis = [reception, dernierRetour].filter((d): d is string => !!d).sort().at(-1)
-    return (relancesControleParLot.get(idsuivilot) ?? []).filter((j) => !depuis || j >= depuis).sort()
+    return (relancesControleParLot.get(`${idsuivilot}:${motif}`) ?? []).filter((j) => !depuis || j >= depuis).sort()
   }
   const rcParLot = await clientsDesLots(lots.map((s) => ({ ligne: Number(s.ligne), lot: String(s.lot ?? '') })))
 
@@ -1153,9 +1188,11 @@ export async function lireCommandesEnnoblissement(ids: number[]): Promise<Map<nu
       .map((s) => {
         const rep = reprises.get(`${Number(s.ligne)}:${String(s.lot).trim()}`)
         const k = `${id}:${cleLot(String(s.lot))}`
-        const relancesCtl = relancesControleDuLot(Number(s.idsuivilot), s.reception, rep?.dernierRetour)
+        const relancesCtl = relancesControleDuLot(Number(s.idsuivilot), 'controles', s.reception, rep?.dernierRetour)
+        const relancesTir = relancesControleDuLot(Number(s.idsuivilot), 'tirelle', s.reception, rep?.dernierRetour)
         return {
           ...(relancesCtl.length > 0 ? { relancesControle: relancesCtl } : {}),
+          ...(relancesTir.length > 0 ? { relancesTirelle: relancesTir } : {}),
           lot: String(s.lot).trim(),
           idsuivilot: Number(s.idsuivilot),
           idligne: Number(s.ligne),

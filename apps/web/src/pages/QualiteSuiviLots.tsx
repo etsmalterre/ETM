@@ -1004,7 +1004,7 @@ export function QualiteSuiviLots() {
           onClose={() => setRelanceEnnoblisseurOpen(false)}
           title="Relancer l’ennoblisseur"
           contextLabel={`Lot ${detail?.lot ?? ''}`}
-          queryKey={['suivi-lot-relance-ennoblisseur-email-defaults', selectedId, detail?.relance_ennoblisseur?.nombre ?? 0]}
+          queryKey={['suivi-lot-relance-ennoblisseur-email-defaults', selectedId, detail?.relance_ennoblisseur?.motif, detail?.relance_ennoblisseur?.nombre ?? 0]}
           loadDefaults={() => apiFetch(`/suivi-lots/${selectedId}/relance-ennoblisseur/email-defaults`)}
           onSend={async (p) => {
             await postEmail(`${API_URL}/suivi-lots/${selectedId}/relance-ennoblisseur/email`, p)
@@ -1338,7 +1338,7 @@ function LotDetailHeader({
     mails.push({ key: 'relance_client', label: 'Relancer le client', icon: BellRing, niveau: detail.relance_client.due <= today ? 'rouge' : null, onSelect: onRelanceClient })
   }
   if (detail.relance_ennoblisseur) {
-    mails.push({ key: 'relance_ennoblisseur', label: 'Relancer l’ennoblisseur', icon: BellRing, niveau: detail.relance_ennoblisseur.due <= today ? 'rouge' : null, onSelect: onRelanceEnnoblisseur })
+    mails.push({ key: 'relance_ennoblisseur', label: detail.relance_ennoblisseur.motif === 'tirelle' ? 'Relancer l’ennoblisseur pour la tirelle' : 'Relancer l’ennoblisseur', icon: BellRing, niveau: detail.relance_ennoblisseur.due <= today ? 'rouge' : null, onSelect: onRelanceEnnoblisseur })
   }
   return (
     <div className="flex-shrink-0 pt-0.5">

@@ -275,7 +275,7 @@ export async function noterRelanceGroupee(
   }
   for (const x of d.delais) await tenter(`délai ${x.commande}`, () => noterRelance(x.commande, 'email', note, par))
   for (const c of d.controles) {
-    await tenter(`contrôles ${c.lot}`, () => enregistrerRelanceControle({ idsuivilot: c.idsuivilot, idcommande: c.commande, lot: c.lot, par, destinataires: [...destinataires] }))
+    await tenter(`contrôles ${c.lot}`, () => enregistrerRelanceControle({ idsuivilot: c.idsuivilot, idcommande: c.commande, lot: c.lot, motif: 'controles', par, destinataires: [...destinataires] }))
   }
   // The étude's own relance (etude_col_relance): it restarts the lab's clock on Finis › Études coloris, on
   // the client line waiting for the étude and in the espace partenaire.

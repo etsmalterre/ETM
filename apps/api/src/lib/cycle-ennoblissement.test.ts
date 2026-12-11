@@ -9,6 +9,7 @@ import {
   dernierContactClient,
   relanceClientDue,
   relanceControleDue,
+  motifRelanceControle,
   joursOuvresDepuis,
   plusJoursOuvres,
   prealableAttendu,
@@ -246,6 +247,32 @@ describe('« Relancer l’ennoblisseur »: its controls, 2 working days after ea
   it('only the dyer’s step: our own control keeps the window from the reception', () => {
     expect(etatLot(lot({ reception: '2026-10-08', mesuresTeinturier: true, relancesControle: ['2026-10-16'] })))
       .toMatchObject({ etape: 'attente_tirelle', main: 'nous', relance: '2026-10-15', fenetre: { depuis: '2026-10-08', delai: 5 } })
+  })
+})
+
+describe('« Relancer l’ennoblisseur pour la tirelle »: our control waits for it (Vincent 2026-12-11, MA109880)', () => {
+  // Received Thu 08/10, the dyer's measures in: « Contrôle Malterre », window to Thu 15/10.
+  const tirelle = (relancesTirelle?: string[], relancesControle?: string[]) => lot({
+    reception: '2026-10-08', mesuresTeinturier: true,
+    ...(relancesTirelle ? { relancesTirelle } : {}), ...(relancesControle ? { relancesControle } : {}),
+  })
+
+  it('the motif follows the step', () => {
+    expect(motifRelanceControle('attente_mesures')).toBe('controles')
+    expect(motifRelanceControle('attente_tirelle')).toBe('tirelle')
+    expect(motifRelanceControle('a_valider')).toBeNull()
+  })
+  it('red after the window, calm 3 working days after each tirelle relance, then red again', () => {
+    expect(urgenceLot(tirelle(), '2026-10-16')).toEqual({ niveau: 'rouge', raison: 'À traiter depuis le 15/10' })
+    const relance = tirelle(['2026-10-16'])
+    expect(etatLot(relance)).toMatchObject({ etape: 'attente_tirelle', relance: '2026-10-21', fenetre: { depuis: '2026-10-16', delai: 3 } })
+    expect(urgenceLot(relance, '2026-10-20')).toBeNull()
+    expect(urgenceLot(relance, '2026-10-21')).toEqual({ niveau: 'rouge', raison: 'À traiter aujourd’hui' })
+    expect(relanceControleDue(tirelle(['2026-10-16', '2026-10-21']), 'tirelle')).toBe('2026-10-26')
+  })
+  it('a relance for the dyer’s controls never calms our control, nor the reverse', () => {
+    expect(etatLot(tirelle(undefined, ['2026-10-16']))).toMatchObject({ relance: '2026-10-15' })
+    expect(etatLot(lot({ reception: '2026-10-08', relancesTirelle: ['2026-10-16'] }))).toMatchObject({ etape: 'attente_mesures', relance: '2026-10-15' })
   })
 })
 
