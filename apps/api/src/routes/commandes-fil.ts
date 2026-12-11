@@ -1655,6 +1655,18 @@ commandesFilRouter.delete('/:commandeId/lignes/:ligneId/stock/:stockId', async (
 //       it leaked ~333 unrelated client docs (bl/certif/ARC/PL…) into fil tabs.
 //   29 (bl fil) — unused (0 rows) and redundant with bl fournisseur.
 const COMMANDE_FIL_DOC_TYPES = '1, 2, 5, 6'
+const COMMANDE_FIL_DOC_TYPE_IDS = COMMANDE_FIL_DOC_TYPES.split(',').map((t) => Number(t))
+
+/** The type a write asks for, or null when it is not one this tab lists. A
+ *  document saved under any other type (« Aucun » = 0 included) was stored
+ *  and never shown: the user thought it was not saved (#1456). Unlike the sst
+ *  tab, untyped rows are NOT listed here: IDreference alone cannot tell a
+ *  yarn order from the other parents that share it (prod 2026-12-11: no
+ *  untyped document points at a yarn order anyway). */
+function typeDocFil(raw: unknown): number | null {
+  const t = parseInt(String(raw ?? ''), 10)
+  return COMMANDE_FIL_DOC_TYPE_IDS.includes(t) ? t : null
+}
 
 // Type-doc lookup scoped to the types that can actually appear in a
 // commande_fil's documents tab. The generic /fournisseurs/type-doc returns
@@ -1813,7 +1825,10 @@ commandesFilRouter.post('/:id/documents', upload.single('fichier'), async (req: 
 
     const nom = (req.body.nom ?? '').toString()
     const commentaire = (req.body.commentaire ?? '').toString()
-    const idTypeDoc = parseInt(req.body.IDtype_doc, 10) || 0
+    const idTypeDoc = typeDocFil(req.body.IDtype_doc)
+    if (idTypeDoc === null) {
+      res.status(400).json({ error: 'type_doc_requis', message: 'Choisissez le type du document.' }); return
+    }
 
     await query(
       `INSERT INTO ged (nom, commentaire, IDtype_doc, IDreference, IDcommande_client, IDcommande_sous_traitant, IDdossier)
@@ -1890,7 +1905,13 @@ commandesFilRouter.put('/:id/documents/:idged', upload.single('fichier'), async 
     const sets: string[] = []
     if (req.body.nom !== undefined) sets.push(`nom = '${esc(String(req.body.nom))}'`)
     if (req.body.commentaire !== undefined) sets.push(`commentaire = '${esc(String(req.body.commentaire))}'`)
-    if (req.body.IDtype_doc !== undefined) sets.push(`IDtype_doc = ${parseInt(req.body.IDtype_doc, 10) || 0}`)
+    if (req.body.IDtype_doc !== undefined) {
+      const idTypeDoc = typeDocFil(req.body.IDtype_doc)
+      if (idTypeDoc === null) {
+        res.status(400).json({ error: 'type_doc_requis', message: 'Choisissez le type du document.' }); return
+      }
+      sets.push(`IDtype_doc = ${idTypeDoc}`)
+    }
     if (sets.length > 0) {
       await query(`UPDATE ged SET ${sets.join(', ')} WHERE IDged = ${idged}`)
     }
