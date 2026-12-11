@@ -205,6 +205,28 @@ describe('délai au plus tôt (doctrine des délais §5 ter)', () => {
       expect(libre.etapes[0]).toMatchObject({ libelle: 'Ennoblissement', au: '20261224' })
       expect(libre.etapes[0].partenaire).toBeUndefined()
     })
+    it('the last few % of a line never decide its date: the dyer’s order does, with its urgency (order 3966)', () => {
+      // Friday 11/12: 1 300 Ml, 1 296,79 at Bontemps (no délai yet, asked for 04/01), 3,21 Ml still on
+      // the knitting order (délai today). Those 3 Ml went through the dyer's standard and ended last.
+      const urgence = { demandeeLe: '20261211', reponseAttendue: '20261215', aRelancer: false, dateSouhaitee: '20270104' }
+      const ligne = (chez: number, tricotage: number) => delaiAuPlusTot(base({
+        quantite: 1300, aujourdhui: '20261211', ecru: chez, tricotage, enCours: true,
+        ecruChezEnnoblisseur: [{ quantite: chez, partenaire: 'Bontemps', delai: null, urgence }],
+        tricotageLance: { partenaire: 'Tricotage Malterre', delai: '20261211' },
+      }))!
+      const d = ligne(1296.79, 3.21)
+      expect(d.etapes.map((x) => x.libelle)).toEqual(['Ennoblissement', 'Contrôle qualité'])
+      expect(d.etapes[0]).toMatchObject({ au: '20270104', partenaire: 'Bontemps', urgence })
+      // Above the threshold the rest still decides: 200 Ml still to knit go through the dyer's standard.
+      const reste = ligne(1100, 200)
+      expect(reste.etapes.map((x) => x.libelle)).toEqual(['Tricotage', 'Ennoblissement', 'Contrôle qualité'])
+      expect(reste.etapes[1].partenaire).toBeUndefined()
+    })
+    it('validated rolls covering the threshold make the line ready now', () => {
+      const d = delaiAuPlusTot(base({ quantite: 1000, fini: 950, ecru: 50, enCours: true }))!
+      expect(d.etapes).toEqual([])
+      expect(d.date).toBe('20261102')
+    })
     it('a float residue of the cascade is not matter still to knit', () => {
       // 347,3 − 100,1 − 247,2 leaves 2.8e-14 in floats: no knitting step for it.
       expect(347.3 - 100.1 - 247.2).toBeGreaterThan(0)

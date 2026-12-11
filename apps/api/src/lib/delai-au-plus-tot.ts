@@ -12,7 +12,8 @@
 // A line whose matter covers SEUIL_EXPEDIE (90 %) of it is served by that matter: the uncovered rest is
 // ignored, as shipping counts the line done at the same threshold (AGAPE 3892: 1,1 Ml short of 214 Ml
 // put a whole yarn + knitting chain on the line, six weeks later).
-// The line's earliest date = the latest portion + the Malterre reserve (doctrine §4, 1.5 working weeks),
+// The line's earliest date = the end of the portion that brings it to SEUIL_EXPEDIE (portions taken in order
+// of their end: a last few % never decide it, order 3966) + the Malterre reserve (doctrine §4, 1.5 working weeks),
 // added only when a partner step is left. An écru line has no dyer step. The knitter's band reads the kg
 // still to knit on the whole line (one knitting order). Pure, pinned by delai-au-plus-tot.test.ts.
 // Matter already at a partner on a launched order (écru at a dyer, knitting launched) ends on that order's
@@ -178,6 +179,8 @@ export function delaiAuPlusTot(e: EntreeDelai): DelaiAuPlusTot | null {
     if (reste <= pos(e.quantite) * (1 - SEUIL_EXPEDIE) + 1e-9) prendre(nc)
     else enControle = prendre(nc)
   }
+  // Ready now: the validated rolls (and the ones in control they carry over the threshold).
+  const pret = pos(e.quantite) - reste - enControle
   const ecru = prendre(e.ecru)
   // Of that écru, what already sits at a dyer on a launched order (each with its délai).
   let ecruLibre = ecru
@@ -258,28 +261,31 @@ export function delaiAuPlusTot(e: EntreeDelai): DelaiAuPlusTot | null {
     return out
   }
 
+  // Each portion with the quantity it carries: the line is ready once SEUIL_EXPEDIE of it is.
   const portions: EtapeDelai[][] = []
+  const quantites: number[] = []
+  const ajouter = (q: number, p: EtapeDelai[]) => { portions.push(p); quantites.push(q) }
   if (enControle > 0) {
     const recu = e.finiRecuLe && /^\d{8}$/.test(e.finiRecuLe) && e.finiRecuLe < e.aujourdhui ? e.finiRecuLe : e.aujourdhui
-    portions.push([controle(recu)])
+    ajouter(enControle, [controle(recu)])
   }
   for (const m of chezEnno) {
     const enno = chezPartenaire('Ennoblissement', m, joursEnno, e.ennoblisseur.fermetures)
-    portions.push(e.kind === 'fini' && !e.sansControle ? [enno, controle(enno.au)] : [enno])
+    ajouter(m.quantite, e.kind === 'fini' && !e.sansControle ? [enno, controle(enno.au)] : [enno])
   }
-  if (ecruLibre > 0) portions.push(suite(e.aujourdhui, false))
+  if (ecruLibre > 0) ajouter(ecruLibre, suite(e.aujourdhui, false))
   if (tricotage > 0) {
     const lance = e.tricotageLance ? chezPartenaire('Tricotage', e.tricotageLance, joursTricot, e.tricoteur.fermetures) : undefined
-    portions.push(suite(e.aujourdhui, true, lance))
+    ajouter(tricotage, suite(e.aujourdhui, true, lance))
   }
   if (fil > 0) {
     if (e.filCommande) {
       // Yarn on a supplier order: its date, « if it delivers today » once past, and its delay on its engagement.
       const etape = chezPartenaire('Fil', e.filCommande, FIL_ESTIME_JOURS, [])
-      portions.push([etape, ...suite(etape.au, true)])
+      ajouter(fil, [etape, ...suite(etape.au, true)])
     } else {
       const arrivee = e.filAttenduLe && e.filAttenduLe > e.aujourdhui ? e.filAttenduLe : null
-      portions.push([
+      ajouter(fil, [
         ...(arrivee ? [{ libelle: 'Fil', du: e.aujourdhui, au: arrivee, jours: joursOuvresEntre(e.aujourdhui, arrivee) }] : []),
         ...suite(arrivee ?? e.aujourdhui, true),
       ])
@@ -287,11 +293,24 @@ export function delaiAuPlusTot(e: EntreeDelai): DelaiAuPlusTot | null {
   }
   if (rien > 0) {
     const au = ajouterJoursOuvres(e.aujourdhui, FIL_ESTIME_JOURS)
-    portions.push([{ libelle: 'Fil', du: e.aujourdhui, au, jours: FIL_ESTIME_JOURS, estime: true }, ...suite(au, true)])
+    ajouter(rien, [{ libelle: 'Fil', du: e.aujourdhui, au, jours: FIL_ESTIME_JOURS, estime: true }, ...suite(au, true)])
   }
 
   const fin = (p: EtapeDelai[]) => p[p.length - 1]?.au ?? e.aujourdhui
-  const portion = portions.reduce<EtapeDelai[] | null>((m, p) => (m == null || fin(p) > fin(m) ? p : m), null)
+  // The deciding portion is the one that brings the line to SEUIL_EXPEDIE, as shipping counts it done
+  // (order 3966, Vincent 2026-12-11: 3,21 Ml of 1 300 still on the knitting order, a few kg from its end,
+  // went through the dyer's standard, ended last and hid the dyer's order and the urgency asked).
+  // Portions in order of their end; the latest one when the threshold is never reached; none when the
+  // validated rolls already reach it.
+  const seuil = pos(e.quantite) * SEUIL_EXPEDIE - 1e-9
+  const ordre = portions.map((p, i) => i).sort((a, b) => fin(portions[a]).localeCompare(fin(portions[b])))
+  let cumul = pret
+  let portion: EtapeDelai[] | null = null
+  for (const i of ordre) {
+    if (cumul >= seuil) break
+    cumul += quantites[i]
+    portion = portions[i]
+  }
   if (!portion || portion.length === 0) return { date: e.aujourdhui, etapes: [], sansMatiere: false }
   // Computed from a launch date still to come: the timeline opens on the wait until that day.
   const attente: EtapeDelai[] = e.attenteDepuis && /^\d{8}$/.test(e.attenteDepuis) && e.attenteDepuis < e.aujourdhui
