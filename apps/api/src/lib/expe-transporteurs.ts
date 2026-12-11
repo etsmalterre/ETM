@@ -31,6 +31,8 @@ export interface ContactTransporteur {
   destinataire_demande: boolean
   /** Put in « À » of the price requests. */
   destinataire_cotation: boolean
+  /** Put in « À » of a clarification of an invoice (its accounts, often). */
+  destinataire_facture: boolean
 }
 
 export interface FicheTransporteur {
@@ -53,7 +55,7 @@ export async function listerFiches(sql: Sql = mpsPg()): Promise<FicheTransporteu
       SELECT idtransporteur AS id, nom::text AS nom, tel::text AS tel, mail::text AS mail, commentaire::text AS commentaire, est_visible
         FROM transporteur`,
     sql<(ContactTransporteur & { idtransporteur: number })[]>`
-      SELECT id, idtransporteur, prenom, nom, fonction, tel, mail, destinataire_demande, destinataire_cotation
+      SELECT id, idtransporteur, prenom, nom, fonction, tel, mail, destinataire_demande, destinataire_cotation, destinataire_facture
         FROM transporteur_contact WHERE archive_le IS NULL ORDER BY nom, prenom, id`,
   ])
   return transporteurs
@@ -67,7 +69,7 @@ export async function listerFiches(sql: Sql = mpsPg()): Promise<FicheTransporteu
       visible: Number(t.est_visible) === 1,
       contacts: contacts.filter((c) => Number(c.idtransporteur) === Number(t.id)).map((c) => ({
         id: Number(c.id), prenom: c.prenom, nom: c.nom, fonction: c.fonction, tel: c.tel, mail: c.mail,
-        destinataire_demande: c.destinataire_demande, destinataire_cotation: c.destinataire_cotation,
+        destinataire_demande: c.destinataire_demande, destinataire_cotation: c.destinataire_cotation, destinataire_facture: c.destinataire_facture,
       })),
     }))
     .filter((t) => t.nom !== '')
@@ -139,6 +141,7 @@ const corpsContact = z.object({
   mail: mailOuVide.default(''),
   destinataire_demande: z.boolean().default(false),
   destinataire_cotation: z.boolean().default(false),
+  destinataire_facture: z.boolean().default(false),
 }).refine((c) => c.nom !== '' || c.prenom !== '' || c.mail !== '', 'Un nom ou une adresse e-mail est obligatoire')
 export type SaisieContact = z.infer<typeof corpsContact>
 
@@ -151,8 +154,8 @@ export async function ajouterContact(idtransporteur: number, c: SaisieContact, p
   const existe = await sql`SELECT 1 FROM transporteur WHERE idtransporteur = ${idtransporteur}`
   if (existe.length === 0) throw new RefusTransporteur('introuvable', 'Ce transporteur n’existe plus.')
   const [cree] = await sql<{ id: number }[]>`
-    INSERT INTO transporteur_contact (idtransporteur, prenom, nom, fonction, tel, mail, destinataire_demande, destinataire_cotation, cree_par_id, cree_par)
-    VALUES (${idtransporteur}, ${c.prenom}, ${c.nom}, ${c.fonction}, ${c.tel}, ${c.mail}, ${c.destinataire_demande}, ${c.destinataire_cotation}, ${par.id}, ${par.nom})
+    INSERT INTO transporteur_contact (idtransporteur, prenom, nom, fonction, tel, mail, destinataire_demande, destinataire_cotation, destinataire_facture, cree_par_id, cree_par)
+    VALUES (${idtransporteur}, ${c.prenom}, ${c.nom}, ${c.fonction}, ${c.tel}, ${c.mail}, ${c.destinataire_demande}, ${c.destinataire_cotation}, ${c.destinataire_facture}, ${par.id}, ${par.nom})
     RETURNING id`
   return Number(cree.id)
 }
@@ -161,7 +164,8 @@ export async function modifierContact(id: number, c: SaisieContact, sql: Sql = m
   const fait = await sql`
     UPDATE transporteur_contact
        SET prenom = ${c.prenom}, nom = ${c.nom}, fonction = ${c.fonction}, tel = ${c.tel}, mail = ${c.mail},
-           destinataire_demande = ${c.destinataire_demande}, destinataire_cotation = ${c.destinataire_cotation}
+           destinataire_demande = ${c.destinataire_demande}, destinataire_cotation = ${c.destinataire_cotation},
+           destinataire_facture = ${c.destinataire_facture}
      WHERE id = ${id} AND archive_le IS NULL RETURNING id`
   if (fait.length === 0) throw new RefusTransporteur('introuvable', 'Ce contact n’existe plus.')
 }
@@ -182,11 +186,20 @@ export function destinatairesCotation(f: Pick<FicheTransporteur, 'nom' | 'mail' 
     : destinatairesDemande(f)
 }
 
+/** Who the clarification of an invoice goes to: its contacts ticked
+ *  « Factures », else as a pickup request. Pure. */
+export function destinatairesFacture(f: Pick<FicheTransporteur, 'nom' | 'mail' | 'contacts'>): { selected: Destinataire[]; suggestions: Destinataire[] } {
+  return f.contacts.some((c) => c.destinataire_facture && MAIL.test(c.mail.trim()))
+    ? destinatairesDemande(f, 'destinataire_facture')
+    : destinatairesDemande(f)
+}
+
 /** Who a pickup request to this carrier goes to: its contacts ticked
  *  « destinataire des demandes », else its own mail; the others as
  *  suggestions. Pure. */
 export function destinatairesDemande(
-  f: Pick<FicheTransporteur, 'nom' | 'mail' | 'contacts'>, coche: 'destinataire_demande' | 'destinataire_cotation' = 'destinataire_demande',
+  f: Pick<FicheTransporteur, 'nom' | 'mail' | 'contacts'>,
+  coche: 'destinataire_demande' | 'destinataire_cotation' | 'destinataire_facture' = 'destinataire_demande',
 ): { selected: Destinataire[]; suggestions: Destinataire[] } {
   const selected: Destinataire[] = []
   const suggestions: Destinataire[] = []

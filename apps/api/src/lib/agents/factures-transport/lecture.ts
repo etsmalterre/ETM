@@ -13,6 +13,8 @@
 // Replaces the deterministic Mazet reader of 2026-12-08 (one reader per format
 // does not scale: Vincent 2026-12-10).
 
+import type { TarifLu } from './tarif.js'
+
 export const FACTURE_TRANSPORT_PROMPT_V1 = `Tu es Tricobot, l'assistant de Malterre (ETS MALTERRE ou TRICOTAGE MALTERRE). Tu lis la facture d'un transporteur (messagerie, affrètement, express : Mazet, Cognard, DPD, Dachser…) adressée à Malterre, à partir de son texte OCR, et tu en recopies les données.
 
 En-tête :
@@ -98,6 +100,8 @@ export const FACTURE_TRANSPORT_SCHEMA = {
 } as const
 
 export interface LigneLue {
+  /** v2: what was read in the tariff for it (tarif.ts), absent without. */
+  tarif?: TarifLu | null
   recepisse: string
   /** 'YYYY-MM-DD', null when unreadable. */
   jour: string | null
@@ -265,7 +269,7 @@ export function corrections(lue: FactureLue, actuelle: FactureActuelle): string[
     if (j < 0) { out.push(`${nom} retirée`); continue }
     prises.add(j)
     const a = actuelle.lignes[j]
-    const champs: Array<[string, keyof LigneLue]> = [
+    const champs: Array<[string, Exclude<keyof LigneLue, 'tarif'>]> = [
       ['récépissé', 'recepisse'], ['jour', 'jour'], ['destinataire', 'destinataire'], ['département', 'departement'],
       ['localité', 'localite'], ['poids réel', 'poids_reel'], ['poids taxé', 'poids_taxe'], ['montant', 'montant_ht'],
     ]

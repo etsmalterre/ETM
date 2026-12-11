@@ -483,6 +483,49 @@ runs, libellés Gmail, notification `notif_agent_bl`) ; seul le nom change.
 - Les sections 3 et 4 de la réponse (avancement : « cde 9094 métrages cet
   aprème ») ne sont pas des délais de ligne : non lues pour l'instant.
 
+## 9. Factures transport (Expe), deuxième agent sur ce modèle
+
+Décidé avec Vincent le 2026-12-11. L'agent « Factures transport » (`app: 'expe'`) lit
+la facture d'un transporteur déposée dans Expe ; sa compétence **Vérification**
+(`COMPETENCE_VERIFICATION`, modes `off` / `supervise` / `autonomie`) rapproche chaque
+ligne de son transport et la vérifie au tarif (`proposerVerification`,
+`lib/expe-factures.ts`).
+
+- **Un point par facture** (pas par ligne : d'autres transporteurs arrivent, le
+  volume viendra). Écrit sur la facture elle-même (migration
+  `0124_expe_facture_point`, `tricobot_*`), qui porte son transporteur : un point
+  se relira par transporteur le jour où il y en aura plusieurs.
+- **Saisie** = il l'aurait validée seul : chaque ligne rapprochée par son récépissé
+  (jamais par la date) et conforme, le pied qui retombe, aucune remarque, un numéro
+  (`doutesTricobot`, pur et testé). Sinon **aide**, avec ses doutes en phrases. Un
+  écart est toujours une aide (il mène à un mail au transporteur).
+- **Jugée à la validation** (« Valider la vérification de Tricobot ») : rien changé
+  de son rapprochement, de ses verdicts ni de sa lecture = validée, sinon corrigée.
+  Une aide pose « Ai-je bien fait de te demander ? » (le pourquoi obligatoire sur
+  non) : le discernement. En autonomie, une saisie tirée seule passe conforme sans
+  personne ; une personne qui la change ensuite la juge corrigée (`jugerAutonome`).
+- Les points se lisent dans `factures-transport/points.ts` (`pointDeFacture`, pur
+  et testé), par la version du run qui a lu la facture.
+- L'écran : Tricobot par-dessus la fiche du transporteur (sa tête sur la carte, la
+  fiche ouverte sur « Factures »), la facture lue à droite ; un clic sur la facture
+  ouvre le détail (Expe `pages/transporteurs/TricobotFacture.tsx`).
+- **Un seul cadre pour tous les agents** (Vincent, 2026-12-11) :
+  `components/tricobot/TricobotParDessus.tsx` porte le voile mesuré après
+  `[data-tricobot-liste]`, la mascotte et sa bulle, le panneau document
+  (`PanneauDocument`), « Mon raisonnement » (`EtapesRaisonnement`), la pastille
+  « Reprendre » (`PastilleTricobot`) et le retour de Tricobot sur un geste
+  d'écriture. Le BL ennoblisseur (`TricobotPriseEnMain`) et Expe n'y mettent que
+  leur contenu. Un nouvel agent part de là, jamais d'une copie.
+- **Le silence vaut autonomie** (Vincent, 2026-12-11) : rien ne dit « je l'aurais
+  fait seul ». Une aide se dit fort, en haut de ce qu'il propose : l'encadré rouge
+  « Je ne l'aurais pas fait seul » et ses doutes (`DouteTricobot`). À la décision,
+  « Ai-je bien fait de te demander ? » (`QuestionDiscernement`, le pourquoi
+  obligatoire sur non). Les deux vivent dans `TricobotParDessus.tsx`, pour le BL
+  comme pour les factures transport.
+- Une compétence qui ne nomme pas la sienne sur ses runs prend la première de son
+  agent (`competenceDuRun(r, defaut)`) ; les points par run (`pointsDuRun`) sont
+  optionnels (le BL les a, les factures non).
+
 ## 8. Ce qui reste à faire
 
 - (Retiré le 2026-11-27 avec Délais et Contrôles : plus de prompt par

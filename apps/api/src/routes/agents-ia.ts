@@ -55,7 +55,7 @@ import { DESTINATAIRES } from '../lib/agents/triage/transmission.js'
 import { relaisTriage } from '../lib/agents/triage/relais.js'
 import { apportMesures, conseiller, libelleEtat, mesurer, MODES_COMPETENCE, FENETRE_DEFAUT, type ModeCompetence } from '../lib/agents/competences.js'
 import { changerModeCompetence, etatCompetence, modePlafonne, noteBinaire, reglerCycle } from '../lib/agents/store.js'
-import { competenceDuRun, pointsBl, referenceBl, runsDesCompetences } from '../lib/agents/flux-ennoblisseur/competences-flux.js'
+import { competenceDuRun as competenceDuRunFlux, runsDesCompetences } from '../lib/agents/flux-ennoblisseur/competences-flux.js'
 import { mailsDuFlux } from '../lib/agents/flux-ennoblisseur/mails.js'
 import { indexerTriage, sourceDuFil } from '../lib/charge-ops/lecture.js'
 import { NOTE_MAX } from '../lib/agents/notes-courtes.js'
@@ -141,6 +141,10 @@ function agentOu404(req: Request, res: Response): AgentDef | null {
   return def ?? null
 }
 
+/** The skill a run exercised: the one it names, else the agent's first skill
+ *  (Flux Ennoblisseur: the BL; Factures transport: its verification). */
+const competenceDe = (def: AgentDef, r: AgentRun) => competenceDuRunFlux(r, def.competences?.[0]?.cle)
+
 /** The runs of an agent. One with skills never shows those of a skill it no longer has
  *  (Flux Ennoblisseur › Délais, Contrôles, removed 2026-11-27): ignored everywhere. */
 async function runsDe(def: AgentDef): Promise<AgentRun[]> {
@@ -158,7 +162,7 @@ function statistiques(def: AgentDef, runs: AgentRun[], state: AgentState) {
   // Stats cover the active version only (MFProd rule): a new prompt starts a new score.
   // A run no skill had (a mail without a PDF) is none of a version's.
   const actifs = runs.filter((r) => r.version === state.activeVersion && r.source !== 'essai_manuel'
-    && (!def.competences?.length || def.competences.some((c) => c.cle === competenceDuRun(r))))
+    && (!def.competences?.length || def.competences.some((c) => c.cle === competenceDe(def, r))))
   const parStatut: Record<string, number> = {}
   for (const r of actifs) parStatut[r.statut] = (parStatut[r.statut] ?? 0) + 1
   const note = (n: Note) => actifs.filter((r) => r.evaluation?.note === n).length
@@ -202,9 +206,9 @@ function dernierControle(runs: AgentRun[]) {
  *  the run itself: the run's row says what it is about (`reference`). An agent
  *  without skills, or a run no skill had: nothing. */
 function apportDuRun(def: AgentDef, r: AgentRun) {
-  const c = def.competences?.find((x) => x.cle === competenceDuRun(r))
-  if (!c) return {}
-  return { apport: apportMesures(pointsBl([r])), reference: referenceBl(r) }
+  const c = def.competences?.find((x) => x.cle === competenceDe(def, r))
+  if (!c?.pointsDuRun) return {}
+  return { apport: apportMesures(c.pointsDuRun(r)), reference: c.reference?.(r) ?? null }
 }
 
 /** A run without the heavy parts (OCR text, findings) for lists. */
@@ -284,7 +288,7 @@ async function vueCompetences(def: AgentDef, runs: AgentRun[], state: AgentState
     // A skill runs on the agent's prompt: its versions are the agent's.
     const prompts = { activeVersion: state.activeVersion, versions: state.versions }
     // Its runs on the version in service: the list's « N à vérifier » under the group card.
-    const enService = runs.filter((r) => competenceDuRun(r) === c.cle && r.version === prompts.activeVersion && r.source !== 'essai_manuel')
+    const enService = runs.filter((r) => competenceDe(def, r) === c.cle && r.version === prompts.activeVersion && r.source !== 'essai_manuel')
     let points: Awaited<ReturnType<typeof c.points>> = []
     let erreur: string | null = null
     let observation: BilanObservation | null = null
@@ -567,7 +571,7 @@ routes.get('/:slug/runs', async (req, res) => {
     const version = parseInt(String(req.query.version ?? ''), 10) || null
     // ?competence=bl: the runs of one skill.
     const competence = typeof req.query.competence === 'string' && req.query.competence ? req.query.competence : null
-    const parCompetence = (r: AgentRun) => !competence || !def.competences?.length || competenceDuRun(r) === competence
+    const parCompetence = (r: AgentRun) => !competence || !def.competences?.length || competenceDe(def, r) === competence
     const runs = (await runsDe(def))
       .filter((r) => (!version || r.version === version) && parCompetence(r) && (!statut || statut.includes(r.statut)) && !sans.includes(r.statut) && parNote(r) && parCategorie(r))
       .reverse()
@@ -1002,7 +1006,7 @@ routes.get('/:slug/retours', async (req, res) => {
     const notesDev: Array<{ runId: string; runLe: string; titre: string; commentaire: string; par: Auteur; le: string }> = []
     for (const r of await runsDe(def)) {
       if (r.version !== version) continue
-      if (competence && competenceDuRun(r) !== competence.cle) continue
+      if (competence && competenceDe(def, r) !== competence.cle) continue
       const base = { runId: r.id, runLe: r.createdAt, source: r.source }
       if (r.evaluation) {
         const retour: (typeof retours)[number] = { ...base, portee: 'execution', titre: r.resume, ...r.evaluation, retrait: r.evaluation.retrait ?? null }
@@ -1129,7 +1133,7 @@ routes.get('/:slug/couts', async (req, res) => {
   for (const r of await runsDe(def)) {
     const t = new Date(r.createdAt).getTime()
     if (t < debut) continue
-    if (competence && competenceDuRun(r) !== competence) continue
+    if (competence && competenceDe(def, r) !== competence) continue
     const d = parJour.get(r.createdAt.slice(0, 10))
     if (d) { d.coutUsd += r.coutUsd || 0; d.runs++ }
     total += r.coutUsd || 0

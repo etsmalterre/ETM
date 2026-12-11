@@ -2,74 +2,26 @@
 //
 // Not a panel in the page: Tricobot comes OVER the software (Vincent,
 // 2026-11-05 — « une vraie nouvelle entité qui vient par-dessus le
-// logiciel »). The DETAIL goes dark — header, lines, right panel — while the
-// list of cards on the left stays usable, so the person can move to another
-// order. Tricobot stands on the left, big, and speaks: his bubble starts at
-// his head. The BL he read fills the right-hand side.
+// logiciel »). The frame (veil, mascot, bubble, document, pill) is
+// `TricobotParDessus`, shared with every agent since 2026-12-11; this file is
+// the BL ennoblisseur's content: the rolls he read, his reasoning, his
+// gestures, the BL's mail on the right.
 //
-// Positions are read from the page:
-//   [data-tricobot-liste]           the left list — the veil starts after it
-//                                   (absent in stacked mode: the whole content);
-//   [data-tricobot-cible="<id>"]    the délai on the line card, else
-//   [data-tricobot-ligne="<id>"]    the whole line;
-// all followed every frame (scroll, resize, a drawer opening).
-// Escape or « Plus tard » lets the person look at the order first.
+// His bubble starts under [data-tricobot-cible="<id>"] (the délai on the line
+// card), else [data-tricobot-ligne="<id>"] (the whole line).
+// A click on the veil lets the person look at the order first.
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
-import { AlertCircle, Check, Eye, FileText, Loader2, Mail, Maximize2, Pencil, Trash2, X } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { AlertCircle, Check, FileText, Loader2, Mail, Pencil, Trash2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
-import { TricobotMascot } from '@/components/icons/TricobotMascot'
 import { cn } from '@/lib/utils'
 import { fmtNum } from '@/lib/format'
 import {
   GesteDialog, lireReception, MailTricobotDialog, messageErreur, urlFichierMail, useGeste, useMailLu,
   type Geste, type SaisieTricobot,
 } from './SaisiesTricobot'
-
-/** Room around a lit value. */
-const PAD = 8
-/** The app header (h-14). */
-const HAUT_ENTETE = 56
-const MASCOTTE = 160
-const LARGEUR_MAIL = 400
-const LARGEUR_BULLE = 560
-/** A BL's panel never grows past a readable page. */
-const LARGEUR_BL_MAX = 860
-
-type Zone = { left: number; top: number; width: number; height: number }
-
-const memes = (a: Zone[], b: Zone[]) =>
-  a.length === b.length && a.every((r, i) => r.top === b[i].top && r.left === b[i].left && r.width === b[i].width && r.height === b[i].height)
-
-const versZone = (r: DOMRect): Zone => ({ left: r.left, top: r.top, width: r.width, height: r.height })
-
-/** The veiled zone and the lit values, followed every frame. [zone, ...cibles] */
-function useMesures(idlignes: number[]): Zone[] {
-  const [mesures, setMesures] = useState<Zone[]>([])
-  const cle = [...new Set(idlignes)].join(',')
-  useLayoutEffect(() => {
-    let raf = 0
-    const ids = cle ? cle.split(',') : []
-    const mesurer = () => {
-      const liste = document.querySelector('[data-tricobot-liste]')?.getBoundingClientRect()
-      const visible = liste && liste.width > 0
-      const left = visible ? liste.right + 8 : 0
-      const top = visible ? liste.top - 8 : HAUT_ENTETE
-      const out: Zone[] = [{ left, top, width: window.innerWidth - left, height: window.innerHeight - top }]
-      for (const id of ids) {
-        const el = document.querySelector(`[data-tricobot-cible="${id}"]`) ?? document.querySelector(`[data-tricobot-ligne="${id}"]`)
-        if (el) out.push(versZone(el.getBoundingClientRect()))
-      }
-      setMesures((prev) => (memes(prev, out) ? prev : out))
-      raf = requestAnimationFrame(mesurer)
-    }
-    mesurer()
-    return () => cancelAnimationFrame(raf)
-  }, [cle])
-  return mesures
-}
+import { DouteTricobot, EtapesRaisonnement, PanneauDocument, QuestionDiscernement, TricobotParDessus } from './TricobotParDessus'
 
 /** One tab of the BL panel when an order holds several BLs: its OF / bordereau, read from its mail. */
 function OngletBl({ runId, rang, actif, onClick }: { runId: string; rang: number; actif: boolean; onClick: () => void }) {
@@ -97,73 +49,54 @@ function MailPanneau({ runId, runs = [], onRun }: {
   /** « Agrandir »: the document alone, as large as the screen allows (§18.B viewer). */
   const [grand, setGrand] = useState(false)
   const fichier = fichiers[Math.min(page, fichiers.length - 1)] ?? null
-  if (q.data) {
+  if (!q.data) {
     return (
-      <div className="flex h-full flex-col overflow-hidden rounded-xl bg-white shadow-2xl ring-1 ring-black/10">
-        <div className="flex-shrink-0 flex items-center gap-2.5 border-b-2 border-gold bg-primary px-4 py-2.5">
-          <div className="h-8 w-8 flex-shrink-0 rounded-lg flex items-center justify-center bg-gold text-gold-foreground shadow-sm"><FileText className="h-[18px] w-[18px]" /></div>
-          <div className="min-w-0 flex-1">
-            <p className="text-base font-heading font-bold tracking-tight truncate text-primary-foreground">Le BL que j’ai lu</p>
-            <p className="text-xs text-white/70 truncate">{q.data.bl?.bordereau ? `BL ${q.data.bl.bordereau}` : q.data.sujet}</p>
-          </div>
-          {fichier && runId && (
-            <Button variant="ghost" size="icon" className="h-8 w-8 flex-shrink-0 text-white/80 hover:bg-white/15 hover:text-white" title="Agrandir le document" onClick={() => setGrand(true)}>
-              <Maximize2 className="h-4 w-4" />
-            </Button>
-          )}
-        </div>
-        {fichier && runId && (
-          <Dialog open={grand} onOpenChange={setGrand}>
-            <div className="relative z-50 w-[80vw] max-w-6xl h-[95vh]" onClick={(e) => e.stopPropagation()}>
-              <iframe src={urlFichierMail(runId, fichier.n)} className="w-full h-full rounded-lg bg-white" title={fichier.nom} />
-              <Button variant="ghost" size="icon" className="absolute -right-11 top-0 h-9 w-9 text-white/80 hover:bg-white/15 hover:text-white" title="Fermer" onClick={() => setGrand(false)}>
-                <X className="h-5 w-5" />
-              </Button>
-            </div>
-          </Dialog>
-        )}
-        <div className="flex-1 min-h-0 flex flex-col gap-3 bg-zinc-100 p-3">
-          {runs.length > 1 && onRun && (
-            <div className="flex-shrink-0 flex flex-wrap items-center gap-1 rounded-lg border bg-white p-1 shadow-sm">
-              {runs.map((r, i) => <OngletBl key={r} runId={r} rang={i + 1} actif={r === runId} onClick={() => onRun(r)} />)}
-            </div>
-          )}
-          <div className="flex-shrink-0 rounded-lg border bg-white p-3 shadow-sm">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Le mail · {q.data.de.replace(/<.*>/, '').trim() || q.data.de}</p>
-            <p className="text-xs text-muted-foreground">Reçu le {new Date(q.data.date).toLocaleString('fr-FR')}</p>
-            <p className="mt-1 text-sm font-medium truncate" title={q.data.sujet}>{q.data.sujet}</p>
-            {fichiers.length > 1 && (
-              <div className="mt-2 flex flex-wrap gap-1">
-                {fichiers.map((x, i) => (
-                  <button key={x.n} type="button" onClick={() => setPage(i)} title={x.nom}
-                    className={cn('px-2 py-0.5 text-xs rounded-md transition-colors', i === page ? 'bg-accent text-accent-foreground shadow-sm font-medium' : 'text-muted-foreground hover:bg-accent/10')}>
-                    Page {i + 1}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-          {fichier && runId
-            ? <iframe key={fichier.n} src={urlFichierMail(runId, fichier.n)} className="flex-1 min-h-0 w-full rounded-lg border border-border/60 bg-white" title={fichier.nom} />
-            : <p className="flex-1 flex items-center justify-center text-sm italic text-muted-foreground">Document introuvable.</p>}
-        </div>
-      </div>
+      <PanneauDocument titre="Le BL que j’ai lu" sousTitre="…">
+        {q.isLoading && <div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-accent" /></div>}
+        {q.isError && <p className="text-sm text-destructive">{messageErreur(q.error)}</p>}
+      </PanneauDocument>
     )
   }
   return (
-    <div className="flex h-full flex-col overflow-hidden rounded-xl bg-white shadow-2xl ring-1 ring-black/10">
-      <div className="flex-shrink-0 flex items-center gap-2.5 border-b-2 border-gold bg-primary px-4 py-2.5">
-        <div className="h-8 w-8 flex-shrink-0 rounded-lg flex items-center justify-center bg-gold text-gold-foreground shadow-sm"><FileText className="h-[18px] w-[18px]" /></div>
-        <div className="min-w-0 flex-1">
-          <p className="text-base font-heading font-bold tracking-tight truncate text-primary-foreground">Le BL que j’ai lu</p>
-          <p className="text-xs text-white/70 truncate">…</p>
+    <PanneauDocument
+      titre="Le BL que j’ai lu"
+      sousTitre={q.data.bl?.bordereau ? `BL ${q.data.bl.bordereau}` : q.data.sujet}
+      onAgrandir={fichier && runId ? () => setGrand(true) : undefined}
+    >
+      {fichier && runId && (
+        <Dialog open={grand} onOpenChange={setGrand}>
+          <div className="relative z-50 w-[80vw] max-w-6xl h-[95vh]" onClick={(e) => e.stopPropagation()}>
+            <iframe src={urlFichierMail(runId, fichier.n)} className="w-full h-full rounded-lg bg-white" title={fichier.nom} />
+            <Button variant="ghost" size="icon" className="absolute -right-11 top-0 h-9 w-9 text-white/80 hover:bg-white/15 hover:text-white" title="Fermer" onClick={() => setGrand(false)}>
+              <X className="h-5 w-5" />
+            </Button>
+          </div>
+        </Dialog>
+      )}
+      {runs.length > 1 && onRun && (
+        <div className="flex-shrink-0 flex flex-wrap items-center gap-1 rounded-lg border bg-white p-1 shadow-sm">
+          {runs.map((r, i) => <OngletBl key={r} runId={r} rang={i + 1} actif={r === runId} onClick={() => onRun(r)} />)}
         </div>
+      )}
+      <div className="flex-shrink-0 rounded-lg border bg-white p-3 shadow-sm">
+        <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Le mail · {q.data.de.replace(/<.*>/, '').trim() || q.data.de}</p>
+        <p className="text-xs text-muted-foreground">Reçu le {new Date(q.data.date).toLocaleString('fr-FR')}</p>
+        <p className="mt-1 text-sm font-medium truncate" title={q.data.sujet}>{q.data.sujet}</p>
+        {fichiers.length > 1 && (
+          <div className="mt-2 flex flex-wrap gap-1">
+            {fichiers.map((x, i) => (
+              <button key={x.n} type="button" onClick={() => setPage(i)} title={x.nom}
+                className={cn('px-2 py-0.5 text-xs rounded-md transition-colors', i === page ? 'bg-accent text-accent-foreground shadow-sm font-medium' : 'text-muted-foreground hover:bg-accent/10')}>
+                Page {i + 1}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
-      <div className="flex-1 min-h-0 overflow-y-auto scrollbar-transparent bg-zinc-100 p-3 space-y-3">
-        {q.isLoading && <div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-accent" /></div>}
-        {q.isError && <p className="text-sm text-destructive">{messageErreur(q.error)}</p>}
-      </div>
-    </div>
+      {fichier && runId
+        ? <iframe key={fichier.n} src={urlFichierMail(runId, fichier.n)} className="flex-1 min-h-0 w-full rounded-lg border border-border/60 bg-white" title={fichier.nom} />
+        : <p className="flex-1 flex items-center justify-center text-sm italic text-muted-foreground">Document introuvable.</p>}
+    </PanneauDocument>
   )
 }
 
@@ -177,19 +110,9 @@ function Raisonnement({ s }: { s: SaisieTricobot }) {
   const de = q.data ? q.data.de.replace(/<.*>/, '').trim() || q.data.de : null
   etapes.push(<>C’est le BL <span className="font-semibold">{p?.bordereau || bl?.bordereau || '(numéro illisible)'}</span>{p?.ennoblisseur ? <> de {p.ennoblisseur}</> : null}{de && q.data ? <>, joint au mail de {de} reçu le {new Date(q.data.date).toLocaleDateString('fr-FR')}</> : null}{bl?.commande ? <>. Il porte la commande <span className="font-semibold">{bl.commande}</span></> : null}.</>)
   for (const a of bl?.avertissements ?? []) etapes.push(<>À savoir : {a}</>)
-  etapes.push(s.decision === 'aide'
-    ? <span className="font-medium text-red-700">Je ne suis pas sûr : {s.explication.split('\n').map((l, i) => <span key={i} className="block">{l}</span>)}</span>
-    : <>{s.explication}</>)
-  return (
-    <ol className="mt-1 space-y-1">
-      {etapes.map((e, i) => (
-        <li key={i} className="flex gap-2 text-sm">
-          <span className="mt-0.5 h-4 w-4 flex-shrink-0 rounded-full bg-zinc-200 text-[10px] font-semibold flex items-center justify-center text-muted-foreground">{i + 1}</span>
-          <span className="min-w-0">{e}</span>
-        </li>
-      ))}
-    </ol>
-  )
+  // His doubt is said loud above (DouteTricobot), not as a step.
+  if (s.decision !== 'aide') etapes.push(<>{s.explication}</>)
+  return <EtapesRaisonnement etapes={etapes} />
 }
 
 /** A proposal he could apply as is: every roll has its métrage, on a line and a lot he knows. */
@@ -236,33 +159,6 @@ function RouleauxBl({ s }: { s: SaisieTricobot }) {
   )
 }
 
-/** A click that would WRITE (an action, a field, a status) — as opposed to
- *  reading (scroll, hover, a tab). Elements of reading that happen to be
- *  buttons are marked `data-tricobot-lecture` (or are ARIA tabs). */
-const ECRIT = 'button, a[href], input, select, textarea, label, [contenteditable="true"], [role="button"], [role="switch"], [role="checkbox"], [role="combobox"], [role="menuitem"], [role="option"]'
-const LECTURE = '[role="tab"], [data-tricobot-lecture]'
-function ecrit(cible: EventTarget | null): boolean {
-  const el = cible instanceof Element ? cible : null
-  if (!el) return false
-  if (el.closest(LECTURE)) return false
-  return !!el.closest(ECRIT)
-}
-
-/** Tricobot's speech bubble. */
-const BULLE = 'rounded-2xl bg-white p-4 shadow-2xl ring-2 ring-red-500'
-
-/** The tail of his bubble, slanting down and left so the words come out
- *  of his mouth. Above the bubble (z-10) so its white base covers the bubble's
- *  red ring where they join; only the two outer edges are stroked. */
-function Queue() {
-  return (
-    <svg className="absolute -left-[22px] bottom-[92px] z-10 h-[26px] w-[26px] overflow-visible" viewBox="0 0 26 26" aria-hidden>
-      <path d="M26 0 L0 26 L26 16 Z" fill="white" />
-      <path d="M24 1 L0 26 L24 16.8" fill="none" stroke="rgb(239 68 68)" strokeWidth={2} strokeLinejoin="round" />
-    </svg>
-  )
-}
-
 /** `libelle(s)` names the line his BL is for (« 029A - vert sauge »). */
 export function TricobotPriseEnMain({ saisies, libelle, onChanged, onReception, receptionFaitePour }: {
   saisies: SaisieTricobot[]
@@ -297,130 +193,31 @@ export function TricobotPriseEnMain({ saisies, libelle, onChanged, onReception, 
    *  fait de me demander ? » — asked apart, the Discernement measure (a right
    *  proposal can still have been worth asking about, Vincent 2026-11-05). */
   const [choix, setChoix] = useState<{ id: number; valeur: string | null; quoi: string; commentaire: string } | null>(null)
-  const [avisJustifie, setAvisJustifie] = useState<boolean | null>(null)
-  const [pourquoiAvis, setPourquoiAvis] = useState('')
   const choisir = (c: { id: number; valeur: string | null; quoi: string; commentaire?: string }) => {
     setChoix({ ...c, commentaire: c.commentaire ?? '' })
-    setAvisJustifie(null)
-    setPourquoiAvis('')
   }
   useEffect(() => {
     if (receptionFaitePour) choisir({ id: receptionFaitePour, valeur: null, quoi: 'tu as réceptionné ces rouleaux après les avoir revus' })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [receptionFaitePour])
-  /** When a writing gesture brought him back: the rest of that click must not land on the veil. */
-  const retourLe = useRef(0)
-  const [zone, ...cibles] = useMesures(saisies.map((s) => s.idligne).filter((x) => x > 0))
-
-  // While consulting: catch every writing gesture inside the detail before it acts.
-  useEffect(() => {
-    if (!consultation || !zone) return
-    const dedans = (x: number, y: number) => x >= zone.left && x <= zone.left + zone.width && y >= zone.top && y <= zone.top + zone.height
-    const pointeur = (e: MouseEvent | PointerEvent) => {
-      if ((e.target as Element | null)?.closest?.('[data-tricobot-pastille]')) return
-      if (!dedans(e.clientX, e.clientY) || !ecrit(e.target)) return
-      e.preventDefault()
-      e.stopPropagation()
-      if (e.type === 'pointerdown') { retourLe.current = Date.now(); setConsultation(false) }
-    }
-    const focus = (e: FocusEvent) => {
-      const el = e.target as Element | null
-      if (!el?.getBoundingClientRect || el.closest('[data-tricobot-pastille]')) return
-      const r = el.getBoundingClientRect()
-      if (!dedans(r.left + r.width / 2, r.top + r.height / 2) || !ecrit(el)) return
-      ;(el as HTMLElement).blur?.()
-      setConsultation(false)
-    }
-    window.addEventListener('pointerdown', pointeur, true)
-    window.addEventListener('mousedown', pointeur, true)
-    window.addEventListener('click', pointeur, true)
-    window.addEventListener('focusin', focus, true)
-    return () => {
-      window.removeEventListener('pointerdown', pointeur, true)
-      window.removeEventListener('mousedown', pointeur, true)
-      window.removeEventListener('click', pointeur, true)
-      window.removeEventListener('focusin', focus, true)
-    }
-  }, [consultation, zone?.left, zone?.top, zone?.width, zone?.height])
-
   const lancer = (g: Geste) => {
     setErreur(null)
     geste.mutate(g, { onSuccess: () => setDialog(null), onError: (e) => setErreur(messageErreur(e)) })
   }
-  if (!zone) return null
   const aRevoir = saisies.filter((s) => s.statut === 'a_revoir')
   // The bubble speaks of rolls to receive, the panel shows the BL.
   const rouleauxBl = saisies.reduce((t, s) => t + (lireReception(s.proposition)?.pieces.length ?? 0), 0)
   const ennoblisseurBl = saisies.length ? lireReception(saisies[0].proposition)?.ennoblisseur ?? null : null
 
-  // Inside the zone: the mail on the right when there is room, Tricobot and
-  // his bubble under the lit values on the left.
-  const avecMail = zone.width >= 1000
-  const gauche = 16
-  const largeurTexte = Math.min(LARGEUR_MAIL, zone.width * 0.34)
-  // A BL is a document to read, figures to compare: its panel takes all the
-  // width the bubble leaves. Wide enough, Chrome's viewer shows its zoom buttons.
-  const largeurMail = !avecMail ? 0
-    : Math.max(largeurTexte, Math.min(LARGEUR_BL_MAX, zone.width - (gauche + MASCOTTE + LARGEUR_BULLE) - 2 * 16))
-  const largeurParole = Math.min(MASCOTTE + LARGEUR_BULLE, zone.width - largeurMail - 3 * 16)
-  const basCibles = cibles.length ? Math.max(...cibles.map((r) => r.top + r.height)) - zone.top : 80
-  // The bubble is tall (the BL's rolls): it starts higher when the detail is short.
-  const haut = Math.max(16, Math.min(basCibles + PAD + 20, zone.height - 640))
-
-  if (consultation) {
-    // Reading the detail: only the pill, at the bottom left of the detail.
-    return createPortal(
-      <button
-        type="button"
-        data-tricobot-pastille
-        onClick={() => setConsultation(false)}
-        className="fixed z-[45] flex items-center gap-2 rounded-full bg-white py-1.5 pl-1.5 pr-4 shadow-2xl ring-2 ring-red-500 transition-transform hover:scale-[1.02] animate-in slide-in-from-bottom-4 fade-in-0 duration-300"
-        style={{ left: zone.left + 16, top: zone.top + zone.height - 76 }}
-        title="Reprendre"
-      >
-        <TricobotMascot className="h-12 w-12" />
-        <span className="text-left leading-tight">
-          <span className="block text-[11px] font-bold uppercase tracking-wide text-red-600">Tricobot attend ta validation</span>
-          <span className="block text-sm font-semibold text-foreground underline underline-offset-2">Reprendre</span>
-        </span>
-      </button>,
-      document.body,
-    )
-  }
-
-  return createPortal(
-    <>
-    <div
-      className="fixed z-[45] animate-in fade-in-0 duration-300"
-      style={{ left: zone.left, top: zone.top, width: zone.width, height: zone.height }}
-      role="dialog"
-      aria-modal
-      aria-label="Tricobot a pris la main sur cette commande"
-    >
-      {/* The veil over the detail: a click on it = look at the detail. */}
-      <div
-        className="absolute inset-0 rounded-xl bg-slate-900/70 cursor-pointer"
-        title="Clique pour regarder le détail"
-        onClick={() => { if (Date.now() - retourLe.current > 500) setConsultation(true) }}
-      />
-      {/* How to look under the veil, said once, discreetly (no button in the bubble). */}
-      {/* Centred in what the panel on the right leaves of the veil. */}
-      <p
-        className="pointer-events-none absolute bottom-3 -translate-x-1/2 whitespace-nowrap flex items-center gap-1.5 rounded-full bg-slate-900/50 px-3 py-1 text-xs text-white/80"
-        style={{ left: (zone.width - (largeurMail ? largeurMail + 16 : 0)) / 2 }}
-      >
-        <Eye className="h-3.5 w-3.5" />Clique sur le fond pour regarder le détail
-      </p>
-
-      {/* Tricobot speaking: he stands on the left, at the foot of his bubble. */}
-      {(
-      <div className="absolute flex items-end" style={{ left: gauche, top: haut, width: largeurParole }}>
-        <TricobotMascot className="relative z-10 -mb-4 h-40 w-40 flex-shrink-0 drop-shadow-2xl animate-in slide-in-from-left-6 fade-in-0 duration-500" />
-        {/* One bubble: what he did (the order line), then — its own section —
-            why, with the gestures. */}
-        <div className="relative -ml-3 min-w-0 flex-1">
-          <Queue />
-          <div className={cn(BULLE, 'relative overflow-y-auto scrollbar-transparent')} style={{ maxHeight: zone.height - haut - 16 }}>
+  return (
+    <TricobotParDessus
+      cibles={saisies.map((s) => s.idligne).filter((x) => x > 0)}
+      label="Tricobot a pris la main sur cette commande"
+      consultation={consultation}
+      onConsultation={setConsultation}
+      document={<MailPanneau key={mailRun ?? ''} runId={mailRun} runs={runsMails} onRun={setRunChoisi} />}
+      bulle={({ avecDocument: avecMail }) => (
+          <>
             {/* No title (Vincent, 2026-11-11): the mascot, the veil and the red card already say he took over. */}
             <p className="text-sm font-semibold">
               {aRevoir.length > 0 && aRevoir.every((x) => x.decision === 'aide')
@@ -432,6 +229,7 @@ export function TricobotPriseEnMain({ saisies, libelle, onChanged, onReception, 
 
             {saisies.map((s) => (
               <div key={s.id} className="mt-3">
+                {s.decision === 'aide' && <DouteTricobot doutes={s.explication.split('\n').filter(Boolean)} />}
                 {/* What he proposes. */}
                 <div
                   className={cn(
@@ -492,56 +290,22 @@ export function TricobotPriseEnMain({ saisies, libelle, onChanged, onReception, 
 
                   {/* Then Tricobot asks whether asking was right (Discernement). */}
                   {s.decision === 'aide' && choix?.id === s.id && (
-                    <div className="mt-3 rounded-lg border border-red-200 bg-red-50/60 p-3 space-y-2">
-                      <p className="text-xs text-muted-foreground">
-                        D’accord, <span className="font-semibold text-foreground">{choix.quoi}</span>.{' '}
-                        <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={() => setChoix(null)}>Changer</button>
-                      </p>
-                      {/* The question and its answer on one line: the text wraps, the buttons stay beside it. */}
-                      <div className="flex items-center gap-2">
-                        <p className="min-w-0 flex-1 text-sm font-semibold">Avais-je raison de demander ton avis ?</p>
-                        <Button size="sm" variant={avisJustifie === true ? 'default' : 'outline'} className="h-7 flex-shrink-0 px-3 text-xs" onClick={() => setAvisJustifie(true)}>Oui</Button>
-                        <Button size="sm" variant={avisJustifie === false ? 'default' : 'outline'} className="h-7 flex-shrink-0 px-3 text-xs" onClick={() => setAvisJustifie(false)}>Non</Button>
-                      </div>
-                      {avisJustifie !== null && (
-                        <textarea
-                          rows={2}
-                          autoFocus
-                          value={pourquoiAvis}
-                          onChange={(e) => setPourquoiAvis(e.target.value)}
-                          placeholder={avisJustifie ? 'Qu’est-ce qui rendait ce cas douteux ? (facultatif)' : 'Qu’est-ce qui m’aurait permis de décider seul ? (obligatoire)'}
-                          className="w-full rounded-md border border-input bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring resize-y"
-                        />
-                      )}
-                      <div className="flex justify-end">
-                        <Button
-                          size="sm"
-                          className="h-7 px-3 text-xs"
-                          disabled={geste.isPending || avisJustifie === null || (avisJustifie === false && !pourquoiAvis.trim())}
-                          onClick={() => lancer({ id: s.id, action: 'trancher', valeur: choix.valeur, commentaire: choix.commentaire, justifie: avisJustifie!, pourquoiAvis })}
-                        >
-                          {geste.isPending && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />}Envoyer à Tricobot
-                        </Button>
-                      </div>
-                    </div>
+                    <QuestionDiscernement
+                      key={choix.quoi}
+                      quoi={choix.quoi}
+                      onChanger={() => setChoix(null)}
+                      pending={geste.isPending}
+                      onEnvoyer={(a) => lancer({ id: s.id, action: 'trancher', valeur: choix.valeur, commentaire: choix.commentaire, justifie: a.justifie, pourquoiAvis: a.pourquoi })}
+                    />
                   )}
                 </div>
               </div>
             ))}
 
             {erreur && !dialog && <p className="mt-2 flex items-center gap-1.5 text-sm text-destructive"><AlertCircle className="h-4 w-4" />{erreur}</p>}
-          </div>
-        </div>
-      </div>
+          </>
       )}
-
-      {/* The BL he read, where the right-hand panel was. */}
-      {avecMail && (
-        <div className="absolute bottom-4 right-4 top-4 animate-in slide-in-from-right-6 fade-in-0 duration-500" style={{ width: largeurMail }}>
-          <MailPanneau key={mailRun ?? ''} runId={mailRun} runs={runsMails} onRun={setRunChoisi} />
-        </div>
-      )}
-    </div>
+    >
       {/* Dialogs outside the veiled zone: they centre on the screen, above it. */}
       <GesteDialog
         open={!!dialog}
@@ -553,7 +317,6 @@ export function TricobotPriseEnMain({ saisies, libelle, onChanged, onReception, 
         onConfirm={(pourquoi) => { if (dialog) lancer({ id: dialog.id, action: 'supprimer', commentaire: pourquoi }) }}
       />
       <MailTricobotDialog runId={mailDialog} onClose={() => setMailDialog(null)} />
-    </>,
-    document.body,
+    </TricobotParDessus>
   )
 }

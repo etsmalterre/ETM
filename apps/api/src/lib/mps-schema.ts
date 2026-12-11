@@ -17,7 +17,6 @@
 // copy, which has no such role, runs the same text).
 
 import type { Sql } from 'postgres'
-import { SQL_GRILLE_MAZET_2026 } from './grille-mazet-2026-data.js'
 
 export interface Migration {
   /** Stable, unique, never renamed — it is the bookkeeping key. */
@@ -2934,6 +2933,8 @@ ALTER TABLE desiderata ADD COLUMN debut timestamp, ADD COLUMN fin timestamp;
 `,
   },
   {
+    // (Its three grid tables are dropped by 0121 since 2026-12-10: tariffs are
+    // documents, lib/expe-tarifs.ts. envoi.recepisse stays.)
     // Expe › Transporteurs › Tarif (Vincent 2026-12-08, lib/expe-grilles.ts):
     // a carrier's price grid, to check its invoices line by line. Mazet's
     // model only, not generalised: by département of delivery, 19 weight
@@ -2999,9 +3000,10 @@ ${grantApi('USAGE, SELECT', 'SEQUENCE transporteur_localite_id_seq')}
   {
     // Mazet's 2026 grid for Tricotage Malterre (2026-01-01 to 2026-11-30),
     // imported once (Vincent 2026-12-08: no « Importer » button). Generated
-    // from Mazet's files: lib/grille-mazet-2026-data.ts.
+    // from Mazet's files. Emptied on 2026-12-10 (the grid is dropped by 0121,
+    // its data file deleted): a database built from scratch skips it.
     name: '0107_expe_grille_mazet_2026',
-    sql: SQL_GRILLE_MAZET_2026,
+    sql: 'SELECT 1;',
   },
   {
     // Expe › Transporteurs › Factures (Vincent 2026-12-08, lib/expe-factures.ts):
@@ -3353,6 +3355,149 @@ FROM permission p,
   unnest(ARRAY['suivi', 'arrets', 'entretiens', 'contrat', 'documents']) AS o
 WHERE p.app = 'admin' AND p.cle = 'screen_console_rh'
 ON CONFLICT DO NOTHING;
+`,
+  },
+  {
+    // Expe › Transporteurs › Tarif as DOCUMENTS (Vincent 2026-12-10,
+    // lib/expe-tarifs.ts): every carrier prices its own way (weight by
+    // département, rack, pallet, quote), so a tariff is the file it sent, a
+    // wording and a period, no longer a grid typed (the Mazet 2026 grid of
+    // 0106/0107 stays, as the reference the agent is measured against).
+    //   - transporteur_tarif: the file (PDF, XLS, XLSX), valable_du /
+    //     valable_au (null: no end; periods may overlap, one carrier may send
+    //     several), `texte` the text the agent reads (XLS converted, PDF
+    //     OCRed), filled on its first reading. Removed = supprime_le.
+    //   - transporteur_facture_ligne.tarif_lu: what the agent « Factures
+    //     transport » read in the tariff for that line (unit price, unit,
+    //     rounding, the box it cites); the code multiplies, never the model.
+    name: '0120_expe_tarifs_documents',
+    sql: `
+CREATE TABLE transporteur_tarif (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idtransporteur bigint NOT NULL,
+  libelle text NOT NULL DEFAULT '',
+  valable_du date NOT NULL,
+  valable_au date,
+  fichier_nom text NOT NULL,
+  fichier_type text NOT NULL DEFAULT '',
+  fichier bytea NOT NULL,
+  texte text NOT NULL DEFAULT '',
+  cree_le timestamptz NOT NULL DEFAULT now(),
+  cree_par_id bigint NOT NULL DEFAULT 0,
+  cree_par text,
+  modifie_le timestamptz,
+  modifie_par text,
+  supprime_le timestamptz,
+  supprime_par text,
+  CHECK (valable_au IS NULL OR valable_au >= valable_du)
+);
+CREATE INDEX transporteur_tarif_transporteur ON transporteur_tarif (idtransporteur, valable_du) WHERE supprime_le IS NULL;
+ALTER TABLE transporteur_facture_ligne ADD COLUMN tarif_lu jsonb;
+${grantApi('SELECT, INSERT, UPDATE', 'transporteur_tarif')}
+${grantApi('USAGE, SELECT', 'SEQUENCE transporteur_tarif_id_seq')}
+`,
+  },
+  {
+    // The price grids typed (0106 / 0107, Mazet 2026 only) dropped (Vincent
+    // 2026-12-10: « c'est compliqué »): a tariff is the carrier's document,
+    // its prices read by the agent (0120). Nothing reads them any more.
+    name: '0121_expe_grilles_supprimees',
+    sql: `
+DROP TABLE transporteur_localite;
+DROP TABLE transporteur_grille_ligne;
+DROP TABLE transporteur_grille;
+`,
+  },
+  {
+    // The check of an invoice by a person, line by line (Vincent 2026-12-10,
+    // step « Vérification »): each line « conforme » or « écart » with a note,
+    // dated (decision_le / decision_par). The invoice's state is computed from
+    // them (lib/expe-factures.ts): every line conforme = conforme, one écart
+    // once all are decided = écart. The invoices checked before (0108's
+    // verifiee_le, no longer read) get their lines conforme. An écart is
+    // clarified by mail (transporteur_facture_clarification: the request,
+    // then each relance by mail or a call noted), to the contacts ticked
+    // destinataire_facture.
+    name: '0122_expe_facture_decisions',
+    sql: `
+ALTER TABLE transporteur_facture_ligne
+  ADD COLUMN decision text CHECK (decision IN ('conforme', 'ecart')),
+  ADD COLUMN decision_note text NOT NULL DEFAULT '',
+  ADD COLUMN decision_le timestamptz,
+  ADD COLUMN decision_par text;
+UPDATE transporteur_facture_ligne l SET decision = 'conforme', decision_le = f.verifiee_le, decision_par = f.verifiee_par
+  FROM transporteur_facture f WHERE f.id = l.idfacture AND f.verifiee_le IS NOT NULL;
+ALTER TABLE transporteur_contact ADD COLUMN destinataire_facture boolean NOT NULL DEFAULT false;
+CREATE TABLE transporteur_facture_clarification (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idfacture bigint NOT NULL,
+  type text NOT NULL CHECK (type IN ('demande', 'relance')),
+  canal text NOT NULL CHECK (canal IN ('email', 'telephone')),
+  note text NOT NULL DEFAULT '',
+  destinataires jsonb NOT NULL DEFAULT '[]',
+  sujet text NOT NULL DEFAULT '',
+  message_id text NOT NULL DEFAULT '',
+  thread_id text,
+  cree_le timestamptz NOT NULL DEFAULT now(),
+  cree_par_id bigint NOT NULL DEFAULT 0,
+  cree_par text
+);
+CREATE INDEX transporteur_facture_clarification_facture ON transporteur_facture_clarification (idfacture, cree_le);
+${grantApi('SELECT, INSERT', 'transporteur_facture_clarification')}
+${grantApi('USAGE, SELECT', 'SEQUENCE transporteur_facture_clarification_id_seq')}
+`,
+  },
+  {
+    // Tricobot matches and checks an invoice himself (Vincent 2026-12-10),
+    // supervised: his proposal is written on the lines (idenvoi, decision,
+    // decision_par 'Tricobot') with a copy that never changes (`*_tricobot`),
+    // and nothing counts until a person validates it (`tricobot_valide_le`).
+    // What a person changed of it, with why, is a fact of its own (`_retour`),
+    // read at the validation to score him.
+    name: '0123_expe_facture_tricobot',
+    sql: `
+ALTER TABLE transporteur_facture_ligne
+  ADD COLUMN idenvoi_tricobot bigint,
+  ADD COLUMN decision_tricobot text CHECK (decision_tricobot IN ('conforme', 'ecart')),
+  ADD COLUMN pourquoi_tricobot text NOT NULL DEFAULT '';
+ALTER TABLE transporteur_facture
+  ADD COLUMN tricobot_propose_le timestamptz,
+  ADD COLUMN tricobot_valide_le timestamptz,
+  ADD COLUMN tricobot_valide_par text;
+CREATE TABLE transporteur_facture_retour (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idfacture bigint NOT NULL,
+  idligne bigint NOT NULL,
+  quoi text NOT NULL CHECK (quoi IN ('rapprochement', 'decision')),
+  tricobot text NOT NULL DEFAULT '',
+  personne text NOT NULL DEFAULT '',
+  pourquoi text NOT NULL DEFAULT '',
+  cree_le timestamptz NOT NULL DEFAULT now(),
+  cree_par_id bigint NOT NULL DEFAULT 0,
+  cree_par text
+);
+CREATE INDEX transporteur_facture_retour_facture ON transporteur_facture_retour (idfacture, cree_le);
+${grantApi('SELECT, INSERT, DELETE', 'transporteur_facture_retour')}
+${grantApi('USAGE, SELECT', 'SEQUENCE transporteur_facture_retour_id_seq')}
+`,
+  },
+  {
+    // Tricobot's point on an invoice he checked (Vincent 2026-12-11,
+    // claude_doc/agents_autonomie.md, one point per invoice): would he have
+    // validated it alone (« saisie ») or does he ask (« aide », with his doubts);
+    // how it ran (supervisé, or validated alone in autonomie); whether a person
+    // changed anything of it (fiabilité); for an aide, the person's answer to
+    // « Ai-je bien fait de te demander ? » (discernement). The invoice carries
+    // its carrier, so a point is read per carrier when another one comes.
+    name: '0124_expe_facture_point',
+    sql: `
+ALTER TABLE transporteur_facture
+  ADD COLUMN tricobot_decision text CHECK (tricobot_decision IN ('saisie', 'aide')),
+  ADD COLUMN tricobot_doutes jsonb NOT NULL DEFAULT '[]',
+  ADD COLUMN tricobot_mode text CHECK (tricobot_mode IN ('supervise', 'autonome')),
+  ADD COLUMN tricobot_corrige boolean NOT NULL DEFAULT false,
+  ADD COLUMN tricobot_doute_justifie boolean,
+  ADD COLUMN tricobot_doute_pourquoi text NOT NULL DEFAULT '';
 `,
   },
 ]

@@ -25,6 +25,11 @@ export interface CompetenceDef {
   defaut: ModeCompetence
   /** Every point of a version of the skill (null = every version), as the measures read them. */
   points(runs: readonly AgentRun[], slug: string, version: number | null): Promise<PointMesure[]>
+  /** The points one run brings, read on the run itself (the BL's): the runs list
+   *  and the run dialog show them. Absent: nothing shown per run. */
+  pointsDuRun?(run: AgentRun): PointMesure[]
+  /** What the run is about, in a word (the runs list's « Référence »). */
+  reference?(run: AgentRun): string | null
 }
 
 /** The « skill » of a mail that went to none (Vincent 2026-11-11): no PDF to read. It is
@@ -34,13 +39,13 @@ export const SANS_COMPETENCE = 'aucune'
 /** A run belongs to the skill it names. A run naming none is the BL's (every BL run, and
  *  all of them before 2026-11-05), unless it read no file at all: then no skill had it. A
  *  PDF the BL looked at and set aside (« Pas un BL ») stays the BL's: that was its call. */
-export const competenceDuRun = (r: Pick<AgentRun, 'competence' | 'statut' | 'fichiers'>) =>
-  r.competence ?? (r.statut === 'ignore' && r.fichiers.length === 0 ? SANS_COMPETENCE : 'bl')
+export const competenceDuRun = (r: Pick<AgentRun, 'competence' | 'statut' | 'fichiers'>, defaut = 'bl') =>
+  r.competence ?? (r.statut === 'ignore' && r.fichiers.length === 0 ? SANS_COMPETENCE : defaut)
 
 /** The runs of an agent with skills, without those of a skill it no longer has (`cles`: its
  *  skills today). A stored run of a removed skill is ignored, never an error. */
 export const runsDesCompetences = <R extends Pick<AgentRun, 'competence' | 'statut' | 'fichiers'>>(runs: readonly R[], cles: readonly string[]): R[] =>
-  runs.filter((r) => { const c = competenceDuRun(r); return c === SANS_COMPETENCE || cles.includes(c) })
+  runs.filter((r) => { const c = competenceDuRun(r, cles[0]); return c === SANS_COMPETENCE || cles.includes(c) })
 
 /** BL: one point per document read. Written = a saisie, judged by the réception
  *  (silence = validée, a correction = corrigée): its score is the Fiabilité.
@@ -101,6 +106,8 @@ export const COMPETENCES_FLUX: readonly CompetenceDef[] = [
     // check (reception-bl.ts `seulPossible`).
     modes: ['off', 'essai', 'supervise', 'autonomie'],
     defaut: 'supervise',
+    pointsDuRun: (r) => pointsBl([r]),
+    reference: referenceBl,
     // Since 2026-11-11 a BL leaves a point in saisie_agent (reception-bl.ts);
     // the runs before it are still read from the history.
     points: async (runs, slug, v) => {

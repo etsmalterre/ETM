@@ -44,11 +44,15 @@ import type { Contexte } from './bl-ennoblisseur.js'
 import { deLApp, type AppIa } from './app-scope.js'
 import { COMPETENCES_FLUX, type CompetenceDef } from './flux-ennoblisseur/competences-flux.js'
 import {
+  COMPETENCE_VERIFICATION,
   FACTURES_TRANSPORT_SLUG,
+  FACTURES_TRANSPORT_PROMPT_LIVRE,
   FACTURES_TRANSPORT_VERSION_INITIALE,
+  PROMPTS_FACTURES_TRANSPORT,
   resultatFactureTransport,
   sonder as sonderFacturesTransport,
 } from './factures-transport/agent.js'
+import { pointsFactures } from './factures-transport/points.js'
 import {
   PLANNING_ATELIER_SLUG,
   PLANNING_ATELIER_VERSION_INITIALE,
@@ -396,12 +400,13 @@ export const AGENTS: readonly AgentDef[] = [
       return r.lue?.numero ? `Facture ${r.lue.numero}` : 'Facture illisible'
     },
     description:
-      'Lit la facture d’un transporteur quand Laetitia l’ajoute dans Expe › Transporteurs › Factures, quel que soit le transporteur et la présentation de sa facture : l’en-tête, une ligne par envoi (récépissé, jour, destinataire, département, poids, montant), le gasoil, les contributions et les totaux, et ce qu’il a remarqué en lisant. Les contrôles (prix de la grille du jour, prix à notre poids, totaux recalculés) sont faits par le code, jamais par le modèle.',
+      'Lit la facture d’un transporteur quand Laetitia l’ajoute dans Expe › Transporteurs › Factures, quel que soit le transporteur et la présentation de sa facture : l’en-tête, une ligne par envoi (récépissé, jour, destinataire, département, poids, montant), le gasoil, les contributions et les totaux, et ce qu’il a remarqué en lisant. Depuis la v2, il lit aussi le tarif du transporteur valable au jour de chaque ligne (Expe › Transporteurs › Tarif) : le prix unitaire et la case d’où il le tire. Les contrôles (multiplication, prix attendu, totaux recalculés) sont faits par le code, jamais par le modèle.',
     declenchement: { type: 'ecran', ecran: 'Expe › Transporteurs › Factures' },
     declencheur:
       'Jamais tout seul : « Ajouter une facture » (ou un PDF déposé) dans Expe › Transporteurs › Factures. Il lit le PDF par OCR puis le modèle en recopie les données. Plus tard, le Triage lui transmettra les factures des transporteurs reçues sur contact@.',
     ecritures: [
       'La facture lue dans Expe › Transporteurs › Factures : son en-tête, ses lignes, son pied, et ses remarques dans la carte Tricobot.',
+      'v2 : sur chaque ligne, le prix unitaire lu dans le tarif et sa case, et au journal de la facture ce qu’il a lu.',
     ],
     abstention:
       'Il recopie ce qui est imprimé, sans rien calculer ni deviner. Une facture qu’il n’a pas pu lire (OCR ou modèle indisponible), ou lue quand l’agent est à l’arrêt, est enregistrée sans lignes : Tricobot le dit et elle se saisit à la main. Une facture sans numéro, sans ligne ou un avoir reste « à vérifier ».',
@@ -417,7 +422,7 @@ export const AGENTS: readonly AgentDef[] = [
         remarques: [
           'La note se donne dans Expe en marquant la facture vérifiée, jamais ici.',
           'Rapprocher une ligne d’un transport n’est pas de la lecture : cela ne compte pas.',
-          'Un écart de prix avec la grille n’est pas une erreur de lecture : c’est ce que la facture dit.',
+          'Un écart de prix avec le tarif n’est pas une erreur de lecture : c’est ce que la facture dit.',
         ],
       },
     },
@@ -427,8 +432,22 @@ export const AGENTS: readonly AgentDef[] = [
       actif: 'Lit chaque facture ajoutée dans Expe › Transporteurs › Factures.',
     },
     versionInitiale: FACTURES_TRANSPORT_VERSION_INITIALE,
+    // v2 (2026-12-10): the tariff read too, its prompt a second one of the version.
+    promptLivre: FACTURES_TRANSPORT_PROMPT_LIVRE,
+    promptsSpecialises: PROMPTS_FACTURES_TRANSPORT,
     modeles: MODELES_MISTRAL,
     sonder: sonderFacturesTransport,
+    // One skill (Vincent 2026-12-11, claude_doc/agents_autonomie.md): what he
+    // does after reading, match and check, supervised then autonomous. Its
+    // switch is the agent's: « off » = invoices stored unread, to type.
+    competences: [{
+      cle: COMPETENCE_VERIFICATION,
+      nom: 'Vérification',
+      description: 'Rapproche chaque ligne d’une facture lue de son transport et la vérifie au tarif. En supervisé, chaque facture attend « Valider la vérification de Tricobot » dans Expe › Transporteurs › Factures ; quand il ne l’aurait pas validée seul, il dit pourquoi et demande s’il a bien fait. En autonome, une facture tirée au sort dont il est sûr (tout rapproché par le récépissé, tout conforme, le pied juste, aucune remarque) passe conforme seule.',
+      modes: ['off', 'supervise', 'autonomie'],
+      defaut: 'supervise',
+      points: (runs, _slug, v) => pointsFactures(runs, v),
+    }],
     ligne: (run) => {
       const r = resultatFactureTransport(run)
       // The Exécutions table's three columns: invoice, who added it, lines read.
