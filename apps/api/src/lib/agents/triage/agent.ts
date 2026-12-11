@@ -17,7 +17,8 @@
 // the mail to the agent of a new category (MFProd's gap: it never did).
 //
 // What is read: received mail only (never what contact@ sent), from
-// `startedAt` and at most the last 7 days — the listing is paged, so a burst
+// `startedAt` and at most the last 7 days (what came before: a pilot's
+// reprise, reprise.ts) — the listing is paged, so a burst
 // never pushes a mail out of reach (MFProd looked at the latest 50). A mail
 // whose triage fails is retried on the next polls, 3 times at most.
 //
@@ -91,7 +92,7 @@ const FENETRE_MS = 7 * 86_400_000
 /** Mails triaged per poll, oldest first (the rest waits for the next minute). */
 const MAX_PAR_RELEVE = 25
 /** A triage or a hand-off that fails is retried this many times in all. */
-const MAX_TENTATIVES = 3
+export const MAX_TENTATIVES = 3
 
 export interface CorrectionTriage {
   avant: string[]
@@ -187,6 +188,9 @@ export interface ContexteTriage {
   lancePar: Auteur | null
   /** Replay: the run is returned, never stored, nothing written (mode must be essai). */
   simulation?: boolean
+  /** Reprise: the labels are set as in « actif », the run is returned and the
+   *  caller stores it (by batch, ajouterRuns). */
+  differe?: boolean
   destinataires?: Record<string, Destinataire>
   /** The mailbox triaged; contact@'s by default. */
   triage?: BoiteTriage
@@ -257,7 +261,7 @@ export async function trierMessage(messageId: string, threadId: string, ctx: Con
     coutUsd: r.usd,
     dureeMs: Date.now() - t0,
   }
-  if (!ctx.simulation) await ajouterRun(run)
+  if (!ctx.simulation && !ctx.differe) await ajouterRun(run)
   return run
 }
 

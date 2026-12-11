@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { estPublie, normaliserRun, type AgentRun } from './store.js'
+import { estPublie, normaliserRun, sansDoublons, type AgentRun } from './store.js'
 
 const par = { id: 1, nom: 'Vincent Malterre' }
 const run = (extra: Partial<AgentRun>): AgentRun => ({
@@ -43,5 +43,13 @@ describe('estPublie (the Prompt tab offers a shipped version until then)', () =>
   })
   it('a new prompt is not published by an old version of the same note', () => {
     expect(estPublie(livre, [{ prompt: 'P0', note: 'Version 2 — comportement' }])).toBe(false)
+  })
+})
+
+describe('sansDoublons (a reprise batch against the runs stored meanwhile)', () => {
+  const m = (id: string, mid: string, statut: AgentRun['statut'] = 'trie') => run({ id, slug: 'triage', message: { id: mid, threadId: 't', de: '', sujet: '', date: '' }, statut })
+  it('drops a mail already sorted (the live poll got there first), keeps one that only failed', () => {
+    const gardes = sansDoublons([m('a', 'm1'), m('b', 'm2', 'erreur')], [m('n1', 'm1'), m('n2', 'm2'), m('n3', 'm3'), m('n4', 'm3')])
+    expect(gardes.map((r) => r.id)).toEqual(['n2', 'n3'])
   })
 })

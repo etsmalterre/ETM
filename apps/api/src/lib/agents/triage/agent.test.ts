@@ -9,6 +9,12 @@ const etats = new Map<string, Partial<AgentState>>()
 let n = 0
 vi.mock('../store.js', () => ({
   ajouterRun: async (r: AgentRun) => { runs.set(r.slug, [...(runs.get(r.slug) ?? []), r]) },
+  ajouterRunsSansDoublon: async (slug: string, xs: AgentRun[]) => {
+    const faits = new Set((runs.get(slug) ?? []).filter((r) => r.statut !== 'erreur').map((r) => r.message?.id))
+    const gardes = xs.filter((r) => !faits.has(r.message?.id))
+    runs.set(slug, [...(runs.get(slug) ?? []), ...gardes])
+    return gardes
+  },
   lireRuns: async (slug: string) => runs.get(slug) ?? [],
   modifierRun: async (slug: string, id: string, fn: (r: AgentRun) => void) => {
     const r = (runs.get(slug) ?? []).find((x) => x.id === id)
@@ -83,6 +89,9 @@ vi.mock('../factures-transport/recevoir.js', async (orig) => ({
 }))
 
 const { aTrier, correctionTransmet, corrigerTriage, resultatTriage, sonderBoite, trierMessage, CorrectionInvalide, CORRECTION_TRANSMET_JOURS } = await import('./agent.js')
+
+const { periodeReprise, reprendre, RepriseRefusee } = await import('./reprise.js')
+const { TRIAGE_CONTACT } = await import('./constantes.js')
 
 const version = { version: 1, model: 'mistral-small-latest', prompt: 'p', note: '', createdBy: null, createdAt: '' }
 const par = { id: 1, nom: 'Vincent Malterre' }
@@ -414,5 +423,60 @@ describe('Triage of isabelle@ (labels only)', () => {
       ['triage', 'contact@etsmalterre.com', true],
       ['triage-isabelle', 'isabelle@etsmalterre.com', false],
     ])
+  })
+})
+
+describe('reprise (the mails received before the Triage started)', () => {
+  const etat = (extra: Record<string, unknown> = {}) => ({
+    debut: '', fin: null, lancePar: par, jours: 90, du: '2026-09-12T00:00:00.000Z', au: '2026-12-11T17:20:45.000Z',
+    total: 0, deja: 0, tries: 0, erreurs: 0, coutUsd: 0, erreur: null, ...extra,
+  })
+
+  it('reads from N days back to the start (+ one minute), only on a Triage in service', () => {
+    const maintenant = Date.parse('2026-12-11T20:00:00.000Z')
+    const p = periodeReprise({ mode: 'actif', startedAt: '2026-12-11T17:19:45.000Z' }, 90, maintenant)
+    expect(new Date(p.du).toISOString()).toBe('2026-09-12T20:00:00.000Z')
+    expect(new Date(p.au).toISOString()).toBe('2026-12-11T17:20:45.000Z')
+    expect(() => periodeReprise({ mode: 'essai', startedAt: '2026-12-11T17:19:45.000Z' }, 90, maintenant)).toThrow(RepriseRefusee)
+    expect(() => periodeReprise({ mode: 'actif', startedAt: null }, 90, maintenant)).toThrow(RepriseRefusee)
+    expect(() => periodeReprise({ mode: 'actif', startedAt: '2026-12-11T17:19:45.000Z' }, 91, maintenant)).toThrow(RepriseRefusee)
+    expect(() => periodeReprise({ mode: 'actif', startedAt: '2026-09-01T00:00:00.000Z' }, 30, maintenant)).toThrow(/Rien à reprendre/)
+  })
+
+  it('labels every mail as in actif, stores « reprise » runs, hands NOTHING over even from contact@, skips a mail already sorted', async () => {
+    etats.set('bl-ennoblisseur', { mode: 'actif', options: {} })
+    fil = [mail('m1'), mail('m2'), mail('m3')]
+    runs.set('triage', [{ id: 'x', slug: 'triage', message: { id: 'm2' }, statut: 'trie', source: 'gmail' } as AgentRun])
+    const e = etat()
+    await reprendre(TRIAGE_CONTACT, version, e, par)
+    const stockes = runs.get('triage')!.filter((r) => r.source === 'reprise')
+    expect(stockes.map((r) => r.message!.id)).toEqual(['m1', 'm3'])
+    expect(stockes.every((r) => r.mode === 'actif' && r.statut === 'trie')).toBe(true)
+    expect(recusBl).toEqual([])
+    expect(stockes.every((r) => resultatTriage(r).transmissions.length === 0)).toBe(true)
+    expect(labels.filter((l) => l.op === 'add')).toHaveLength(2)
+    expect(e).toMatchObject({ total: 3, deja: 1, tries: 2, erreurs: 0 })
+    expect(e.coutUsd).toBeCloseTo(0.0008)
+  })
+
+  it('launched again, it resumes: nothing sorted twice', async () => {
+    fil = [mail('m1'), mail('m2')]
+    await reprendre(TRIAGE_CONTACT, version, etat(), par)
+    const e = etat()
+    await reprendre(TRIAGE_CONTACT, version, e, par)
+    expect(runs.get('triage')!.map((r) => r.message!.id)).toEqual(['m1', 'm2'])
+    expect(e).toMatchObject({ total: 2, deja: 2, tries: 0 })
+  })
+
+  it('a run of a reprise is out of the score, still a correctable run', async () => {
+    const { horsScore } = await vi.importActual<typeof import('../store.js')>('../store.js')
+    expect(horsScore({ source: 'reprise' })).toBe(true)
+    expect(horsScore({ source: 'essai_manuel' })).toBe(true)
+    expect(horsScore({ source: 'gmail' })).toBe(false)
+    fil = [mail('m1', { date: '2026-09-20T08:00:00.000Z' })]
+    await reprendre(TRIAGE_CONTACT, version, etat(), par)
+    const r = runs.get('triage')![0]
+    // An old mail: correcting it hands nothing over (CORRECTION_TRANSMET_JOURS).
+    expect(correctionTransmet(r, Date.parse('2026-12-11T20:00:00.000Z'))).toBe(false)
   })
 })

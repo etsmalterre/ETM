@@ -181,7 +181,7 @@ export async function categoriesTriage(boite: string): Promise<CategoriesTriage 
 }
 
 /** Pure (tests): the runs, oldest first, as the series and the list read them. */
-export function indexerTriage(runs: readonly Pick<AgentRun, 'id' | 'message' | 'resultat' | 'createdAt' | 'evaluation'>[]): CategoriesTriage {
+export function indexerTriage(runs: readonly (Pick<AgentRun, 'id' | 'message' | 'resultat' | 'createdAt' | 'evaluation'> & Partial<Pick<AgentRun, 'source'>>)[]): CategoriesTriage {
   const parMail = new Map<string, string[]>()
   const parRun = new Map<string, { id: string; corrige: boolean }>()
   let premier: string | null = null
@@ -192,7 +192,11 @@ export function indexerTriage(runs: readonly Pick<AgentRun, 'id' | 'message' | '
     if (!id || !Array.isArray(cats)) continue
     parMail.set(id, normaliserCategories(cats))
     parRun.set(id, { id: r.id, corrige: triageCorrige(r) })
-    if (premier === null || r.createdAt < premier) premier = r.createdAt
+    // A live run sorts from when it ran; a reprise's mail was received long
+    // before (triage/reprise.ts): the categories go back to that mail.
+    const recu = r.source === 'reprise' && r.message?.date && Number.isFinite(Date.parse(r.message.date)) ? r.message.date : null
+    const le = recu ?? r.createdAt
+    if (premier === null || Date.parse(le) < Date.parse(premier)) premier = le
   }
   return { parMail, runs: parRun, depuis: premier ? jourDe(Date.parse(premier)) : null }
 }

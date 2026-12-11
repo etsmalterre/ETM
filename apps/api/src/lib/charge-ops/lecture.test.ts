@@ -32,6 +32,16 @@ describe('indexerTriage: the Triage runs as the series and the mail list read th
     expect(t.depuis).toBe('2026-10-05')
   })
 
+  it('a reprise moves the first day back to the first mail it sorted (received then, sorted today)', () => {
+    const t = indexerTriage([
+      run('r1', 'm1', '2026-12-11T17:20:00.000Z'),
+      run('p1', 'm0', '2026-12-11T19:00:00.000Z', { source: 'reprise', message: { id: 'm0', threadId: 't', de: '', sujet: '', date: '2026-09-12T07:30:00.000Z' } }),
+      // A live run keeps its own date, even if its mail is older.
+      run('r2', 'm2', '2026-12-11T18:00:00.000Z', { message: { id: 'm2', threadId: 't', de: '', sujet: '', date: '2026-08-01T00:00:00.000Z' } }),
+    ])
+    expect(t.depuis).toBe('2026-09-12')
+  })
+
   it('no run at all: nothing, and no first day', () => {
     expect(indexerTriage([])).toEqual({ parMail: new Map(), runs: new Map(), depuis: null })
   })

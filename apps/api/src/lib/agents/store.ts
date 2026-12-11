@@ -12,7 +12,8 @@
 //   - a version (prompt + model) is IMMUTABLE; editing publishes a new one and
 //     a rollback only re-points `activeVersion`;
 //   - `startedAt` is stamped the first time the agent leaves « off » and never
-//     reset: the mailbox is only read from that instant (no historical backfill).
+//     reset: the mailbox is only read from that instant (a Triage's earlier
+//     mails: a pilot's reprise, triage/reprise.ts).
 //
 // Writes are serialised through one in-process queue shared with the automates
 // store (json-store.ts) and land through tmp + rename.
@@ -91,9 +92,15 @@ export type RunStatut =
   // Superviseur until 2026-09-23, when it still mailed its report — history only:
   | 'mail_envoye'
 
-/** « triage »: a mail the Triage agent handed over (lib/agents/triage/). */
-/** « triage »: a mail the Triage agent handed over (lib/agents/triage/). */
-export type RunSource = 'gmail' | 'essai_manuel' | 'retraitement' | 'planifie' | 'manuel' | 'triage'
+/** « triage »: a mail the Triage agent handed over (lib/agents/triage/).
+ *  « reprise »: a Triage run on a mail received BEFORE the agent started,
+ *  sorted afterwards by a pilot's reprise (triage/reprise.ts). A real run
+ *  (labels set, correctable, counted in Charge opérationnelle) that stays out
+ *  of the score: nobody looked at those mails when they came (`horsScore`). */
+export type RunSource = 'gmail' | 'essai_manuel' | 'retraitement' | 'planifie' | 'manuel' | 'triage' | 'reprise'
+
+/** A run the agent's score never counts: a manual test, or a reprise. */
+export const horsScore = (r: Pick<AgentRun, 'source'>): boolean => r.source === 'essai_manuel' || r.source === 'reprise'
 
 export interface RunFichier {
   nom: string
@@ -477,6 +484,40 @@ export async function ajouterRun(run: AgentRun): Promise<void> {
     const runs = await readJson<AgentRun[]>(runsFile(run.slug), [])
     runs.push(run)
     await writeJson(runsFile(run.slug), runs)
+  })
+}
+
+/** The new runs whose mail has no run that did not fail yet (nor an earlier
+ *  one of the same batch). Pure (tests). */
+export function sansDoublons(existants: readonly AgentRun[], nouveaux: readonly AgentRun[]): AgentRun[] {
+  const faits = new Set(existants.filter((r) => r.statut !== 'erreur').map((r) => r.message?.id).filter(Boolean))
+  const gardes: AgentRun[] = []
+  for (const r of nouveaux) {
+    const id = r.message?.id
+    if (id && faits.has(id)) continue
+    if (id && r.statut !== 'erreur') faits.add(id)
+    gardes.push(r)
+  }
+  return gardes
+}
+
+/** Several runs of one agent in ONE write (a reprise stores its mails by batch:
+ *  2 700 single appends would rewrite a 4 MB file 2 700 times). A run whose
+ *  mail already has a run that did not fail is dropped, checked inside the
+ *  write queue: the live poll may have stored that mail meanwhile. Returns the
+ *  runs stored. */
+export async function ajouterRunsSansDoublon(slug: string, nouveaux: readonly AgentRun[]): Promise<AgentRun[]> {
+  if (!nouveaux.length) return []
+  if (nouveaux.some((r) => r.slug !== slug)) throw new Error('ajouterRunsSansDoublon : un run d’un autre agent')
+  await migrerSlugs()
+  return exclusive(async () => {
+    const runs = await readJson<AgentRun[]>(runsFile(slug), [])
+    const gardes = sansDoublons(runs, nouveaux)
+    if (gardes.length) {
+      runs.push(...gardes)
+      await writeJson(runsFile(slug), runs)
+    }
+    return gardes
   })
 }
 

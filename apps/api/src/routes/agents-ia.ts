@@ -55,8 +55,9 @@ import { comparerObservationsBl } from '../lib/agents/bl-observation.js'
 import { bilanObservationBl, type BilanObservation } from '../lib/agents/flux-ennoblisseur/observation.js'
 import { DESTINATAIRES } from '../lib/agents/triage/transmission.js'
 import { relaisTriage } from '../lib/agents/triage/relais.js'
+import { etatReprise, lancerReprise, RepriseRefusee, REPRISE_JOURS_MAX } from '../lib/agents/triage/reprise.js'
 import { apportMesures, conseiller, libelleEtat, mesurer, MODES_COMPETENCE, FENETRE_DEFAUT, type ModeCompetence } from '../lib/agents/competences.js'
-import { changerModeCompetence, etatCompetence, modePlafonne, noteBinaire, reglerCycle } from '../lib/agents/store.js'
+import { changerModeCompetence, etatCompetence, horsScore, modePlafonne, noteBinaire, reglerCycle } from '../lib/agents/store.js'
 import { competenceDuRun as competenceDuRunFlux, runsDesCompetences } from '../lib/agents/flux-ennoblisseur/competences-flux.js'
 import { mailsDuFlux } from '../lib/agents/flux-ennoblisseur/mails.js'
 import { indexerTriage, sourceDuFil } from '../lib/charge-ops/lecture.js'
@@ -173,7 +174,7 @@ async function runDe(def: AgentDef, id: string): Promise<AgentRun | null> {
 function statistiques(def: AgentDef, runs: AgentRun[], state: AgentState) {
   // Stats cover the active version only (MFProd rule): a new prompt starts a new score.
   // A run no skill had (a mail without a PDF) is none of a version's.
-  const actifs = runs.filter((r) => r.version === state.activeVersion && r.source !== 'essai_manuel'
+  const actifs = runs.filter((r) => r.version === state.activeVersion && !horsScore(r)
     && (!def.competences?.length || def.competences.some((c) => c.cle === competenceDe(def, r))))
   const parStatut: Record<string, number> = {}
   for (const r of actifs) parStatut[r.statut] = (parStatut[r.statut] ?? 0) + 1
@@ -260,7 +261,8 @@ async function vueAgent(def: AgentDef, req: Request) {
   // A Triage (one per mailbox): its mailbox, whether it hands mail over, and
   // whether the caller may read its mails and correct them.
   const t = triageDe(def.slug)
-  const triage = t ? { boite: t.boite, transmet: t.transmet, confidentiel: t.lecteurs !== null, lecteur: await lecteurTriage(req, t) } : null
+  // `reprise`: the last reprise since the API started (triage/reprise.ts), null without one.
+  const triage = t ? { boite: t.boite, transmet: t.transmet, confidentiel: t.lecteurs !== null, lecteur: await lecteurTriage(req, t), reprise: etatReprise(t.slug) } : null
   return {
     relais,
     triage,
@@ -308,7 +310,7 @@ async function vueCompetences(def: AgentDef, runs: AgentRun[], state: AgentState
     // A skill runs on the agent's prompt: its versions are the agent's.
     const prompts = { activeVersion: state.activeVersion, versions: state.versions }
     // Its runs on the version in service: the list's « N à vérifier » under the group card.
-    const enService = runs.filter((r) => competenceDe(def, r) === c.cle && r.version === prompts.activeVersion && r.source !== 'essai_manuel')
+    const enService = runs.filter((r) => competenceDe(def, r) === c.cle && r.version === prompts.activeVersion && !horsScore(r))
     let points: Awaited<ReturnType<typeof c.points>> = []
     let erreur: string | null = null
     let observation: BilanObservation | null = null
@@ -599,8 +601,11 @@ routes.get('/:slug/runs', async (req, res) => {
     // ?competence=bl: the runs of one skill.
     const competence = typeof req.query.competence === 'string' && req.query.competence ? req.query.competence : null
     const parCompetence = (r: AgentRun) => !competence || !def.competences?.length || competenceDe(def, r) === competence
+    // Triage: ?origine=reprise — the mails sorted by a reprise only; ?origine=direct — all but those.
+    const origine = req.query.origine === 'reprise' || req.query.origine === 'direct' ? req.query.origine : null
+    const parOrigine = (r: AgentRun) => !origine || (r.source === 'reprise') === (origine === 'reprise')
     const runs = (await runsDe(def))
-      .filter((r) => (!version || r.version === version) && parCompetence(r) && (!statut || statut.includes(r.statut)) && !sans.includes(r.statut) && parNote(r) && parCategorie(r))
+      .filter((r) => (!version || r.version === version) && parCompetence(r) && parOrigine(r) && (!statut || statut.includes(r.statut)) && !sans.includes(r.statut) && parNote(r) && parCategorie(r))
       .reverse()
     const limit = Math.min(500, Math.max(1, parseInt(String(req.query.limit ?? '200'), 10) || 200))
     const page = runs.slice(0, limit).map(vuPar(await lecteurAgent(req, def.slug)))
@@ -1119,6 +1124,30 @@ routes.post('/:slug/sonder', async (req, res) => {
     if (err instanceof SondageEnCoursError) { res.status(409).json({ error: err.message }); return }
     console.error('[agents-ia] sonder failed:', err)
     res.status(502).json({ error: gmailLectureErreur(err) })
+  }
+})
+
+/** A Triage sorts the mails its mailbox received in the `jours` days before
+ *  it started (triage/reprise.ts): labels set, runs stored as « reprise »,
+ *  out of the score, nothing handed over. Answers at once (two hours for
+ *  three months); progress in GET /:slug, `triage.reprise`. */
+routes.post('/:slug/reprise', async (req, res) => {
+  const uid = await pilote(req, res)
+  if (uid === null) return
+  const def = agentOu404(req, res)
+  if (!def) return
+  const t = triageDe(def.slug)
+  if (!t) { res.status(404).json({ error: 'Seul un Triage se reprend.' }); return }
+  const p = z.object({ jours: z.number().int().min(1).max(REPRISE_JOURS_MAX) }).safeParse(req.body)
+  if (!p.success) { res.status(400).json({ error: `jours : de 1 à ${REPRISE_JOURS_MAX}` }); return }
+  try {
+    const state = await lireEtat(def.slug, def.versionInitiale)
+    const reprise = lancerReprise(t, state, versionActive(state), p.data.jours, await auteur(uid))
+    res.status(202).json({ reprise })
+  } catch (err) {
+    if (err instanceof RepriseRefusee) { res.status(409).json({ error: err.message }); return }
+    console.error('[agents-ia] reprise failed:', err)
+    res.status(500).json({ error: 'Internal server error' })
   }
 })
 
