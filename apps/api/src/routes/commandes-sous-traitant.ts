@@ -8317,6 +8317,19 @@ commandesSousTraitantRouter.get('/:id/mentions-qualite', async (req: Request, re
 })
 
 const COMMANDE_SST_DOC_TYPES = '1, 2, 3, 4, 5, 6, 15'
+const COMMANDE_SST_DOC_TYPE_IDS = COMMANDE_SST_DOC_TYPES.split(',').map((t) => Number(t))
+// What the order's Documents tab shows: the types it offers, plus the untyped
+// documents (IDtype_doc = 0). 152 legacy ones (mostly 2021 BLs, at most 4 per
+// order, none duplicating a typed one, checked in prod 2026-12-11) were
+// invisible here, and the dialog let a new one be saved the same way, so it
+// "did not save" (#1456). A type is now required on every write.
+const COMMANDE_SST_DOC_SCOPE = `(IDtype_doc IN (${COMMANDE_SST_DOC_TYPES}) OR IDtype_doc = 0)`
+
+/** The type a write asks for, or null when it is not one this tab offers. */
+function typeDocSst(raw: unknown): number | null {
+  const t = parseInt(String(raw ?? ''), 10)
+  return COMMANDE_SST_DOC_TYPE_IDS.includes(t) ? t : null
+}
 
 commandesSousTraitantRouter.get('/:id/documents', async (req: Request, res: Response) => {
   try {
@@ -8332,7 +8345,7 @@ commandesSousTraitantRouter.get('/:id/documents', async (req: Request, res: Resp
       `SELECT g.IDged, g.nom, g.commentaire, g.IDtype_doc
        FROM ged g
        WHERE g.IDcommande_sous_traitant = ${id}
-         AND g.IDtype_doc IN (${COMMANDE_SST_DOC_TYPES})
+         AND (g.IDtype_doc IN (${COMMANDE_SST_DOC_TYPES}) OR g.IDtype_doc = 0)
        ORDER BY g.IDged DESC`,
     )
     const fixed = await fixEncoding(rows, 'ged', 'IDged', ['nom', 'commentaire'])
@@ -8371,7 +8384,7 @@ commandesSousTraitantRouter.get('/:id/documents/:idged/fichier', async (req: Req
       `SELECT fichier FROM ged
        WHERE IDged = ${idged}
          AND IDcommande_sous_traitant = ${id}
-         AND IDtype_doc IN (${COMMANDE_SST_DOC_TYPES})`,
+         AND ${COMMANDE_SST_DOC_SCOPE}`,
     )
     if (rows.length === 0) { res.status(404).json({ error: 'Document not found' }); return }
     const fichier = (rows[0] as any).fichier
@@ -8417,7 +8430,10 @@ commandesSousTraitantRouter.post(
 
       const nom = (req.body.nom ?? '').toString()
       const commentaire = (req.body.commentaire ?? '').toString()
-      const idTypeDoc = parseInt(req.body.IDtype_doc, 10) || 0
+      const idTypeDoc = typeDocSst(req.body.IDtype_doc)
+      if (idTypeDoc === null) {
+        res.status(400).json({ error: 'type_doc_requis', message: 'Choisissez le type du document.' }); return
+      }
 
       // IDreference = the commande id too (legacy convention, see lib/ged-sst.ts).
       const newId = await insertGedSst({ commandeId: id, nom, commentaire, idTypeDoc, fichier: req.file?.buffer ?? null })
@@ -8442,14 +8458,20 @@ commandesSousTraitantRouter.put(
         `SELECT IDged FROM ged
          WHERE IDged = ${idged}
            AND IDcommande_sous_traitant = ${id}
-           AND IDtype_doc IN (${COMMANDE_SST_DOC_TYPES})`,
+           AND ${COMMANDE_SST_DOC_SCOPE}`,
       )
       if (scope.length === 0) { res.status(404).json({ error: 'Document not found' }); return }
 
       const sets: string[] = []
       if (req.body.nom !== undefined) sets.push(`nom = '${esc(String(req.body.nom))}'`)
       if (req.body.commentaire !== undefined) sets.push(`commentaire = '${esc(String(req.body.commentaire))}'`)
-      if (req.body.IDtype_doc !== undefined) sets.push(`IDtype_doc = ${parseInt(req.body.IDtype_doc, 10) || 0}`)
+      if (req.body.IDtype_doc !== undefined) {
+        const idTypeDoc = typeDocSst(req.body.IDtype_doc)
+        if (idTypeDoc === null) {
+          res.status(400).json({ error: 'type_doc_requis', message: 'Choisissez le type du document.' }); return
+        }
+        sets.push(`IDtype_doc = ${idTypeDoc}`)
+      }
       if (sets.length > 0) {
         await query(`UPDATE ged SET ${sets.join(', ')} WHERE IDged = ${idged}`)
       }
@@ -8475,7 +8497,7 @@ commandesSousTraitantRouter.delete('/:id/documents/:idged', async (req: Request,
       `SELECT IDged FROM ged
        WHERE IDged = ${idged}
          AND IDcommande_sous_traitant = ${id}
-         AND IDtype_doc IN (${COMMANDE_SST_DOC_TYPES})`,
+         AND ${COMMANDE_SST_DOC_SCOPE}`,
     )
     if (scope.length === 0) { res.status(404).json({ error: 'Document not found' }); return }
     await query(`DELETE FROM ged WHERE IDged = ${idged}`)

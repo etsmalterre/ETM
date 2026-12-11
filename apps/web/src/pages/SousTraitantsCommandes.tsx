@@ -8889,7 +8889,13 @@ function DocCreateEditDialog({
               )}
               <div className="flex items-center gap-2 ml-auto">
                 <Button variant="outline" size="sm" onClick={onClose} disabled={isSaving}>Annuler</Button>
-                <Button size="sm" onClick={handleSave} disabled={isSaving}>
+                {/* A document without a type was saved but listed nowhere (#1456). */}
+                <Button
+                  size="sm"
+                  onClick={handleSave}
+                  disabled={isSaving || idTypeDoc === 0}
+                  title={idTypeDoc === 0 ? 'Choisissez le type du document' : undefined}
+                >
                   {isSaving && <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />}
                   <Save className="h-3.5 w-3.5 mr-1.5" />
                   Enregistrer
