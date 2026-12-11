@@ -142,7 +142,7 @@ function agentOu404(req: Request, res: Response): AgentDef | null {
 }
 
 /** The skill a run exercised: the one it names, else the agent's first skill
- *  (Flux Ennoblisseur: the BL; Factures transport: its verification). */
+ *  (Flux Ennoblisseur: the BL; Transport: its skill Facturation). */
 const competenceDe = (def: AgentDef, r: AgentRun) => competenceDuRunFlux(r, def.competences?.[0]?.cle)
 
 /** The runs of an agent. One with skills never shows those of a skill it no longer has

@@ -45,6 +45,7 @@ import { deLApp, type AppIa } from './app-scope.js'
 import { COMPETENCES_FLUX, type CompetenceDef } from './flux-ennoblisseur/competences-flux.js'
 import {
   COMPETENCE_VERIFICATION,
+  FACTURES_TRANSPORT_NOM,
   FACTURES_TRANSPORT_SLUG,
   FACTURES_TRANSPORT_PROMPT_LIVRE,
   FACTURES_TRANSPORT_VERSION_INITIALE,
@@ -170,7 +171,7 @@ export const AGENTS: readonly AgentDef[] = [
     declencheur: `Relève chaque minute la boîte ${TRIAGE_BOITE} : tous les mails reçus (jamais ceux qu’elle envoie), depuis sa mise en route et au plus les 7 derniers jours, du plus ancien au plus récent. L’expéditeur est reconnu dans les contacts d’ETM (clients, sous-traitants, fournisseurs, transporteurs, prospects) ; le modèle lit l’objet, le corps, les noms des pièces jointes et les deux messages précédents du fil.`,
     ecritures: [
       `Un libellé Gmail par catégorie sur le mail : « ETM/Transport », « ETM/Qualité »… ; pour un BL ou une facture d’ennoblisseur, un niveau de plus avec l’ennoblisseur (« ETM/BL ennoblisseur/MATEL » — reconnu dans le PDF par l’agent qui le lit, sinon par l’expéditeur, « Inconnu » à défaut). Mode actif seulement.`,
-      `Le mail transmis à l’agent de sa catégorie (${CATEGORIES.filter((c) => c.cible).map((c) => `${c.libelle} → ${DESTINATAIRES[c.cible!]?.nom ?? c.cible}`).join(', ')}), quand cet agent est en service. Cet agent lit et enregistre selon son propre mode. Tant que le Triage est en service, ces agents ne relèvent plus la boîte eux-mêmes ; ils la relèvent de nouveau s’il est à l’arrêt, en essai ou en panne (aucun relevé réussi depuis 15 min, ou ses 3 derniers tris en échec).`,
+      `Le mail transmis à l’agent de sa catégorie (${CATEGORIES.filter((c) => c.cible).map((c) => `${c.libelle} → ${DESTINATAIRES[c.cible!]?.nom ?? c.cible}`).join(', ')}), quand cet agent est en service. Cet agent lit et enregistre selon son propre mode. Tant que le Triage est en service, ces agents ne relèvent plus la boîte eux-mêmes ; ils la relèvent de nouveau s’il est à l’arrêt, en essai ou en panne (aucun relevé réussi depuis 15 min, ou ses 3 derniers tris en échec). Sauf ${FACTURES_TRANSPORT_NOM} (Expe), qui ne relève jamais de boîte : sans le Triage, les factures des transporteurs restent dans contact@. Il ne reçoit que les mails d’un transporteur d’Expe.`,
     ],
     abstention:
       'En essai, il trie et garde l’exécution, sans libellé ni transmission. Un mail dont le tri échoue (Gmail ou Mistral indisponible) est retenté aux relevés suivants, 3 fois au plus ; une transmission en erreur aussi, pendant 3 jours. Corriger les catégories d’un mail (Exécutions) déplace ses libellés et transmet le mail à l’agent d’une nouvelle catégorie (un mail de plus de 7 jours n’est plus transmis : seuls ses catégories et ses libellés changent) — ce qu’un agent a déjà fait pour une catégorie retirée n’est pas défait.',
@@ -394,22 +395,23 @@ export const AGENTS: readonly AgentDef[] = [
   {
     slug: FACTURES_TRANSPORT_SLUG,
     app: 'expe',
-    nom: 'Factures transport',
+    nom: FACTURES_TRANSPORT_NOM,
     titreRun: (run) => {
       const r = resultatFactureTransport(run)
-      return r.lue?.numero ? `Facture ${r.lue.numero}` : 'Facture illisible'
+      if (r.lue?.numero) return `Facture ${r.lue.numero}`
+      return run.statut === 'ignore' ? 'Rien à enregistrer' : 'Facture illisible'
     },
     description:
-      'Lit la facture d’un transporteur quand Laetitia l’ajoute dans Expe › Transporteurs › Factures, quel que soit le transporteur et la présentation de sa facture : l’en-tête, une ligne par envoi (récépissé, jour, destinataire, département, poids, montant), le gasoil, les contributions et les totaux, et ce qu’il a remarqué en lisant. Depuis la v2, il lit aussi le tarif du transporteur valable au jour de chaque ligne (Expe › Transporteurs › Tarif) : le prix unitaire et la case d’où il le tire. Les contrôles (multiplication, prix attendu, totaux recalculés) sont faits par le code, jamais par le modèle.',
+      'Lit la facture d’un transporteur, reçue sur contact@ (transmise par le Triage) ou ajoutée par Laetitia dans Expe › Transporteurs › Factures, quel que soit le transporteur et la présentation de sa facture : l’en-tête, une ligne par envoi (récépissé, jour, destinataire, département, poids, montant), le gasoil, les contributions et les totaux, et ce qu’il a remarqué en lisant. Depuis la v2, il lit aussi le tarif du transporteur valable au jour de chaque ligne (Expe › Transporteurs › Tarif) : le prix unitaire et la case d’où il le tire. Les contrôles (multiplication, prix attendu, totaux recalculés) sont faits par le code, jamais par le modèle.',
     declenchement: { type: 'ecran', ecran: 'Expe › Transporteurs › Factures' },
     declencheur:
-      'Jamais tout seul : « Ajouter une facture » (ou un PDF déposé) dans Expe › Transporteurs › Factures. Il lit le PDF par OCR puis le modèle en recopie les données. Plus tard, le Triage lui transmettra les factures des transporteurs reçues sur contact@.',
+      'Le Triage lui transmet les mails de contact@ qu’il a classés « Facture transport », quand l’expéditeur est un transporteur d’Expe (l’adresse de sa fiche ou d’un de ses contacts) : chaque PDF joint est déposé dans Expe › Transporteurs › Factures comme par « Ajouter une facture ». On peut toujours en ajouter à la main (« Ajouter une facture » ou un PDF déposé). Il ne relève aucune boîte lui-même. Il lit le PDF par OCR puis le modèle en recopie les données.',
     ecritures: [
-      'La facture lue dans Expe › Transporteurs › Factures : son en-tête, ses lignes, son pied, et ses remarques dans la carte Tricobot.',
+      'La facture lue dans Expe › Transporteurs › Factures : son en-tête, ses lignes, son pied, et ses remarques dans la carte Tricobot. Reçue par le Triage, le mail d’origine reste dans son exécution.',
       'v2 : sur chaque ligne, le prix unitaire lu dans le tarif et sa case, et au journal de la facture ce qu’il a lu.',
     ],
     abstention:
-      'Il recopie ce qui est imprimé, sans rien calculer ni deviner. Une facture qu’il n’a pas pu lire (OCR ou modèle indisponible), ou lue quand l’agent est à l’arrêt, est enregistrée sans lignes : Tricobot le dit et elle se saisit à la main. Une facture sans numéro, sans ligne ou un avoir reste « à vérifier ».',
+      'Il recopie ce qui est imprimé, sans rien calculer ni deviner. Une facture qu’il n’a pas pu lire (OCR ou modèle indisponible), ou lue quand l’agent est à l’arrêt, est enregistrée sans lignes : Tricobot le dit et elle se saisit à la main. Une facture sans numéro, sans ligne ou un avoir reste « à vérifier ». Reçu par le Triage, un PDF où il ne lit ni numéro ni ligne (relance, relevé, CGV, ou lecture impossible) ne crée rien dans Expe, une facture déjà là (déposée à la main) non plus, un mail sans PDF n’a rien à lire : son exécution le dit. Un expéditeur qui n’est pas un transporteur d’Expe ne lui est pas transmis.',
     evaluation: {
       reussite: 'Lue juste : la facture a été marquée vérifiée sans que rien de sa lecture soit corrigé.',
       echec: 'Lue faux : avant de la marquer vérifiée, une personne a corrigé l’en-tête, une ligne ou le pied (« Corriger »). Les changements sont relevés automatiquement.',
@@ -428,8 +430,8 @@ export const AGENTS: readonly AgentDef[] = [
     },
     pointsEvaluables: false,
     modes: {
-      off: 'Les factures ajoutées ne sont pas lues : elles se saisissent à la main.',
-      actif: 'Lit chaque facture ajoutée dans Expe › Transporteurs › Factures.',
+      off: 'Les factures ajoutées ne sont pas lues : elles se saisissent à la main. Le Triage ne lui transmet rien : les factures reçues sur contact@ restent dans la boîte.',
+      actif: 'Lit chaque facture ajoutée dans Expe › Transporteurs › Factures ou transmise par le Triage depuis contact@.',
     },
     versionInitiale: FACTURES_TRANSPORT_VERSION_INITIALE,
     // v2 (2026-12-10): the tariff read too, its prompt a second one of the version.
@@ -442,7 +444,9 @@ export const AGENTS: readonly AgentDef[] = [
     // switch is the agent's: « off » = invoices stored unread, to type.
     competences: [{
       cle: COMPETENCE_VERIFICATION,
-      nom: 'Vérification',
+      // Named « Facturation » on 2026-12-11 (Vincent: carrier billing in general,
+      // the tariffs will come here); its key stays `verification`.
+      nom: 'Facturation',
       description: 'Rapproche chaque ligne d’une facture lue de son transport et la vérifie au tarif. En supervisé, chaque facture attend « Valider la vérification de Tricobot » dans Expe › Transporteurs › Factures ; quand il ne l’aurait pas validée seul, il dit pourquoi et demande s’il a bien fait. En autonome, une facture tirée au sort dont il est sûr (tout rapproché par le récépissé, tout conforme, le pied juste, aucune remarque) passe conforme seule.',
       modes: ['off', 'supervise', 'autonomie'],
       defaut: 'supervise',

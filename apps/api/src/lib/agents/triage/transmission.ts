@@ -24,6 +24,12 @@ import {
   traiterMessage as recevoirFacture,
 } from '../factures-sst/agent.js'
 import { fournisseurDe, fournisseurDuSousTraitant } from '../factures-sst/extraction.js'
+import {
+  FACTURES_TRANSPORT_NOM,
+  FACTURES_TRANSPORT_SLUG,
+  FACTURES_TRANSPORT_VERSION_INITIALE,
+} from '../factures-transport/agent.js'
+import { recevoirFactureTransport, refusTransporteur } from '../factures-transport/recevoir.js'
 import { lireEtat, lireRuns, versionActive, type AgentMode, type AgentRun, type AgentVersion, type Auteur, type RunSource, type VersionInitiale } from '../store.js'
 import { apresVerrou } from '../verrous.js'
 import { TRIAGE_BOITE } from './constantes.js'
@@ -48,7 +54,10 @@ export interface Destinataire {
   slug: string
   nom: string
   versionInitiale: VersionInitiale
-  recevoir(m: MessageInfo, ctx: { mode: AgentMode; version: AgentVersion; source: RunSource; lancePar: Auteur | null }): Promise<AgentRun[]>
+  recevoir(m: MessageInfo, ctx: { mode: AgentMode; version: AgentVersion; source: RunSource; lancePar: Auteur | null; expediteur: Organisation | null }): Promise<AgentRun[]>
+  /** Why this agent takes no mail from that sender (Transport: not a carrier
+   *  of the annuaire), checked before anything is read; null = it takes it. */
+  refus?(expediteur: Organisation | null): string | null
   /** The dyer its runs recognised in the PDF (refines the sub-category). */
   sousCategorie(runs: readonly AgentRun[]): string | null
 }
@@ -71,9 +80,20 @@ export const DESTINATAIRES: Record<string, Destinataire> = {
     recevoir: recevoirFacture,
     sousCategorie: (runs) => premier(runs.map((r) => fournisseurDe((r.resultat as { fournisseur?: string | null }).fournisseur)?.nom)),
   },
+  // Expe's agent (Vincent 2026-12-11): a carrier's invoice on contact@ is
+  // dropped in Expe › Transporteurs › Factures as « Ajouter une facture » does.
+  [FACTURES_TRANSPORT_SLUG]: {
+    slug: FACTURES_TRANSPORT_SLUG,
+    nom: FACTURES_TRANSPORT_NOM,
+    versionInitiale: FACTURES_TRANSPORT_VERSION_INITIALE,
+    recevoir: recevoirFactureTransport,
+    refus: refusTransporteur,
+    sousCategorie: (runs) => premier(runs.map((r) => (r.resultat as { transporteur?: string | null }).transporteur)),
+  },
 }
 
-// The BL and invoice agents read the same mailbox as the Triage.
+// The BL and invoice agents read the same mailbox as the Triage (Transport
+// reads its attachments from TRIAGE_BOITE itself, recevoir.ts).
 if (BL_ENNOBLISSEUR_BOITE !== TRIAGE_BOITE) console.warn(`[agents] triage: ${TRIAGE_BOITE} ≠ ${BL_ENNOBLISSEUR_BOITE} — the hand-off reads attachments from the Triage's mailbox`)
 
 const resumes = (runs: readonly AgentRun[]) => runs.map((r) => ({ id: r.id, statut: r.statut, resume: r.resume }))
@@ -88,6 +108,8 @@ export async function transmettre(
   message?: MessageInfo,
   destinataires: Record<string, Destinataire> = DESTINATAIRES,
   tentatives = 1,
+  /** The sender's company (annuaire.ts), for `Destinataire.refus` and the agent. */
+  expediteur: Organisation | null = null,
 ): Promise<Transmission> {
   const d = c.cible ? destinataires[c.cible] : undefined
   const t: Transmission = {
@@ -95,6 +117,8 @@ export async function transmettre(
     statut: 'non_transmis', raison: null, runs: [], tentatives,
   }
   if (!d) { t.raison = 'aucun agent derrière cette catégorie'; return t }
+  const refus = d.refus?.(expediteur) ?? null
+  if (refus) { t.raison = refus; return t }
   try {
     const state = await lireEtat(d.slug, d.versionInitiale)
     if (state.mode === 'off') { t.raison = `${d.nom} est à l’arrêt`; return t }
@@ -108,7 +132,7 @@ export async function transmettre(
         return t
       }
       const m = message ?? (await lireMessage(TRIAGE_BOITE, messageId))
-      const runs = await d.recevoir(m, { mode: state.mode, version: versionActive(state), source: 'triage', lancePar: par })
+      const runs = await d.recevoir(m, { mode: state.mode, version: versionActive(state), source: 'triage', lancePar: par, expediteur })
       t.statut = 'transmis'
       t.runs = resumes(runs)
       return t
@@ -137,6 +161,7 @@ export async function sousCategorie(
       const lu = d.sousCategorie((await lireRuns(d.slug)).filter((r) => ids.has(r.id)))
       if (lu) return lu
     }
+    if (org?.type === 'transporteur') return org.nom
     if (org?.type === 'sous_traitant') return profilDuSousTraitant(org.id)?.nom ?? fournisseurDuSousTraitant(org.id)?.nom ?? org.nom
     return null
   }

@@ -1,12 +1,16 @@
-// Agent « Factures transport » (Expe, Vincent 2026-12-10): Tricobot reads a
-// carrier's invoice when Laetitia adds it in Expe › Transporteurs › Factures,
+// Agent « Transport » (Expe, Vincent 2026-12-10; named « Factures transport »
+// until 2026-12-11, its slug kept): Tricobot reads a carrier's invoice,
 // whatever the carrier and whatever its layout (OCR, then the model fills a
 // strict JSON schema: lecture.ts). It replaces the deterministic Mazet reader
 // of 2026-12-08: one reader per format does not scale.
 //
-// Never on its own for now (declenchement « ecran »): the Triage will hand it
-// the carriers' invoices of contact@ later (its category « Facture
-// transport », triage v3), through the same `lireFactureTransport`.
+// Two ways in, never on its own (declenchement « ecran », no poll):
+//   - « Ajouter une facture » in Expe › Transporteurs › Factures (Laetitia);
+//   - the Triage, for a mail of contact@ it sorted « Facture transport » from
+//     a carrier of the annuaire (recevoir.ts, Vincent 2026-12-11). The Triage
+//     stays the only reader of contact@; Laetitia's mailbox is never read.
+// Both go through the same `deposerFacture` of lib/expe-factures.ts, hence
+// the same `lireFactureTransport`.
 //
 // What it writes: the invoice's head, lines and foot as read, and its
 // remarks, in Expe's tables (lib/expe-factures.ts `deposerFacture` stores
@@ -29,7 +33,7 @@ import { chatJson, ocrPdf } from '../../mistral.js'
 import { enregistrerRetour } from '../retours.js'
 import {
   ajouterRun, enregistrerFichier, lireEtat, lireRun, modifierRun, nouvelIdRun, versionActive,
-  type AgentRun, type Auteur, type RunStatut, type VersionInitiale,
+  type AgentRun, type Auteur, type RunSource, type RunStatut, type VersionInitiale,
 } from '../store.js'
 import { listerTarifs, tarifsDuJour, texteDuTarif } from '../../expe-tarifs.js'
 import { TARIF_PROMPT_V1, TARIF_SCHEMA, groupesParTarif, messageTarif, normaliserTarifs, type TarifLu } from './tarif.js'
@@ -38,6 +42,9 @@ import {
 } from './lecture.js'
 
 export const FACTURES_TRANSPORT_SLUG = 'factures-transport'
+/** Its name on every screen (the console's folder card, the Triage's
+ *  hand-offs). Never the slug: runs and retours are filed under the slug. */
+export const FACTURES_TRANSPORT_NOM = 'Transport'
 /** Its one skill (claude_doc/agents_autonomie.md): matching and checking an
  *  invoice he read, supervised then autonomous, one point per invoice. */
 export const COMPETENCE_VERIFICATION = 'verification'
@@ -82,17 +89,26 @@ export type Lecture =
   | { lue: FactureLue; run: AgentRun }
   | { lue: null; run: AgentRun | null; motif: string }
 
-/** Read one carrier's invoice (« Ajouter une facture »). Never throws for the
- *  model: a reading that fails leaves the invoice to be typed. */
+/** Where a reading came from: a person's « Ajouter une facture » (manuel), or
+ *  a mail the Triage handed over (triage, with the mail, recevoir.ts). */
+export interface OrigineLecture {
+  source: RunSource
+  message: AgentRun['message']
+}
+
+/** Read one carrier's invoice (« Ajouter une facture », or a PDF of a mail the
+ *  Triage handed over). Never throws for the model: a reading that fails
+ *  leaves the invoice to be typed. */
 export async function lireFactureTransport(p: {
   pdf: { nom: string; contenu: Buffer }
   idtransporteur: number
   transporteur: string
   par: Auteur
+  origine?: OrigineLecture
 }): Promise<Lecture> {
   const state = await lireEtat(FACTURES_TRANSPORT_SLUG, FACTURES_TRANSPORT_VERSION_INITIALE)
   if (state.mode === 'off') {
-    return { lue: null, run: null, motif: 'Tricobot ne lit pas les factures : l’agent « Factures transport » est à l’arrêt. À saisir' }
+    return { lue: null, run: null, motif: `Tricobot ne lit pas les factures : l’agent « ${FACTURES_TRANSPORT_NOM} » est à l’arrêt. À saisir` }
   }
   const version = versionActive(state)
   const t0 = Date.now()
@@ -139,9 +155,10 @@ export async function lireFactureTransport(p: {
     id,
     slug: FACTURES_TRANSPORT_SLUG,
     createdAt: new Date().toISOString(),
-    source: 'manuel',
+    source: p.origine?.source ?? 'manuel',
     mode: state.mode,
     lancePar: p.par,
+    message: p.origine?.message ?? null,
     fichiers: [{ nom: p.pdf.nom, fichier: await enregistrerFichier(id, 0, p.pdf.contenu), taille: p.pdf.contenu.length }],
     version: version.version,
     model: version.model,
@@ -215,7 +232,8 @@ export async function noterVerification(
   return lecture.length
 }
 
-/** The catalog's `sonder`: this agent only reads from Expe › Transporteurs. */
+/** The catalog's `sonder`: this agent never reads a mailbox itself (the
+ *  Triage hands it the carriers' mails of contact@). */
 export async function sonder(): Promise<AgentRun[]> {
-  throw new Error('Tricobot lit les factures quand on les ajoute dans Expe › Transporteurs › Factures.')
+  throw new Error('Tricobot lit les factures quand on les ajoute dans Expe › Transporteurs › Factures, ou quand le Triage les lui transmet depuis contact@.')
 }

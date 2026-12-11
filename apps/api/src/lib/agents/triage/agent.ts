@@ -151,7 +151,7 @@ async function appliquer(
   for (const c of cats) {
     if (!c.cible) continue
     const fait = deja.some((t) => t.agent === c.cible && (t.statut === 'transmis' || t.statut === 'deja_traite'))
-    if (!fait) transmissions.push(await transmettre(c, messageId, par, message, destinataires))
+    if (!fait) transmissions.push(await transmettre(c, messageId, par, message, destinataires, 1, org))
   }
   const toutes = [...deja, ...transmissions]
   const sousCategories: Record<string, string | null> = {}
@@ -297,7 +297,7 @@ async function relancer(par: Auteur | null, destinataires: Record<string, Destin
     for (const t of res.transmissions) {
       const c = categorie(t.categorie)
       if (t.statut !== 'erreur' || t.tentatives >= MAX_TENTATIVES || !c || !res.categories.includes(c.cle)) { nouvelles.push(t); continue }
-      nouvelles.push(await transmettre(c, r.message!.id, par, undefined, destinataires, t.tentatives + 1))
+      nouvelles.push(await transmettre(c, r.message!.id, par, undefined, destinataires, t.tentatives + 1, res.expediteur.organisation))
     }
     const sousCategories: Record<string, string | null> = {}
     for (const cle of res.categories) sousCategories[cle] = await sousCategorie(categorie(cle)!, res.expediteur.organisation, nouvelles, destinataires)

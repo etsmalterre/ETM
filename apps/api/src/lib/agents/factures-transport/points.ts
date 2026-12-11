@@ -1,5 +1,5 @@
 // Tricobot's points on the carriers' invoices (claude_doc/agents_autonomie.md,
-// skill « Vérification » of the agent « Factures transport »). One point per
+// skill « Facturation » (key verification) of the agent « Transport »). One point per
 // invoice he checked (Vincent 2026-12-11: the unit is what he would do alone,
 // validate an invoice), written on the invoice itself (migration
 // 0124_expe_facture_point): its carrier comes with it, for the day another

@@ -1,4 +1,4 @@
-// Agent « Factures transport », v2 (Vincent 2026-12-10): the price of each
+// Agent « Transport » (slug factures-transport) v2 (Vincent 2026-12-10): the price of each
 // invoice line read in the carrier's TARIFF, the document valid on the line's
 // day (Expe › Transporteurs › Tarif, lib/expe-tarifs.ts). The pure half: the
 // prompt, the strict schema, the grouping of lines by document and the

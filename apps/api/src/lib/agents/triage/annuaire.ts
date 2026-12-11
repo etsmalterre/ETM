@@ -3,7 +3,8 @@
 // sub-category the code derives (never the model). MFProd added this after
 // its first corrections: a supplier's out-of-office read as « Interne ».
 //
-// Exact address first (contact.mail, transporteur.mail, prospect.email), then
+// Exact address first (contact.mail, transporteur.mail, Expe's carrier
+// contacts transporteur_contact.mail, prospect.email), then
 // the company domain when it points to ONE company (a new MATEL address is
 // MATEL); never a public provider's domain (wanadoo, gmail…). Native
 // PostgreSQL (lib/mps-pg.ts), re-read at most hourly.
@@ -72,7 +73,7 @@ export function identifier(de: string, annuaire: readonly EntreeAnnuaire[]): Org
 
 async function chargerAnnuaire(): Promise<EntreeAnnuaire[]> {
   const sql = mpsPg()
-  const [contacts, transporteurs, prospects] = await Promise.all([
+  const [contacts, transporteurs, contactsTransporteurs, prospects] = await Promise.all([
     sql<Array<{ mail: string; idclient: number; idsous_traitant: number; idfournisseur: number; client: string | null; interne: number | null; sst: string | null; fournisseur: string | null }>>`
       SELECT c.mail, c.idclient, c.idsous_traitant, c.idfournisseur,
              cl.nom AS client, cl.client_interne AS interne, s.nom AS sst, f.nom AS fournisseur
@@ -83,6 +84,11 @@ async function chargerAnnuaire(): Promise<EntreeAnnuaire[]> {
       WHERE c.mail LIKE '%@%'`,
     sql<Array<{ mail: string; idtransporteur: number; nom: string | null }>>`
       SELECT mail, idtransporteur, nom FROM transporteur WHERE mail LIKE '%@%'`,
+    // Expe's own people of a carrier (its billing contact sends the invoices).
+    sql<Array<{ mail: string; idtransporteur: number; nom: string | null }>>`
+      SELECT c.mail, c.idtransporteur, t.nom
+      FROM transporteur_contact c LEFT JOIN transporteur t ON t.idtransporteur = c.idtransporteur
+      WHERE c.archive_le IS NULL AND c.mail LIKE '%@%'`,
     sql<Array<{ email: string; idprospect: number; societe: string | null; nom: string | null; prenom: string | null }>>`
       SELECT email, idprospect, societe, nom, prenom FROM prospect WHERE email LIKE '%@%'`,
   ])
@@ -97,7 +103,7 @@ async function chargerAnnuaire(): Promise<EntreeAnnuaire[]> {
       if (c.idclient > 0) out.push({ mail, type: c.interne ? 'interne' : 'client', id: c.idclient, nom: nom(c.client, `Client #${c.idclient}`) })
     }
   }
-  for (const t of transporteurs) for (const mail of adresses(t.mail)) out.push({ mail, type: 'transporteur', id: t.idtransporteur, nom: nom(t.nom, `Transporteur #${t.idtransporteur}`) })
+  for (const t of [...transporteurs, ...contactsTransporteurs]) for (const mail of adresses(t.mail)) out.push({ mail, type: 'transporteur', id: t.idtransporteur, nom: nom(t.nom, `Transporteur #${t.idtransporteur}`) })
   for (const p of prospects) {
     for (const mail of adresses(p.email)) {
       out.push({ mail, type: 'prospect', id: p.idprospect, nom: nom(p.societe, nom([p.prenom, p.nom].filter(Boolean).join(' '), `Prospect #${p.idprospect}`)) })

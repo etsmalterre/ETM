@@ -3,8 +3,10 @@
 //
 // Laetitia receives Mazet's invoice every month and checked each line by hand:
 // find the shipment, check the weight, recompute the price with the grid.
-//   - The invoice is added by DROPPING ITS PDF. Tricobot reads it at once: the
-//     Expe agent « Factures transport » (lib/agents/factures-transport/, Vincent
+//   - The invoice is added by DROPPING ITS PDF, or arrives on contact@ and the
+//     Triage hands it over (Vincent 2026-12-11, `deposer`, the same sequence).
+//     Tricobot reads it at once: the
+//     Expe agent « Transport » (lib/agents/factures-transport/, Vincent
 //     2026-12-10: OCR + model, any carrier; it replaced the Mazet reader of
 //     2026-12-08). A reading that fails, or the agent off: Tricobot says so,
 //     the lines are typed. Its journal says who read; its remarks are stored
@@ -36,8 +38,11 @@ import { z } from 'zod'
 import { mpsPg } from './mps-pg.js'
 import type { Auteur } from './expe-envoi.js'
 import {
-  COMPETENCE_VERIFICATION, FACTURES_TRANSPORT_SLUG, FACTURES_TRANSPORT_VERSION_INITIALE, lireFactureTransport, noterVerification, rattacherFacture,
+  COMPETENCE_VERIFICATION, FACTURES_TRANSPORT_NOM, FACTURES_TRANSPORT_SLUG, FACTURES_TRANSPORT_VERSION_INITIALE, lireFactureTransport, noterVerification, rattacherFacture,
+  type OrigineLecture,
 } from './agents/factures-transport/agent.js'
+import type { FactureLue } from './agents/factures-transport/lecture.js'
+import type { AgentRun } from './agents/store.js'
 import { tirerCompetence } from './agents/store.js'
 import { calculDeLigne, prixDeLigne, type TarifLu } from './agents/factures-transport/tarif.js'
 import { ajouterJoursOuvres } from './jours-ouvres.js'
@@ -708,50 +713,90 @@ async function journaliser(tx: Sql, idfacture: number, titre: string, details: s
 }
 
 /** Who read an invoice, for its journal ('mazet': the deterministic reader of 2026-12-08 to 2026-12-10). */
-const NOM_LECTEUR: Record<string, string> = { mazet: 'lecteur Mazet', tricobot: 'agent Factures transport' }
+const NOM_LECTEUR: Record<string, string> = { mazet: 'lecteur Mazet', tricobot: `agent ${FACTURES_TRANSPORT_NOM}` }
 
-/** An invoice dropped as a PDF: read at once by Tricobot, saved with its lines. */
+/** An invoice dropped as a PDF by a person (« Ajouter une facture »): read at
+ *  once by Tricobot, saved with its lines, even unread (to type). */
 export async function deposerFacture(
   idtransporteur: number, fichier: { nom: string; type: string; contenu: Buffer }, par: Auteur, sql: Sql = mpsPg(),
 ): Promise<{ id: number; lue: boolean }> {
+  const d = await deposer(idtransporteur, fichier, par, sql)
+  return { id: d.id!, lue: d.lue }
+}
+
+/** What became of one PDF. `id` null = nothing stored (`motif` says why);
+ *  `deja` = an invoice of that number was already there (`id` is it). */
+export interface Depot {
+  id: number | null
+  lue: boolean
+  deja: boolean
+  run: AgentRun | null
+  motif: string | null
+}
+
+/** The one sequence of a dropped PDF, for « Ajouter une facture » and for a
+ *  mail the Triage handed over (agents/factures-transport/recevoir.ts): read
+ *  (`lireFactureTransport`), store, tie the run to the invoice, propose the
+ *  verification. With `origine` (the Triage): nothing is stored when the
+ *  reading found neither a number nor a line (a relance, a relevé, CGV, or a
+ *  reading that failed), and an invoice already there is « déjà là », not an
+ *  error. Refused (RefusFacture) when the file is no PDF. */
+export async function deposer(
+  idtransporteur: number, fichier: { nom: string; type: string; contenu: Buffer }, par: Auteur, sql: Sql = mpsPg(),
+  origine?: OrigineLecture,
+): Promise<Depot> {
   if (!/pdf/i.test(fichier.type) && !/\.pdf$/i.test(fichier.nom)) throw new RefusFacture('pas_un_pdf', 'Déposez la facture en PDF.')
   if (!fichier.contenu.subarray(0, 1024).toString('latin1').includes('%PDF')) throw new RefusFacture('pas_un_pdf', 'Ce fichier n’est pas un PDF lisible.')
   const [tr] = await sql<{ nom: string }[]>`SELECT trim(nom::text) AS nom FROM transporteur WHERE idtransporteur = ${idtransporteur}`
-  const lecture = await lireFactureTransport({ pdf: { nom: fichier.nom, contenu: fichier.contenu }, idtransporteur, transporteur: tr?.nom ?? '', par })
+  const lecture = await lireFactureTransport({ pdf: { nom: fichier.nom, contenu: fichier.contenu }, idtransporteur, transporteur: tr?.nom ?? '', par, origine })
   const lue = lecture.lue
-  const enregistree = await sql.begin(async (t) => {
-    const tx = t as unknown as Sql
-    if (lue?.numero) {
-      const [deja] = await tx<{ id: number }[]>`
-        SELECT id FROM transporteur_facture WHERE idtransporteur = ${idtransporteur} AND numero = ${lue.numero} AND supprime_le IS NULL`
-      if (deja) throw new RefusFacture('deja_deposee', `La facture ${lue.numero} est déjà là.`, Number(deja.id))
+  if (origine && !estUneFacture(lue)) {
+    return { id: null, lue: false, deja: false, run: lecture.run, motif: lecture.lue ? 'Ni numéro ni ligne lus : ce n’est pas une facture, rien n’est créé dans Expe.' : `${lecture.motif.replace(/\. À saisir$/, '')} : rien n’est créé dans Expe.` }
+  }
+  let enregistree: { id: number; lue: boolean }
+  try {
+    enregistree = await sql.begin(async (t) => {
+      const tx = t as unknown as Sql
+      if (lue?.numero) {
+        const [deja] = await tx<{ id: number }[]>`
+          SELECT id FROM transporteur_facture WHERE idtransporteur = ${idtransporteur} AND numero = ${lue.numero} AND supprime_le IS NULL`
+        if (deja) throw new RefusFacture('deja_deposee', `La facture ${lue.numero} est déjà là.`, Number(deja.id))
+      }
+      const [f] = await tx<{ id: number }[]>`
+        INSERT INTO transporteur_facture (idtransporteur, numero, date_facture, echeance, total_transport, gasoil_libelle, gasoil_taux, gasoil_base,
+          gasoil_montant, contributions, total_ht, tva, total_ttc, lecteur, remarques, agent_run, fichier_nom, fichier_type, fichier, cree_par_id, cree_par)
+        VALUES (${idtransporteur}, ${lue?.numero ?? ''}, ${lue?.date_facture ?? null}, ${lue?.echeance ?? null}, ${lue?.total_transport ?? null},
+          ${lue?.gasoil?.libelle ?? ''}, ${lue?.gasoil?.taux ?? null}, ${lue?.gasoil?.base ?? null}, ${lue?.gasoil?.montant ?? null},
+          ${tx.json(lue?.contributions ?? [])}, ${lue?.total_ht ?? null}, ${lue?.tva ?? null}, ${lue?.total_ttc ?? null}, ${lue?.lecteur ?? ''},
+          ${tx.json(lue?.remarques ?? [])}, ${lue ? lecture.run.id : ''}, ${fichier.nom}, ${fichier.type || 'application/pdf'}, ${fichier.contenu}, ${par.id}, ${par.nom})
+        RETURNING id`
+      const id = Number(f.id)
+      for (const [i, l] of (lue?.lignes ?? []).entries()) {
+        await tx`INSERT INTO transporteur_facture_ligne (idfacture, ordre, recepisse, jour, destinataire, departement, localite, poids_reel, poids_taxe, montant_ht, tarif_lu)
+                 VALUES (${id}, ${i}, ${l.recepisse}, ${l.jour}, ${l.destinataire}, ${l.departement}, ${l.localite}, ${l.poids_reel}, ${l.poids_taxe}, ${l.montant_ht},
+                         ${l.tarif ? tx.json(l.tarif as unknown as Parameters<typeof tx.json>[0]) : null})`
+      }
+      await journaliser(tx, id, `Déposée (${fichier.nom})`, [], par)
+      await journaliser(tx, id,
+        lecture.lue ? `Lue par Tricobot (${NOM_LECTEUR[lecture.lue.lecteur]}, v${lecture.run.version})` : lecture.motif,
+        lecture.lue ? [`${lecture.lue.lignes.length} ligne${lecture.lue.lignes.length > 1 ? 's' : ''}`, ...lecture.lue.remarques] : [],
+        { id: 0, nom: 'Tricobot' })
+      return { id, lue: lue !== null }
+    }) as { id: number; lue: boolean }
+  } catch (err) {
+    if (origine && err instanceof RefusFacture && err.code === 'deja_deposee' && err.idfacture) {
+      return { id: err.idfacture, lue: false, deja: true, run: lecture.run, motif: err.message }
     }
-    const [f] = await tx<{ id: number }[]>`
-      INSERT INTO transporteur_facture (idtransporteur, numero, date_facture, echeance, total_transport, gasoil_libelle, gasoil_taux, gasoil_base,
-        gasoil_montant, contributions, total_ht, tva, total_ttc, lecteur, remarques, agent_run, fichier_nom, fichier_type, fichier, cree_par_id, cree_par)
-      VALUES (${idtransporteur}, ${lue?.numero ?? ''}, ${lue?.date_facture ?? null}, ${lue?.echeance ?? null}, ${lue?.total_transport ?? null},
-        ${lue?.gasoil?.libelle ?? ''}, ${lue?.gasoil?.taux ?? null}, ${lue?.gasoil?.base ?? null}, ${lue?.gasoil?.montant ?? null},
-        ${tx.json(lue?.contributions ?? [])}, ${lue?.total_ht ?? null}, ${lue?.tva ?? null}, ${lue?.total_ttc ?? null}, ${lue?.lecteur ?? ''},
-        ${tx.json(lue?.remarques ?? [])}, ${lue ? lecture.run.id : ''}, ${fichier.nom}, ${fichier.type || 'application/pdf'}, ${fichier.contenu}, ${par.id}, ${par.nom})
-      RETURNING id`
-    const id = Number(f.id)
-    for (const [i, l] of (lue?.lignes ?? []).entries()) {
-      await tx`INSERT INTO transporteur_facture_ligne (idfacture, ordre, recepisse, jour, destinataire, departement, localite, poids_reel, poids_taxe, montant_ht, tarif_lu)
-               VALUES (${id}, ${i}, ${l.recepisse}, ${l.jour}, ${l.destinataire}, ${l.departement}, ${l.localite}, ${l.poids_reel}, ${l.poids_taxe}, ${l.montant_ht},
-                       ${l.tarif ? tx.json(l.tarif as unknown as Parameters<typeof tx.json>[0]) : null})`
-    }
-    await journaliser(tx, id, `Déposée (${fichier.nom})`, [], par)
-    await journaliser(tx, id,
-      lecture.lue ? `Lue par Tricobot (${NOM_LECTEUR[lecture.lue.lecteur]}, v${lecture.run.version})` : lecture.motif,
-      lecture.lue ? [`${lecture.lue.lignes.length} ligne${lecture.lue.lignes.length > 1 ? 's' : ''}`, ...lecture.lue.remarques] : [],
-      { id: 0, nom: 'Tricobot' })
-    return { id, lue: lue !== null }
-  }) as { id: number; lue: boolean }
+    throw err
+  }
   if (lecture.run) await rattacherFacture(lecture.run.id, enregistree.id)
   if (lue) await journaliserTarif(enregistree.id, lecture.run.resultat as { tarifs?: { libelle: string }[]; tarif_motif?: string }, sql)
   if (lue) await proposerVerification(enregistree.id, sql)
-  return enregistree
+  return { ...enregistree, deja: false, run: lecture.run, motif: null }
 }
+
+/** A reading worth an invoice in Expe: a number or at least one line. */
+export const estUneFacture = (lue: FactureLue | null): boolean => !!lue && (!!lue.numero || lue.lignes.length > 0)
 
 /** What Tricobot read in the tariff (v2), in the invoice's journal. Never
  *  blocks the invoice. */
@@ -1155,7 +1200,7 @@ export async function proposerVerification(idfacture: number, sql: Sql = mpsPg()
   }
 }
 
-/** The draw of the skill « Vérification » (store.ts): never alone outside autonomie. */
+/** The draw of the skill « Facturation » (key verification) (store.ts): never alone outside autonomie. */
 async function tirerVerification(): Promise<boolean> {
   try {
     return await tirerCompetence(FACTURES_TRANSPORT_SLUG, FACTURES_TRANSPORT_VERSION_INITIALE, COMPETENCE_VERIFICATION, 'supervise')

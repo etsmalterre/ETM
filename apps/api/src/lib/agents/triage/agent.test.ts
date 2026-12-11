@@ -39,7 +39,10 @@ vi.mock('../../mistral.js', () => ({ chatJson: async () => ({ data: reponse, raw
 
 vi.mock('./annuaire.js', async (orig) => ({
   ...(await orig<typeof import('./annuaire.js')>()),
-  annuaire: async () => [{ mail: 'mct.celine@mateltextiles.fr', type: 'sous_traitant', id: 9, nom: 'MATEL COULEURS TEXTILES' }],
+  annuaire: async () => [
+    { mail: 'mct.celine@mateltextiles.fr', type: 'sous_traitant', id: 9, nom: 'MATEL COULEURS TEXTILES' },
+    { mail: 'facturation@mazet.fr', type: 'transporteur', id: 12, nom: 'MAZET' },
+  ],
 }))
 
 const recusBl: string[] = []
@@ -66,6 +69,17 @@ vi.mock('../factures-sst/agent.js', () => ({
   },
 }))
 
+const recusTransport: Array<{ id: string; expediteur: unknown; lancePar: unknown }> = []
+vi.mock('../factures-transport/recevoir.js', async (orig) => ({
+  ...(await orig<typeof import('../factures-transport/recevoir.js')>()),
+  recevoirFactureTransport: async (m: MessageComplet, ctx: { source: string; lancePar: unknown; expediteur: { nom: string } | null }) => {
+    recusTransport.push({ id: m.id, expediteur: ctx.expediteur, lancePar: ctx.lancePar })
+    const r = { id: `tr-${m.id}`, slug: 'factures-transport', message: { id: m.id }, statut: 'ecrit', resume: 'MAZET · Facture 61118041', source: ctx.source, resultat: { transporteur: ctx.expediteur?.nom } } as unknown as AgentRun
+    runs.set('factures-transport', [...(runs.get('factures-transport') ?? []), r])
+    return [r]
+  },
+}))
+
 const { aTrier, correctionTransmet, corrigerTriage, resultatTriage, sonderBoite, trierMessage, CorrectionInvalide, CORRECTION_TRANSMET_JOURS } = await import('./agent.js')
 
 const version = { version: 1, model: 'mistral-small-latest', prompt: 'p', note: '', createdBy: null, createdAt: '' }
@@ -77,7 +91,7 @@ const mail = (id: string, extra: Partial<MessageComplet> = {}): MessageComplet =
 })
 
 beforeEach(() => {
-  runs.clear(); etats.clear(); labels.length = 0; recusBl.length = 0; recusFactures.length = 0
+  runs.clear(); etats.clear(); labels.length = 0; recusBl.length = 0; recusFactures.length = 0; recusTransport.length = 0
   fil = [mail('m1')]
   reponse = { raison: 'BL de MATEL.', categories: ['bl_ennoblisseur'] }
 })
@@ -145,6 +159,38 @@ describe('trierMessage', () => {
     expect(recusFactures).toEqual(['m1'])
     expect(labels.map((l) => l.nom)).toEqual(['ETM/BL ennoblisseur/MATEL', 'ETM/Facture sous-traitant/MATEL'])
     expect(r.resume).toBe('BL ennoblisseur (MATEL) + Facture sous-traitant (MATEL) — BL métrages 109235')
+  })
+
+  describe('a carrier’s invoice (Expe’s agent Transport, 2026-12-11)', () => {
+    const facture = { de: 'Compta <facturation@mazet.fr>', sujet: 'Facture 61118041', piecesJointes: [{ nom: 'F61118041.pdf', mimeType: 'application/pdf', attachmentId: 'a1', taille: 1000 }] }
+    beforeEach(() => { reponse = { raison: 'Facture Mazet.', categories: ['facture_transport'] } })
+
+    it('from a carrier of the annuaire: handed over with the carrier, sub-category = the carrier', async () => {
+      etats.set('factures-transport', { mode: 'actif', options: {} })
+      fil = [mail('m1', facture)]
+      const r = await trierMessage('m1', 't1', { mode: 'actif', version, source: 'gmail', lancePar: null })
+      const res = resultatTriage(r)
+      expect(recusTransport).toEqual([{ id: 'm1', expediteur: { type: 'transporteur', id: 12, nom: 'MAZET', par: 'adresse' }, lancePar: null }])
+      expect(res.transmissions).toMatchObject([{ categorie: 'facture_transport', agent: 'factures-transport', nom: 'Transport', statut: 'transmis', runs: [{ id: 'tr-m1' }] }])
+      expect(res.sousCategories.facture_transport).toBe('MAZET')
+      expect(labels).toEqual([{ op: 'add', nom: 'ETM/Facture transport' }])
+    })
+
+    it('from anyone else: not handed over, « transporteur inconnu »', async () => {
+      etats.set('factures-transport', { mode: 'actif', options: {} })
+      fil = [mail('m1', { ...facture, de: 'Inconnu <compta@transports-x.fr>' })]
+      const r = await trierMessage('m1', 't1', { mode: 'actif', version, source: 'gmail', lancePar: null })
+      expect(recusTransport).toEqual([])
+      expect(resultatTriage(r).transmissions[0]).toMatchObject({ agent: 'factures-transport', statut: 'non_transmis' })
+      expect(resultatTriage(r).transmissions[0].raison).toMatch(/^transporteur inconnu/)
+    })
+
+    it('the agent off: not handed over, « à l’arrêt »', async () => {
+      fil = [mail('m1', facture)]
+      const r = await trierMessage('m1', 't1', { mode: 'actif', version, source: 'gmail', lancePar: null })
+      expect(recusTransport).toEqual([])
+      expect(resultatTriage(r).transmissions[0]).toMatchObject({ statut: 'non_transmis', raison: 'Transport est à l’arrêt' })
+    })
   })
 
   it('a simulation stores nothing and refuses actif', async () => {

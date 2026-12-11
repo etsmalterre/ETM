@@ -1,4 +1,4 @@
-// Agent « Factures transport » (Expe, Vincent 2026-12-10): the pure half of the
+// Agent « Transport » (Expe, slug factures-transport, Vincent 2026-12-10): the pure half of the
 // reading. The prompt and strict JSON schema the model fills from the OCR text
 // of a carrier's invoice, whatever the carrier, and the normalisation of what
 // it returns into the shape Expe stores (lib/expe-factures.ts). No I/O here

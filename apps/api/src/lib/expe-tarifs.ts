@@ -5,7 +5,7 @@
 // messagerie, Geodis), by rack, pallet or floor metre (Lachal, Le Roy, Cognard
 // pallets), or by quote (Dachser, Schenker). Typing each grid as Mazet's was
 // is « overkill »: the file is dropped with a wording and a period, and the
-// agent « Factures transport » reads in it the price of each invoice line
+// agent « Transport » reads in it the price of each invoice line
 // (lib/agents/factures-transport/tarif.ts). The Mazet 2026 grid typed
 // (0106 / 0107) was dropped the same day (migration 0121).
 //

@@ -483,13 +483,31 @@ runs, libellés Gmail, notification `notif_agent_bl`) ; seul le nom change.
 - Les sections 3 et 4 de la réponse (avancement : « cde 9094 métrages cet
   aprème ») ne sont pas des délais de ligne : non lues pour l'instant.
 
-## 9. Factures transport (Expe), deuxième agent sur ce modèle
+## 9. Transport (Expe), deuxième agent sur ce modèle
 
-Décidé avec Vincent le 2026-12-11. L'agent « Factures transport » (`app: 'expe'`) lit
-la facture d'un transporteur déposée dans Expe ; sa compétence **Vérification**
-(`COMPETENCE_VERIFICATION`, modes `off` / `supervise` / `autonomie`) rapproche chaque
-ligne de son transport et la vérifie au tarif (`proposerVerification`,
-`lib/expe-factures.ts`).
+Décidé avec Vincent le 2026-12-11. L'agent « Transport » (`app: 'expe'`, slug
+`factures-transport` gardé, « Factures transport » jusqu'au 2026-12-11) lit la facture
+d'un transporteur ; sa compétence **Facturation** (clé `verification` gardée,
+`COMPETENCE_VERIFICATION`, modes `off` / `supervise` / `autonomie` ; « Vérification »
+jusqu'au 2026-12-11 : c'est la facturation transport en général, les tarifs y
+viendront) rapproche chaque ligne de son transport et la vérifie au tarif
+(`proposerVerification`, `lib/expe-factures.ts`).
+
+- **Deux entrées, une séquence** (Vincent, 2026-12-11) : « Ajouter une facture » dans
+  Expe › Transporteurs › Factures, et le **Triage** pour un mail de contact@ classé
+  « Facture transport » (`factures-transport/recevoir.ts`, une entrée de
+  `DESTINATAIRES` dans `triage/transmission.ts`). Le Triage reste le seul lecteur de
+  contact@ ; la boîte de Laetitia n'est jamais lue (les transporteurs écrivent à
+  contact@). Les deux passent par `deposer` de `lib/expe-factures.ts` (lire, enregistrer,
+  rattacher le run, proposer la vérification).
+- Le transporteur est celui que l'annuaire reconnaît dans l'expéditeur (`transporteur.mail`
+  ou un contact Expe du transporteur, `transporteur_contact`) ; sinon pas de transmission,
+  « transporteur inconnu » (`Destinataire.refus`). Le run porte `source: 'triage'` et le mail.
+- Par le Triage seulement : un PDF où la lecture ne trouve ni numéro ni ligne (relance,
+  relevé, CGV, lecture impossible) ne crée rien dans Expe (run « ignoré », ou « erreur »
+  si la lecture a échoué) ; une facture déjà là (déposée à la main) est « déjà là »,
+  run « ignoré » ; un mail sans PDF laisse un run « ignoré ». L'agent à l'arrêt : le
+  Triage ne transmet rien (« Transport est à l'arrêt »), le mail reste dans contact@.
 
 - **Un point par facture** (pas par ligne : d'autres transporteurs arrivent, le
   volume viendra). Écrit sur la facture elle-même (migration
@@ -521,7 +539,7 @@ ligne de son transport et la vérifie au tarif (`proposerVerification`,
   « Je ne l'aurais pas fait seul » et ses doutes (`DouteTricobot`). À la décision,
   « Ai-je bien fait de te demander ? » (`QuestionDiscernement`, le pourquoi
   obligatoire sur non). Les deux vivent dans `TricobotParDessus.tsx`, pour le BL
-  comme pour les factures transport.
+  comme pour les factures transport (agent Transport).
 - Une compétence qui ne nomme pas la sienne sur ses runs prend la première de son
   agent (`competenceDuRun(r, defaut)`) ; les points par run (`pointsDuRun`) sont
   optionnels (le BL les a, les factures non).
