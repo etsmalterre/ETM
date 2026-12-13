@@ -29,6 +29,7 @@ import { listerMessages, lireMessage, lirePieceJointe, assurerLibelle, ajouterLi
 import { enregistrerPointBl, propositionDuBl, receptionnerProposition, seulPossible } from './flux-ennoblisseur/reception-bl.js'
 import { TRICOBOT } from './flux-ennoblisseur/saisies.js'
 import { relaisTriage, triesParTriage } from './triage/relais.js'
+import { LIBELLE_RACINE } from './triage/categories.js'
 import {
   BL_PROMPT_V1,
   BL_PROMPT_V6,
@@ -131,8 +132,8 @@ export const messageCommentaire = (ennoblisseur: string, commentaire: string) =>
 /** The mailbox n8n polled. Every dyer mails its BLs there (Bontemps asked to
  *  on 2026-09-28 — they used to write to Pierre-Emmanuel only). */
 export const BL_ENNOBLISSEUR_BOITE = process.env.AGENT_BL_BOITE?.trim() || 'contact@etsmalterre.com'
-const LIBELLE_TRAITE = 'ETM/BL traité'
-const LIBELLE_A_VERIFIER = 'ETM/BL à vérifier'
+const LIBELLE_TRAITE = `${LIBELLE_RACINE}/BL traité`
+const LIBELLE_A_VERIFIER = `${LIBELLE_RACINE}/BL à vérifier`
 
 // ── One PDF batch → runs ─────────────────────────────────
 

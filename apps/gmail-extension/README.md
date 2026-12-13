@@ -8,7 +8,7 @@ Vector de MFProd (`MFPROD/apps/gmail-extension`), dont elle reprend la structure
   agent le mail a été transmis et ce qu'il en a fait. Une pastille de catégorie se clique pour
   corriger (bonnes catégories + pourquoi) : même route qu'Agents IA › Exécutions
   (`PUT /agents-ia/triage/runs/:id/categories`, droit « Corriger le Triage » `corriger_triage` — Isabelle pour l’instant — ou `edit_agents_ia`). En mode actif, la
-  correction remplace les libellés ETM/… et transmet le mail au nouvel agent.
+  correction remplace les libellés Tricobot/… et transmet le mail au nouvel agent.
 - **BL ennoblisseur** : pièces lues (poids, Ml, observations), contrôles, lien vers la commande.
   « Marquer vérifié… » et « Tricobot s'est trompé ? » (pilote, `edit_agents_ia`). Le score
   habituel du BL reste donné à la réception des rouleaux.

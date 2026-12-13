@@ -24,7 +24,7 @@ export interface Categorie {
   description: string
   /** The agent this category's mails are handed to (slug), if any. */
   cible?: string
-  /** Gmail label nested by sub-category (« ETM/BL ennoblisseur/MATEL »). */
+  /** Gmail label nested by sub-category (« Tricobot/BL ennoblisseur/MATEL »). */
   detailGmail?: boolean
 }
 
@@ -68,9 +68,25 @@ export function normaliserCategories(cles: readonly unknown[]): string[] {
   return out.length ? out : ['autre']
 }
 
-/** Under one ETM/ folder in Gmail: never a bare name that clashes with a
- *  system label (MFProd's « Spam » broke every tick for 17 h). */
-export const LIBELLE_RACINE = 'ETM'
+/** Under one Tricobot/ folder in Gmail: never a bare name that clashes with a
+ *  system label (MFProd's « Spam » broke every tick for 17 h). The labels are
+ *  Tricobot's, not the ERP's (Vincent 2026-12-13): « ETM/ » until then. */
+export const LIBELLE_RACINE = 'Tricobot'
+
+/** The root the agents' labels had until 2026-12-13. Runs stored before the
+ *  rename keep these names (`resultat.libelles`); the mailboxes are moved by
+ *  scripts/renommer-libelles-tricobot.ts. */
+export const ANCIENNE_RACINE = 'ETM'
+
+/** A label name as it stands today: « ETM » / « ETM/… » becomes « Tricobot » /
+ *  « Tricobot/… », anything else is returned unchanged. Every name read back
+ *  from a stored run goes through it before Gmail is asked for it (assurerLibelle
+ *  would CREATE a missing « ETM/X »). Pure. */
+export function libelleActuel(nom: string): string {
+  if (nom === ANCIENNE_RACINE) return LIBELLE_RACINE
+  if (nom.startsWith(`${ANCIENNE_RACINE}/`)) return `${LIBELLE_RACINE}${nom.slice(ANCIENNE_RACINE.length)}`
+  return nom
+}
 
 /** The Gmail label of a category on one mail. A « / » in a company name would
  *  nest one level deeper: replaced. */

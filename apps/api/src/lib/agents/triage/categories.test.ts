@@ -8,14 +8,14 @@ describe('categories', () => {
     expect(normaliserCategories([])).toEqual(['autre'])
     expect(normaliserCategories([42, null])).toEqual(['autre'])
   })
-  it('Gmail labels under ETM/, nested by dyer for BL and invoices only', () => {
-    expect(libelleGmail(categorie('transport')!, 'DSV')).toBe('ETM/Transport')
-    expect(libelleGmail(categorie('bl_ennoblisseur')!, 'MATEL')).toBe('ETM/BL ennoblisseur/MATEL')
-    expect(libelleGmail(categorie('facture_sous_traitant')!, null)).toBe('ETM/Facture sous-traitant/Inconnu')
-    expect(libelleGmail(categorie('bl_ennoblisseur')!, 'A/B')).toBe('ETM/BL ennoblisseur/A-B')
+  it('Gmail labels under Tricobot/, nested by dyer for BL and invoices only', () => {
+    expect(libelleGmail(categorie('transport')!, 'DSV')).toBe('Tricobot/Transport')
+    expect(libelleGmail(categorie('bl_ennoblisseur')!, 'MATEL')).toBe('Tricobot/BL ennoblisseur/MATEL')
+    expect(libelleGmail(categorie('facture_sous_traitant')!, null)).toBe('Tricobot/Facture sous-traitant/Inconnu')
+    expect(libelleGmail(categorie('bl_ennoblisseur')!, 'A/B')).toBe('Tricobot/BL ennoblisseur/A-B')
   })
   it('never a bare system label name (MFProd « Spam » outage)', () => {
-    for (const c of CATEGORIES) expect(libelleGmail(c, 'X').startsWith('ETM/')).toBe(true)
+    for (const c of CATEGORIES) expect(libelleGmail(c, 'X').startsWith('Tricobot/')).toBe(true)
     expect(CATEGORIES.some((c) => /^(spam|inbox|trash|sent|draft|important|starred)$/i.test(c.libelle))).toBe(false)
   })
   it('the prompt defines every category and the schema enumerates them all', () => {

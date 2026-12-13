@@ -1,7 +1,7 @@
 // Agent « Triage » — the top agent of contact@etsmalterre.com (decision
 // Vincent 2026-10-05, inspired by MFProd's email-classifier). Every mail the
 // mailbox receives is given one or more categories (categories.ts) by
-// Mistral, labelled in Gmail under ETM/, and handed to the agent behind its
+// Mistral, labelled in Gmail under Tricobot/, and handed to the agent behind its
 // category (transmission.ts: BL Ennoblisseur, Factures Ennoblisseur).
 //
 // Pipeline per mail: the whole thread (lireFil — the two messages before give
@@ -54,7 +54,7 @@ import {
 } from '../store.js'
 import { noteCourteDe } from '../notes-courtes.js'
 import { TRIAGE_BOITE, TRIAGE_CONTACT, TRIAGE_SLUG, triageDe, type BoiteTriage } from './constantes.js'
-import { categorie, libelleGmail, normaliserCategories, type Categorie } from './categories.js'
+import { categorie, libelleActuel, libelleGmail, normaliserCategories, type Categorie } from './categories.js'
 import { adresseDe, annuaire, identifier, type Organisation } from './annuaire.js'
 import { entreeTriage, remplacer, TRIAGE_PROMPT_V1, TRIAGE_PROMPT_V3, TRIAGE_SCHEMA, type ReponseTriage } from './prompt.js'
 import { DESTINATAIRES, sousCategorie, transmettre, type Destinataire, type Transmission } from './transmission.js'
@@ -138,10 +138,13 @@ export function resumeTriage(res: Pick<ResultatTriage, 'categories' | 'sousCateg
 
 // ── Gmail labels ─────────────────────────────────────────
 
-/** Set the mail's ETM/ labels to `voulus`: add the missing ones, remove those
- *  of the previous triage that no longer stand. Best effort: returns the
- *  labels now on the mail and the error, if any. */
-async function poserLibelles(t: BoiteTriage, messageId: string, voulus: readonly string[], avant: readonly string[]): Promise<{ libelles: string[]; erreur: string | null }> {
+/** Set the mail's Tricobot/ labels to `voulus`: add the missing ones, remove
+ *  those of the previous triage that no longer stand. `avant` may come from a
+ *  run stored before the rename (« ETM/… »): read as today's name, never
+ *  looked up as is (that would create an empty « ETM/X »). Best effort:
+ *  returns the labels now on the mail and the error, if any. */
+async function poserLibelles(t: BoiteTriage, messageId: string, voulus: readonly string[], avantStocke: readonly string[]): Promise<{ libelles: string[]; erreur: string | null }> {
+  const avant = [...new Set(avantStocke.map(libelleActuel))]
   try {
     for (const nom of avant.filter((x) => !voulus.includes(x))) await retirerLibelle(t.boite, messageId, await assurerLibelle(t.boite, nom))
     for (const nom of voulus.filter((x) => !avant.includes(x))) await ajouterLibelle(t.boite, messageId, await assurerLibelle(t.boite, nom))

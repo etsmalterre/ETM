@@ -216,7 +216,7 @@ export async function lirePieceJointe(mailbox: string, messageId: string, attach
 
 const libelles = new Map<string, string>()
 
-/** Id of a user label, created on first use. A nested name (« ETM/Transport »)
+/** Id of a user label, created on first use. A nested name (« Tricobot/Transport »)
  *  creates its parents first, so Gmail shows it under them. */
 export async function assurerLibelle(mailbox: string, nom: string): Promise<string> {
   const k = `${mailbox}|${nom}`
@@ -244,4 +244,40 @@ export async function ajouterLibelle(mailbox: string, messageId: string, labelId
 
 export async function retirerLibelle(mailbox: string, messageId: string, labelId: string): Promise<void> {
   await client(mailbox).users.messages.modify({ userId: 'me', id: messageId, requestBody: { removeLabelIds: [labelId] } })
+}
+
+// ── Label administration (scripts/renommer-libelles-tricobot.ts) ──
+
+/** The mailbox's user labels (system ones left out). */
+export async function listerLibellesUtilisateur(mailbox: string): Promise<Array<{ id: string; nom: string }>> {
+  const r = await client(mailbox).users.labels.list({ userId: 'me' })
+  return (r.data.labels ?? []).filter((l) => l.type === 'user' && l.id && l.name).map((l) => ({ id: l.id!, nom: l.name! }))
+}
+
+/** Renames a label in place: same id, every mail keeps it. */
+export async function renommerLibelle(mailbox: string, id: string, nom: string): Promise<void> {
+  await client(mailbox).users.labels.patch({ userId: 'me', id, requestBody: { name: nom } })
+  for (const [k, v] of libelles) if (v === id) libelles.delete(k)
+}
+
+/** Moves every message (spam and trash included) from one label to another;
+ *  returns how many. Batches of 1000, batchModify's limit. */
+export async function deplacerMessagesLibelle(mailbox: string, deId: string, versId: string): Promise<number> {
+  const g = client(mailbox)
+  const ids: string[] = []
+  let pageToken: string | undefined
+  do {
+    const r = await g.users.messages.list({ userId: 'me', labelIds: [deId], includeSpamTrash: true, maxResults: 500, pageToken })
+    for (const m of r.data.messages ?? []) if (m.id) ids.push(m.id)
+    pageToken = r.data.nextPageToken ?? undefined
+  } while (pageToken)
+  for (let i = 0; i < ids.length; i += 1000) {
+    await g.users.messages.batchModify({ userId: 'me', requestBody: { ids: ids.slice(i, i + 1000), addLabelIds: [versId], removeLabelIds: [deId] } })
+  }
+  return ids.length
+}
+
+export async function supprimerLibelle(mailbox: string, id: string): Promise<void> {
+  await client(mailbox).users.labels.delete({ userId: 'me', id })
+  for (const [k, v] of libelles) if (v === id) libelles.delete(k)
 }

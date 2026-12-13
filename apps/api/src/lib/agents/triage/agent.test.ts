@@ -137,7 +137,7 @@ describe('trierMessage', () => {
     const res = resultatTriage(r)
     expect(recusBl).toEqual(['m1'])
     expect(res.transmissions).toMatchObject([{ agent: 'bl-ennoblisseur', statut: 'transmis', runs: [{ id: 'bl-m1', statut: 'simule' }] }])
-    expect(labels).toEqual([{ op: 'add', nom: 'ETM/BL ennoblisseur/MATEL' }])
+    expect(labels).toEqual([{ op: 'add', nom: 'Tricobot/BL ennoblisseur/MATEL' }])
     expect(runs.get('bl-ennoblisseur')![0].source).toBe('triage')
   })
 
@@ -168,7 +168,7 @@ describe('trierMessage', () => {
     const r = await trierMessage('m1', 't1', { mode: 'actif', version, source: 'gmail', lancePar: null })
     expect(recusBl).toEqual(['m1'])
     expect(recusFactures).toEqual(['m1'])
-    expect(labels.map((l) => l.nom)).toEqual(['ETM/BL ennoblisseur/MATEL', 'ETM/Facture sous-traitant/MATEL'])
+    expect(labels.map((l) => l.nom)).toEqual(['Tricobot/BL ennoblisseur/MATEL', 'Tricobot/Facture sous-traitant/MATEL'])
     expect(r.resume).toBe('BL ennoblisseur (MATEL) + Facture sous-traitant (MATEL) — BL métrages 109235')
   })
 
@@ -184,7 +184,7 @@ describe('trierMessage', () => {
       expect(recusTransport).toEqual([{ id: 'm1', expediteur: { type: 'transporteur', id: 12, nom: 'MAZET', par: 'adresse' }, lancePar: null }])
       expect(res.transmissions).toMatchObject([{ categorie: 'facture_transport', agent: 'factures-transport', nom: 'Transport', statut: 'transmis', runs: [{ id: 'tr-m1' }] }])
       expect(res.sousCategories.facture_transport).toBe('MAZET')
-      expect(labels).toEqual([{ op: 'add', nom: 'ETM/Facture transport' }])
+      expect(labels).toEqual([{ op: 'add', nom: 'Tricobot/Facture transport' }])
     })
 
     it('from anyone else: not handed over, « transporteur inconnu »', async () => {
@@ -237,16 +237,26 @@ describe('corrigerTriage', () => {
     etats.set('factures-ennoblisseur', { mode: 'actif', options: {} })
     reponse = { raison: 'Point du jour.', categories: ['sous_traitant'] }
     const r = await trierMessage('m1', 't1', { mode: 'actif', version, source: 'gmail', lancePar: null })
-    expect(labels).toEqual([{ op: 'add', nom: 'ETM/Échange sous-traitant' }])
+    expect(labels).toEqual([{ op: 'add', nom: 'Tricobot/Échange sous-traitant' }])
     labels.length = 0
     const c = await corrigerTriage(r.id, ['facture_sous_traitant'], 'La facture FA2974 est jointe.', par)
     expect(recusFactures).toEqual(['m1'])
-    expect(labels).toEqual([{ op: 'remove', nom: 'ETM/Échange sous-traitant' }, { op: 'add', nom: 'ETM/Facture sous-traitant/MATEL' }])
+    expect(labels).toEqual([{ op: 'remove', nom: 'Tricobot/Échange sous-traitant' }, { op: 'add', nom: 'Tricobot/Facture sous-traitant/MATEL' }])
     const res = resultatTriage(c!.run)
     expect(res.categories).toEqual(['facture_sous_traitant'])
     expect(res.categoriesAgent).toEqual(['sous_traitant'])
     expect(res.corrections).toHaveLength(1)
     expect(c!.run.evaluation).toMatchObject({ note: 'echec', commentaire: 'La facture FA2974 est jointe.' })
+  })
+
+  it('a run stored before the rename (« ETM/… ») is corrected under Tricobot/, never an « ETM/X » looked up', async () => {
+    reponse = { raison: 'Point du jour.', categories: ['sous_traitant'] }
+    const r = await trierMessage('m1', 't1', { mode: 'actif', version, source: 'gmail', lancePar: null })
+    resultatTriage(r).libelles = ['ETM/Échange sous-traitant']
+    labels.length = 0
+    const c = await corrigerTriage(r.id, ['autre'], 'Rien à voir.', par)
+    expect(labels).toEqual([{ op: 'remove', nom: 'Tricobot/Échange sous-traitant' }, { op: 'add', nom: 'Tricobot/Autre' }])
+    expect(resultatTriage(c!.run).libelles).toEqual(['Tricobot/Autre'])
   })
 
   it('removing a category an agent already handled lists it (never undone)', async () => {
@@ -282,7 +292,7 @@ describe('corrigerTriage', () => {
     expect(c!.run.evaluation).toMatchObject({ note: 'echec', commentaire: 'La facture FA2974 est jointe.' })
     // The label moves; its sub-category is the sender's company (no agent read the PDF).
     expect(labels.map((l) => l.op)).toEqual(['remove', 'add'])
-    expect(labels[1].nom.startsWith('ETM/Facture sous-traitant')).toBe(true)
+    expect(labels[1].nom.startsWith('Tricobot/Facture sous-traitant')).toBe(true)
     // What did not happen is said on the run, never retried.
     // (The first one is the triage's own: the BL agent, behind « Échange sous-traitant », was off.)
     expect(res.transmissions).toHaveLength(2)
@@ -317,7 +327,7 @@ describe('corrigerTriage', () => {
     expect(res.corrections).toHaveLength(1)
     expect(res.corrections[0]).toMatchObject({ avant: ['sous_traitant'], apres: ['facture_sous_traitant'], commentaire: 'La facture FA2974 est jointe.' })
     expect(labels.map((l) => l.op)).toEqual(['remove', 'add'])
-    expect(labels[1].nom).toBe('ETM/Facture sous-traitant/MATEL')
+    expect(labels[1].nom).toBe('Tricobot/Facture sous-traitant/MATEL')
     expect(recusFactures).toEqual(['m1'])
     expect(c!.run.evaluation).toMatchObject({ note: 'echec', commentaire: 'La facture FA2974 est jointe.' })
   })
@@ -379,7 +389,7 @@ describe('Triage of isabelle@ (labels only)', () => {
     expect(res.transmissions).toEqual([])
     expect(recusBl).toEqual([])
     expect(res.sousCategories.bl_ennoblisseur).toBe('MATEL')
-    expect(labels).toEqual([{ op: 'add', nom: 'ETM/BL ennoblisseur/MATEL' }])
+    expect(labels).toEqual([{ op: 'add', nom: 'Tricobot/BL ennoblisseur/MATEL' }])
     expect([...boites]).toEqual(['isabelle@etsmalterre.com'])
     expect(runs.get('triage')).toBeUndefined()
   })
@@ -412,7 +422,7 @@ describe('Triage of isabelle@ (labels only)', () => {
     expect(c!.run.slug).toBe(TRIAGE_ISABELLE_SLUG)
     expect(resultatTriage(c!.run).transmissions).toEqual([])
     expect(recusFactures).toEqual([])
-    expect(labels).toEqual([{ op: 'remove', nom: 'ETM/Autre' }, { op: 'add', nom: 'ETM/Facture sous-traitant/MATEL' }])
+    expect(labels).toEqual([{ op: 'remove', nom: 'Tricobot/Autre' }, { op: 'add', nom: 'Tricobot/Facture sous-traitant/MATEL' }])
     expect(c!.run.evaluation?.note).toBe('echec')
     // contact@'s Triage does not know that run.
     expect(await corrigerTriage(r.id, ['qualite'], 'x', par)).toBeNull()
