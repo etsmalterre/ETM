@@ -27,6 +27,7 @@ import { buildFicheTechniquePdfData, renderFicheTechniquePdfBuffer } from './ref
 import { insertProspect, type ProspectFields } from './prospects.js'
 import { enregistrerActivite, EspaceIndisponible, listeAcces } from '../lib/espace-client-acces.js'
 import { ficheClient } from '../lib/espace-fiche.js'
+import { changerNotifications, notificationsContact, RefusNotifications } from '../lib/espace-notifications.js'
 import { bonLivraisonPdfCommande, commandeClient, confirmationCommandePdf, facturePdfCommande, listeCommandesClient } from '../lib/espace-commandes.js'
 import { enregistrerActivitePartenaires, listeAccesPartenaires, partenairesVisibles } from '../lib/espace-partenaire-acces.js'
 import { bonDeCommandePartenaire, commandePartenaire, documentPartenaire, listeCommandesPartenaire, lotPartenaire, lotsPartenaire } from '../lib/espace-partenaire-commandes.js'
@@ -372,6 +373,40 @@ webserviceSiteRouter.get('/espace/clients/:id/fiche', handle(async (req, res) =>
   const fiche = await ficheClient(id)
   if (!fiche) { fault(res, 404, 'Client introuvable'); return }
   res.json(fiche)
+}))
+
+// What the signed-in person chooses to receive by e-mail (lib/espace-notifications.ts): the ticks ETM already reads
+// to pick a mail's recipients. Only a contact of that client with an active access; `par` names the person.
+const notificationsSchema = z.object({
+  notifications: z.object({ commandes: z.boolean(), expeditions: z.boolean(), factures: z.boolean() }).partial().strict(),
+  par: z.string().trim().min(1).max(200),
+})
+
+function notifications(fn: (req: Request, res: Response) => Promise<void>) {
+  return handle(async (req, res) => {
+    try {
+      await fn(req, res)
+    } catch (err) {
+      if (err instanceof RefusNotifications) { fault(res, err.status, err.message); return }
+      if (err instanceof EspaceIndisponible) { fault(res, 503, 'Accès espace client non configuré'); return }
+      throw err
+    }
+  })
+}
+
+webserviceSiteRouter.get('/espace/clients/:id/contacts/:idContact/notifications', notifications(async (req, res) => {
+  const id = idParam(req.params.id)
+  const idContact = idParam(req.params.idContact)
+  if (!id || !idContact) { fault(res, 400, 'Identifiant invalide'); return }
+  res.json({ notifications: await notificationsContact(id, idContact) })
+}))
+
+webserviceSiteRouter.put('/espace/clients/:id/contacts/:idContact/notifications', notifications(async (req, res) => {
+  const id = idParam(req.params.id)
+  const idContact = idParam(req.params.idContact)
+  const body = notificationsSchema.safeParse(req.body)
+  if (!id || !idContact || !body.success) { fault(res, 400, 'Requête invalide'); return }
+  res.json({ notifications: await changerNotifications(id, idContact, body.data.notifications, body.data.par) })
 }))
 
 /** The client's orders, newest first (lib/espace-commandes.ts: only what the customer may see). The portal decides

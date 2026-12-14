@@ -3,7 +3,8 @@
 // to change it, the ADV keys the change into ETM (Clients › Gestion).
 //
 // Only what the customer may see about themselves. Never add: client.commentaire (« Fiche client »),
-// journal_commercial, pct_remise / pct_ajeol, rib / domiciliation, the accounting code, the contact and
+// journal_commercial, pct_remise / pct_ajeol, rib / domiciliation, the accounting code nor the 411… account
+// (`client.compte`: Malterre's accounting, on no document the customer gets, Vincent 2026-12-14), the contact and
 // address commentaire (staff notes), bloqué / archivé.
 
 import { query, fixEncoding } from './hfsql-auto.js'
@@ -12,8 +13,6 @@ import { isAdresseADefinir } from './adresse-a-definir.js'
 export interface FicheClient {
   IDClient: number
   nom: string
-  /** 411… customer account, the number on Malterre's invoices. */
-  compte: string
   siren: string
   num_tva: string
   tel: string
@@ -98,7 +97,7 @@ export async function ficheClient(id: number): Promise<FicheClient | null> {
   // client holds a binary memo and accented columns → explicit columns only.
   const [row] = await fixEncoding(
     await query<Record<string, unknown>>(
-      `SELECT IDclient, nom, tel, num_tva, compte, siren, IDmode_paiement, IDecheance, IDsociete, est_visible
+      `SELECT IDclient, nom, tel, num_tva, siren, IDmode_paiement, IDecheance, IDsociete, est_visible
        FROM client WHERE IDclient = ${id}`,
     ),
     'client', 'IDclient', ['nom', 'tel', 'num_tva'],
@@ -123,7 +122,6 @@ export async function ficheClient(id: number): Promise<FicheClient | null> {
   return {
     IDClient: id,
     nom: str(row.nom),
-    compte: str(row.compte),
     siren: str(row.siren).replace(/\s+/g, ''),
     num_tva: str(row.num_tva).replace(/\s+/g, '').toUpperCase(),
     tel: str(row.tel),
