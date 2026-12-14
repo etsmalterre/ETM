@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { avancementLigne, isoDate, livraisonCommande, statutCommande, statutLigne, suiviExpedition } from './espace-commandes.js'
+import { avancementLigne, isoDate, livraisonCommande, resteAPartir, statutCommande, statutLigne, suiviExpedition } from './espace-commandes.js'
 
 describe('statutLigne', () => {
   it('reads nothing shipped as « à venir », including an unmeasurable line', () => {
@@ -84,5 +84,25 @@ describe('livraisonCommande', () => {
     expect(livraisonCommande('expediee', [horsExpe('2026-10-02')])).toBeNull()
     expect(livraisonCommande('expediee', [horsExpe('2026-10-02'), bl('livree')])).toBe('livree')
     expect(livraisonCommande('expediee', [{ date: null, suivi: null }])).toBeNull()
+  })
+})
+
+describe('resteAPartir', () => {
+  const l = (statut: 'a_venir' | 'partielle' | 'expediee' | 'soldee', date: string | null, surAppel = false) => ({ statut, date, surAppel })
+
+  it('takes the earliest date of the lines still to ship', () => {
+    expect(resteAPartir([l('a_venir', '2027-01-18'), l('partielle', '2027-01-04'), l('expediee', '2026-11-02')]))
+      .toEqual({ prochaineExpedition: '2027-01-04', surAppel: 0 })
+  })
+
+  it('a line « sur appel » is no planned shipment: counted apart, its date left out', () => {
+    // Le Slip Français N°3900: ready on 23/11, waiting for the customer's call.
+    expect(resteAPartir([l('a_venir', '2026-11-23', true), l('partielle', '2026-12-04', true), l('a_venir', '2027-01-25')]))
+      .toEqual({ prochaineExpedition: '2027-01-25', surAppel: 2 })
+    expect(resteAPartir([l('a_venir', '2026-11-23', true)])).toEqual({ prochaineExpedition: null, surAppel: 1 })
+  })
+
+  it('a line « sur appel » that has left counts no more', () => {
+    expect(resteAPartir([l('expediee', '2026-11-23', true), l('soldee', null, true)])).toEqual({ prochaineExpedition: null, surAppel: 0 })
   })
 })

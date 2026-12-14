@@ -14,6 +14,11 @@
 // out: who knits or dyes, their dates and urgencies, the earliest date and its margin, the line's red / amber
 // colour (our to-do list, not the order's state), launch dates, yarn orders.
 //
+// Said since 2026-12-14 (Vincent, feature espace-client-apel): a line that leaves « sur appel du client »
+// (`surAppel`, the line's départ, lib/mode-expedition.ts). Its date is then the day its matter is ready, not a
+// departure: such a line is never the order's `prochaineExpedition`, the order counts it apart (`surAppel`). What
+// stays out: the client's « relance sur appel » delay and when we chase him (ours).
+//
 // Shown since 2026-12-14 (Vincent, feature num-suivi): what Expe knows of the trip of each shipment, because an
 // order read « expédiée » then « soldée » with nothing in between: in transit / delivered with their day (a person
 // declares them in Expe), the number the carrier knows it by and the link to the carrier's own tracking
@@ -32,6 +37,7 @@ import { pickVal } from './accented-keys.js'
 import { stripRtf } from './rtf-utils.js'
 import { SEUIL_EXPEDIE } from './statut-ligne-client.js'
 import { commandesEnPreparation, estEnPreparation } from './preparation-commande.js'
+import { departLigne } from './mode-expedition.js'
 import { mpsPg } from './mps-pg.js'
 import { TRANSPORTS_DEPUIS, cleAvis, suiviDesAvis, type SuiviAvis } from './expe-transport.js'
 import { withAdresseADefinir, isAdresseADefinir } from './adresse-a-definir.js'
@@ -75,6 +81,22 @@ export function statutCommande(estSoldee: boolean, lignes: StatutLigne[]): Statu
   if (lignes.length > 0 && lignes.every((s) => s === 'expediee')) return 'expediee'
   if (lignes.some((s) => s === 'partielle' || s === 'expediee')) return 'partielle'
   return 'en_cours'
+}
+
+/** What an open order still has to ship, as the customer reads it: the earliest planned ship date among the lines
+ *  that leave by themselves, and how many lines wait for the customer's call (« sur appel »: their date is the day
+ *  they are ready, never a planned departure). A line shipped counts in neither. Pure. */
+export function resteAPartir(
+  lignes: readonly { statut: StatutLigne; date: string | null; surAppel: boolean }[],
+): { prochaineExpedition: string | null; surAppel: number } {
+  let prochaine: string | null = null
+  let surAppel = 0
+  for (const l of lignes) {
+    if (l.statut === 'expediee' || l.statut === 'soldee') continue
+    if (l.surAppel) surAppel += 1
+    else if (l.date && (!prochaine || l.date < prochaine)) prochaine = l.date
+  }
+  return { prochaineExpedition: prochaine, surAppel }
 }
 
 /** The trip of a shipment, as Expe knows it (a person declares « parti » and « livré » there). */
@@ -185,8 +207,10 @@ export interface CommandeResume {
   lignesExpediees: number
   /** Σ quantité × prix, € HT, before remise and frais de port. */
   montantHt: number
-  /** Earliest planned ship date of a line not shipped yet (open orders only). */
+  /** Earliest planned ship date of a line not shipped yet and not « sur appel » (open orders only). */
   prochaineExpedition: string | null
+  /** Lines not shipped yet that leave when the customer calls for them (open orders only). */
+  surAppel: number
   /** Malterre references on the order, for the portal's search. */
   references: string[]
   /** An order wholly shipped: where its shipments stand (null: nothing known, or not wholly shipped). */
@@ -216,8 +240,10 @@ export interface LigneCommande {
   unite: string
   prix: number
   montant: number
-  /** Planned ship date (ETM « Expédition »), not a delivery date. */
+  /** Planned ship date (ETM « Expédition »), not a delivery date. On a line `surAppel`: the day it is ready. */
   expeditionPrevue: string | null
+  /** The line leaves when the customer calls for it (départ « sur appel du client »), not on a date. */
+  surAppel: boolean
   /** Shipped so far, in the line's unit; null when it can't be measured. */
   expedie: number | null
   statut: StatutLigne
@@ -277,10 +303,14 @@ interface LigneRow {
   unite: number | null
   prix: number | null
   date_livraison: string | null
+  /** the line's départ (lib/mode-expedition.ts `departLigne`) */
+  mode_livraison: number | null
 }
 
+const estSurAppel = (l: LigneRow) => departLigne(l.mode_livraison) === 'sur_appel'
+
 const LIGNE_COLS = `IDligne_commande_client, IDcommande_client, TYPE AS type_kind, IDreference, IDcolori,
-  IDVariation1, IDVariation2, quantite, unite, prix, date_livraison, IDetude_col`
+  IDVariation1, IDVariation2, quantite, unite, prix, date_livraison, IDetude_col, mode_livraison`
 
 /** Shipped quantity per line id, in the line's own unit (null = not measurable); `agregats` (the order screen's
  *  gauge aggregates of the roll lines) is filled on the way for who needs the other stages. */
@@ -379,13 +409,9 @@ export async function listeCommandesClient(idClient: number): Promise<CommandeRe
     if (ls.length === 0) continue // an order being keyed in, nothing to show yet
     const ouverte = ouvertes.has(id)
     const statuts = ls.map((l) => statutLigne(Number(l.quantite) || 0, ouverte ? (expedie.get(Number(l.IDligne_commande_client)) ?? null) : null))
-    let prochaine: string | null = null
-    if (ouverte) {
-      ls.forEach((l, i) => {
-        const d = isoDate(l.date_livraison)
-        if (statuts[i] !== 'expediee' && d && (!prochaine || d < prochaine)) prochaine = d
-      })
-    }
+    const reste = ouverte
+      ? resteAPartir(ls.map((l, i) => ({ statut: statuts[i], date: isoDate(l.date_livraison), surAppel: estSurAppel(l) })))
+      : { prochaineExpedition: null, surAppel: 0 }
     const references = Array.from(new Set(ls
       .map((l) => resolveRefLabel(maps, Number(l.IDreference) || 0, Number(l.type_kind) || 0).label.trim())
       .filter(Boolean)))
@@ -400,7 +426,8 @@ export async function listeCommandesClient(idClient: number): Promise<CommandeRe
       nbLignes: ls.length,
       lignesExpediees: ouverte ? statuts.filter((s) => s === 'expediee').length : ls.length,
       montantHt: round2(ls.reduce((s, l) => s + (Number(l.quantite) || 0) * (Number(l.prix) || 0), 0)),
-      prochaineExpedition: prochaine,
+      prochaineExpedition: reste.prochaineExpedition,
+      surAppel: reste.surAppel,
       references,
       livraison: null,
     })
@@ -634,6 +661,7 @@ export async function commandeClient(idClient: number, idCommande: number): Prom
       prix: Math.round(prix * 10_000) / 10_000,
       montant: round2(quantite * prix),
       expeditionPrevue: isoDate(l.date_livraison),
+      surAppel: estSurAppel(l),
       expedie: e,
       statut: soldee && statutLigne(quantite, e) !== 'expediee' ? 'soldee' : statutLigne(quantite, e),
       avancement: (() => {
@@ -652,8 +680,9 @@ export async function commandeClient(idClient: number, idCommande: number): Prom
   const montantHt = round2(lignesOut.reduce((s, l) => s + l.montant, 0))
   const remise = round2(Number(h.remise) || 0)
   const fraisPort = round2(Number(h.frais_port) || 0)
-  let prochaine: string | null = null
-  if (!soldee) for (const l of lignesOut) if (l.statut !== 'expediee' && l.expeditionPrevue && (!prochaine || l.expeditionPrevue < prochaine)) prochaine = l.expeditionPrevue
+  const reste = soldee
+    ? { prochaineExpedition: null, surAppel: 0 }
+    : resteAPartir(lignesOut.map((l) => ({ statut: l.statut, date: l.expeditionPrevue, surAppel: l.surAppel })))
 
   const statut = statutCommande(soldee, statuts)
   return {
@@ -666,7 +695,8 @@ export async function commandeClient(idClient: number, idCommande: number): Prom
     nbLignes: lignesOut.length,
     lignesExpediees: statuts.filter((s) => s === 'expediee').length,
     montantHt,
-    prochaineExpedition: prochaine,
+    prochaineExpedition: reste.prochaineExpedition,
+    surAppel: reste.surAppel,
     commentaire: stripRtf(h.commentaire ?? '').trim() || null,
     adresseLivraison: livraison,
     adresseFacturation: facturation,
