@@ -2,7 +2,8 @@
 // Vincent 2026-10-05, inspired by MFProd's email-classifier). Every mail the
 // mailbox receives is given one or more categories (categories.ts) by
 // Mistral, labelled in Gmail under Tricobot/, and handed to the agent behind its
-// category (transmission.ts: BL Ennoblisseur, Factures Ennoblisseur).
+// category (transmission.ts: BL Ennoblisseur, Factures Ennoblisseur, Transport;
+// Achats › Divers from isabelle@).
 //
 // Pipeline per mail: the whole thread (lireFil — the two messages before give
 // context) → the sender's company from ETM's contacts (annuaire.ts) → one
@@ -27,8 +28,10 @@
 //
 // ONE Triage per mailbox (Vincent 2026-12-11, constantes.ts `TRIAGES`): every
 // function takes the `BoiteTriage` it works for (contact@'s by default). A
-// mailbox that does not `transmet` (isabelle@) only labels: no hand-off, no
-// retry of one, and it never tells the agents behind it read the mailbox.
+// mailbox hands a mail only to the agents of its own `cibles` (isabelle@: the
+// purchases to « Achats › Divers », 2026-12-14; a BL landing there is only
+// labelled), and only contact@'s Triage tells the dyers' agents it read the
+// mailbox (relais.ts).
 
 import { chatJson } from '../../mistral.js'
 import {
@@ -53,7 +56,7 @@ import {
   type VersionInitiale,
 } from '../store.js'
 import { noteCourteDe } from '../notes-courtes.js'
-import { TRIAGE_BOITE, TRIAGE_CONTACT, TRIAGE_SLUG, triageDe, type BoiteTriage } from './constantes.js'
+import { TRIAGE_BOITE, TRIAGE_CONTACT, TRIAGE_SLUG, transmet, transmetA, triageDe, type BoiteTriage } from './constantes.js'
 import { categorie, libelleActuel, libelleGmail, normaliserCategories, type Categorie } from './categories.js'
 import { adresseDe, annuaire, identifier, type Organisation } from './annuaire.js'
 import { entreeTriage, remplacer, TRIAGE_PROMPT_V1, TRIAGE_PROMPT_V3, TRIAGE_PROMPT_V4, TRIAGE_SCHEMA, type ReponseTriage } from './prompt.js'
@@ -90,7 +93,7 @@ export function versionInitialeBoite(boite: string): VersionInitiale {
 /** Shipped for a mailbox whose purchases Tricobot follows (lib/agents/achats/,
  *  Vincent 2026-12-14): v4, with the category « Achat ». Offered in its Prompt
  *  tab until a pilot publishes it; without it no mail is sorted « Achat » and
- *  the agent « Achats divers » has nothing to read. */
+ *  the Triage hands nothing to the agent « Achats › Divers ». */
 export function versionLivreeBoite(boite: string): VersionInitiale {
   return {
     model: 'mistral-small-latest',
@@ -99,7 +102,7 @@ export function versionLivreeBoite(boite: string): VersionInitiale {
   }
 }
 
-export const NOTE_TRIAGE_ACHAT = 'Nouvelle catégorie Achat : le suivi d’un achat en ligne (commande, expédition, livraison) n’est plus indésirable ni transport. L’agent Achats divers lit ces mails.'
+export const NOTE_TRIAGE_ACHAT = 'Nouvelle catégorie Achat : le suivi d’un achat en ligne (commande, expédition, livraison) n’est plus indésirable ni transport : ces mails sont transmis à l’agent Achats › Divers.'
 
 /** A new mail older than this is never triaged (the agent was off, or it is a backfill). */
 const FENETRE_MS = 7 * 86_400_000
@@ -171,8 +174,9 @@ async function poserLibelles(t: BoiteTriage, messageId: string, voulus: readonly
 }
 
 /** Labels, sub-categories and hand-offs of a set of categories on one mail.
- *  Hands over only the categories not handed yet (`deja`), and nothing from a
- *  mailbox that does not `transmet` (its sub-category then comes from the sender). */
+ *  Hands over only the categories not handed yet (`deja`), and only to the
+ *  agents this mailbox hands to (`cibles`; elsewhere the sub-category comes
+ *  from the sender). `triageRun`: the run that sorted the mail. */
 async function appliquer(
   t: BoiteTriage,
   cles: readonly string[],
@@ -182,13 +186,14 @@ async function appliquer(
   par: Auteur | null,
   message: MessageComplet | undefined,
   destinataires: Record<string, Destinataire>,
+  triageRun: string,
 ): Promise<{ transmissions: Transmission[]; sousCategories: Record<string, string | null> }> {
   const transmissions: Transmission[] = []
   const cats = cles.map(categorie).filter((c): c is Categorie => !!c)
   for (const c of cats) {
-    if (!c.cible || !t.transmet) continue
-    const fait = deja.some((t) => t.agent === c.cible && (t.statut === 'transmis' || t.statut === 'deja_traite'))
-    if (!fait) transmissions.push(await transmettre(c, messageId, par, message, destinataires, 1, org))
+    if (!transmetA(t, c.cible)) continue
+    const fait = deja.some((x) => x.agent === c.cible && (x.statut === 'transmis' || x.statut === 'deja_traite'))
+    if (!fait) transmissions.push(await transmettre(c, messageId, { triage: t, par, message, destinataires, expediteur: org, triageRun }))
   }
   const toutes = [...deja, ...transmissions]
   const sousCategories: Record<string, string | null> = {}
@@ -251,7 +256,7 @@ export async function trierMessage(messageId: string, threadId: string, ctx: Con
   const id = nouvelIdRun()
   const destinataires = ctx.destinataires ?? DESTINATAIRES
   if (ctx.mode === 'actif') {
-    const a = await appliquer(t, categories, m.id, org, [], ctx.lancePar, m, destinataires)
+    const a = await appliquer(t, categories, m.id, org, [], ctx.lancePar, m, destinataires, id)
     res.transmissions = a.transmissions
     res.sousCategories = a.sousCategories
     const l = await poserLibelles(t, m.id, categories.map((c) => libelleGmail(categorie(c)!, a.sousCategories[c])), [])
@@ -322,27 +327,25 @@ export async function sonderBoite(state: AgentState, version: AgentVersion, lanc
       runs.push(run)
     }
   }
-  if (!t.transmet) return runs
-  if (state.mode === 'actif') await relancer(lancePar)
-  // The mailbox was read: the agents behind keep leaving it to the Triage (relais.ts).
-  noterReleveTriage()
+  if (state.mode === 'actif' && transmet(t)) await relancer(t, lancePar)
+  // contact@ was read: the agents behind it keep leaving it to the Triage (relais.ts).
+  if (t.slug === TRIAGE_CONTACT.slug) noterReleveTriage()
   return runs
 }
 
 /** Hand-offs that failed (the agent behind crashed, Gmail timed out) are
- *  retried on the next polls, for 3 days, MAX_TENTATIVES times in all. */
-async function relancer(par: Auteur | null, destinataires: Record<string, Destinataire> = DESTINATAIRES): Promise<void> {
-  const t = TRIAGE_CONTACT
+ *  retried on the next polls of that mailbox, for 3 days, MAX_TENTATIVES times in all. */
+async function relancer(t: BoiteTriage, par: Auteur | null, destinataires: Record<string, Destinataire> = DESTINATAIRES): Promise<void> {
   const limite = Date.now() - 3 * 86_400_000
   const runs = (await lireRuns(t.slug)).filter((r) => r.mode === 'actif' && Date.parse(r.createdAt) > limite
-    && resultatTriage(r).transmissions?.some((t) => t.statut === 'erreur' && t.tentatives < MAX_TENTATIVES))
+    && resultatTriage(r).transmissions?.some((x) => x.statut === 'erreur' && x.tentatives < MAX_TENTATIVES))
   for (const r of runs) {
     const res = resultatTriage(r)
     const nouvelles: Transmission[] = []
-    for (const t of res.transmissions) {
-      const c = categorie(t.categorie)
-      if (t.statut !== 'erreur' || t.tentatives >= MAX_TENTATIVES || !c || !res.categories.includes(c.cle)) { nouvelles.push(t); continue }
-      nouvelles.push(await transmettre(c, r.message!.id, par, undefined, destinataires, t.tentatives + 1, res.expediteur.organisation))
+    for (const x of res.transmissions) {
+      const c = categorie(x.categorie)
+      if (x.statut !== 'erreur' || x.tentatives >= MAX_TENTATIVES || !c || !res.categories.includes(c.cle) || !transmetA(t, c.cible)) { nouvelles.push(x); continue }
+      nouvelles.push(await transmettre(c, r.message!.id, { triage: t, par, destinataires, tentatives: x.tentatives + 1, expediteur: res.expediteur.organisation, triageRun: r.id }))
     }
     const sousCategories: Record<string, string | null> = {}
     for (const cle of res.categories) sousCategories[cle] = await sousCategorie(categorie(cle)!, res.expediteur.organisation, nouvelles, destinataires)
@@ -376,8 +379,10 @@ export const CORRECTION_TRANSMET_JOURS = 7
  *  ONE rule: corrigerTriage obeys it, the run's GET tells the dialogs. */
 export function correctionTransmet(run: Pick<AgentRun, 'mode' | 'message' | 'createdAt'> & { slug?: string }, maintenant: number = Date.now()): boolean {
   if (run.mode !== 'actif') return false
-  // A mailbox that hands nothing over (isabelle@) never does on a correction either.
-  if (run.slug !== undefined && triageDe(run.slug)?.transmet === false) return false
+  // A mailbox that hands nothing over never does on a correction either. One that does
+  // hands a corrected mail to the agents of its own `cibles` only (appliquer).
+  const t = run.slug !== undefined ? triageDe(run.slug) : undefined
+  if (t && !transmet(t)) return false
   const recu = Date.parse(run.message?.date ?? '')
   const le = Number.isFinite(recu) ? recu : Date.parse(run.createdAt)
   return maintenant - le <= CORRECTION_TRANSMET_JOURS * 86_400_000
@@ -440,16 +445,16 @@ export async function corrigerTriage(
   if (inchangees) {
     // A why-only amendment: labels and hand-overs stand as they are.
   } else if (correctionTransmet(avant, maintenant)) {
-    const a = await appliquer(t, apres, messageId, org, res.transmissions, par, undefined, destinataires)
+    const a = await appliquer(t, apres, messageId, org, res.transmissions, par, undefined, destinataires, runId)
     transmissions = a.transmissions
     sousCategories = a.sousCategories
   } else {
     // An « actif » run on an old mail: what was not handed over is said on the run.
-    if (avant.mode === 'actif' && t.transmet) {
+    if (avant.mode === 'actif') {
       const le = new Date(maintenant).toISOString()
       for (const cle of apres) {
         const c = categorie(cle)
-        if (!c?.cible || res.transmissions.some((t) => t.agent === c.cible && (t.statut === 'transmis' || t.statut === 'deja_traite'))) continue
+        if (!c || !transmetA(t, c.cible) || res.transmissions.some((x) => x.agent === c.cible && (x.statut === 'transmis' || x.statut === 'deja_traite'))) continue
         transmissions.push({
           categorie: c.cle, agent: c.cible, nom: destinataires[c.cible]?.nom ?? c.cible, le,
           statut: 'non_transmis', raison: RAISON_TROP_ANCIEN, runs: [], tentatives: 0,
@@ -464,7 +469,7 @@ export async function corrigerTriage(
     libelles = l.libelles
     erreurLibelles = l.erreur
   }
-  const dejaTraites = inchangees ? [] : res.transmissions.filter((t) => t.statut === 'transmis' && !apres.includes(t.categorie))
+  const dejaTraites = inchangees ? [] : res.transmissions.filter((x) => x.statut === 'transmis' && !apres.includes(x.categorie))
   const le = new Date().toISOString()
   const run = await modifierRun(t.slug, runId, (x) => {
     const y = resultatTriage(x)

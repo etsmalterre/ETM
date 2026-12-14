@@ -46,7 +46,7 @@ import { lireHistorique, versionDesPoints } from '../lib/agents/superviseur/hist
 import { CHAT_MODELS } from '../lib/mistral.js'
 import { gmailLectureErreur, lireFil, lirePieceJointe } from '../lib/gmail-reader.js'
 import { correctionTransmet, corrigerTriage, CorrectionInvalide } from '../lib/agents/triage/agent.js'
-import { triageDe, type BoiteTriage } from '../lib/agents/triage/constantes.js'
+import { transmet, transmetA, triageDe, type BoiteTriage } from '../lib/agents/triage/constantes.js'
 import { lecteurAgent, lecteurTriage, masquerRunTriage } from '../lib/agents/triage/acces.js'
 import { ACHATS_SLUG, boiteDesAchats } from '../lib/agents/achats/constantes.js'
 import { resultatAchat } from '../lib/agents/achats/agent.js'
@@ -59,6 +59,7 @@ import { comparerObservationsBl } from '../lib/agents/bl-observation.js'
 import { bilanObservationBl, type BilanObservation } from '../lib/agents/flux-ennoblisseur/observation.js'
 import { DESTINATAIRES } from '../lib/agents/triage/transmission.js'
 import { relaisTriage } from '../lib/agents/triage/relais.js'
+import { relaisAchats } from '../lib/agents/achats/relais.js'
 import { etatReprise, lancerReprise, RepriseRefusee, REPRISE_JOURS_MAX } from '../lib/agents/triage/reprise.js'
 import { apportMesures, conseiller, libelleEtat, mesurer, MODES_COMPETENCE, FENETRE_DEFAUT, type ModeCompetence } from '../lib/agents/competences.js'
 import { changerModeCompetence, etatCompetence, horsScore, modePlafonne, noteBinaire, reglerCycle } from '../lib/agents/store.js'
@@ -259,14 +260,15 @@ async function vueAgent(def: AgentDef, req: Request) {
   if (def.slug === BL_ENNOBLISSEUR_SLUG) void comparerObservationsBl(def.slug)
   const [state, runs] = await Promise.all([lireEtat(def.slug, def.versionInitiale), runsDe(def)])
   const v = versionActive(state)
-  // An agent the Triage hands mail to: where its mail comes from right now.
-  const relais = def.slug in DESTINATAIRES ? await relaisTriage() : null
+  // An agent a Triage hands mail to: where its mail comes from right now. « Achats ›
+  // Divers » is fed by the Triage of the mailboxes it follows, never by contact@'s.
+  const relais = def.slug === ACHATS_SLUG ? await relaisAchats() : def.slug in DESTINATAIRES ? await relaisTriage() : null
   const dossier = def.groupe ? dossierDef(def.groupe) ?? null : null
   // A Triage (one per mailbox): its mailbox, whether it hands mail over, and
   // whether the caller may read its mails and correct them.
   const t = triageDe(def.slug)
   // `reprise`: the last reprise since the API started (triage/reprise.ts), null without one.
-  const triage = t ? { boite: t.boite, transmet: t.transmet, confidentiel: t.lecteurs !== null, lecteur: await lecteurTriage(req, t), reprise: etatReprise(t.slug) } : null
+  const triage = t ? { boite: t.boite, transmet: transmet(t), confidentiel: t.lecteurs !== null, lecteur: await lecteurTriage(req, t), reprise: etatReprise(t.slug) } : null
   return {
     relais,
     triage,
@@ -830,12 +832,18 @@ async function lecteurOu403(req: Request, res: Response, t: BoiteTriage): Promis
   return false
 }
 
-/** The categories, in order, with the agent behind each (the screen's picker and chips). */
+/** The categories, in order, with the agent THIS mailbox's Triage hands each to (the
+ *  screen's picker and chips): a category whose agent another mailbox feeds has none here,
+ *  so no dialog promises a hand-over that will not happen. */
 routes.get('/:slug/categories', async (req, res) => {
   if (session(req, res) === null) return
   const def = agentOu404(req, res)
   if (!def || !triageOu409(def, res)) return
-  res.json(CATEGORIES.map((c) => ({ ...c, cibleNom: c.cible ? agentDef(c.cible)?.nom ?? c.cible : null })))
+  const t = triageDe(def.slug)
+  res.json(CATEGORIES.map(({ cible, ...c }) => {
+    const ici = t && transmetA(t, cible) ? cible : null
+    return { ...c, ...(ici ? { cible: ici } : {}), cibleNom: ici ? DESTINATAIRES[ici]?.nom ?? agentDef(ici)?.nom ?? ici : null }
+  }))
 })
 
 /** The mail of a Triage run (or of a purchase mail's run) and its thread, read live from
@@ -1143,6 +1151,7 @@ routes.post('/:slug/sonder', async (req, res) => {
     const state = await lireEtat(def.slug, def.versionInitiale)
     if (state.mode === 'off') { res.status(409).json({ error: 'L’agent est à l’arrêt : passez-le en essai ou en service d’abord.' }); return }
     if (def.declenchement.type === 'ecran') { res.status(409).json({ error: `Cet agent se lance depuis ${def.declenchement.ecran}.` }); return }
+    if (def.declenchement.type === 'triage') { res.status(409).json({ error: 'Cet agent lit les mails que le Triage lui transmet : il n’a rien à relever.' }); return }
     // Answer at once: a run can outlast the proxy timeout. The screen polls
     // GET /:slug until `sondage.dernierLancement.fin` is set.
     const lancement = lancerSondage(def.slug, await auteur(uid))

@@ -1,12 +1,17 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { aLire, bilanObservationAchats, discernementDe, entreeAchat, essayerMail, MAX_TENTATIVES, pointsDuRun, ReponseRefusee, referenceAchat, vuePoint, type ResultatAchat } from './agent.js'
+import { achatsALArret, bilanObservationAchats, discernementDe, entreeAchat, essayerMail, pointsDuRun, ReponseRefusee, referenceAchat, vuePoint, type ResultatAchat } from './agent.js'
 import { ACHATS_SLUG, ACHATS_TRIAGES, boiteDesAchats, boiteEssai, boitesEssaiPartagees, boiteSuivie, essaiDev } from './constantes.js'
 import type { Achat, PointAchat } from './db.js'
 import type { LectureAchat } from './lecture.js'
 import { apportMesures, mesurer } from '../competences.js'
-import type { AgentRun } from '../store.js'
+import type { AgentRun, AgentState } from '../store.js'
 import { AGENTS } from '../catalog.js'
 import { masquerRunTriage } from '../triage/acces.js'
+import { categorie, promptDecrit } from '../triage/categories.js'
+import { TRIAGES } from '../triage/constantes.js'
+import { TRIAGE_PROMPT_V3, TRIAGE_PROMPT_V4 } from '../triage/prompt.js'
+import { DESTINATAIRES } from '../triage/transmission.js'
+import { blocage, evaluerRelaisAchats } from './relais.js'
 
 const lecture: LectureAchat = {
   raison: 'Expédition.', type: 'expedition', marchand: 'Amazon', numeroCommande: '404-1', articles: [{ designation: 'Switch PoE', quantite: 1 }], montant: null,
@@ -22,11 +27,6 @@ const run = (x: Partial<AgentRun> & { point?: ResultatAchat['point'] } = {}): Ag
     ...reste,
   }
 }
-const tri = (id: string, categories: string[], x: Partial<AgentRun> = {}): AgentRun => ({
-  id: `tr-${id}`, slug: 'triage-isabelle', createdAt: '2026-12-13T08:00:00.000Z', source: 'gmail', mode: 'actif', message: { id, threadId: `t-${id}`, de: '', sujet: '', date: '' },
-  fichiers: [], version: 2, model: 'm', statut: 'trie', resultat: { categories }, resume: '', coutUsd: 0, dureeMs: 0, ...x,
-})
-
 describe('the mailboxes followed', () => {
   it('Isabelle’s first, through her own Triage', () => {
     expect(ACHATS_TRIAGES.map((t) => t.boite)).toEqual(['isabelle@etsmalterre.com'])
@@ -38,30 +38,55 @@ describe('the mailboxes followed', () => {
     const a = AGENTS.find((x) => x.slug === ACHATS_SLUG)!
     expect(a.competences).toHaveLength(1)
     expect(a.competences![0]).toMatchObject({ cle: 'suivi', defaut: 'off', modes: ['off', 'essai', 'supervise', 'autonomie'] })
-    expect(a.declenchement).toMatchObject({ type: 'releve' })
   })
 })
 
-describe('aLire (the mails a Triage sorted « Achat »)', () => {
-  const depuis = Date.parse('2026-12-13T00:00:00.000Z')
-  it('only the mails sorted « Achat », as the categories stand, since the agent started, oldest first', () => {
-    const triages = [
-      tri('b', ['achat'], { createdAt: '2026-12-13T10:00:00.000Z' }),
-      tri('a', ['indesirable', 'achat']),
-      tri('c', ['transport']),
-      tri('d', ['achat'], { createdAt: '2026-12-12T10:00:00.000Z' }), // before the start
-      tri('e', ['achat'], { statut: 'erreur' }),
-    ]
-    expect(aLire(triages, [], depuis).map((x) => x.id)).toEqual(['a', 'b'])
-    expect(aLire(triages, [], depuis)[0]).toEqual({ id: 'a', threadId: 't-a', triageRun: 'tr-a' })
+describe('handed by the Triage, as a BL is to its agent (Vincent 2026-12-14: no poll every 2 minutes)', () => {
+  it('the mailboxes followed are those whose Triage names him in its `cibles`: one fact', () => {
+    expect(TRIAGES.filter((t) => t.cibles.includes(ACHATS_SLUG)).map((t) => t.slug)).toEqual(ACHATS_TRIAGES.map((t) => t.slug))
+    expect(categorie('achat')?.cible).toBe(ACHATS_SLUG)
+    expect(DESTINATAIRES[ACHATS_SLUG]).toMatchObject({ slug: ACHATS_SLUG, nom: 'Achats › Divers' })
+    // What he read in a confidential mailbox never becomes the Triage's sub-category.
+    expect(DESTINATAIRES[ACHATS_SLUG].sousCategorie([run()])).toBeNull()
   })
-  it('a mail is read once; a failed reading is retried, three times in all', () => {
-    const triages = [tri('a', ['achat']), tri('b', ['achat'])]
-    const lu = run({ message: { id: 'a', threadId: 't-a', de: '', sujet: '', date: '' } })
-    expect(aLire(triages, [lu], depuis).map((x) => x.id)).toEqual(['b'])
-    const echec = run({ statut: 'erreur', message: { id: 'b', threadId: 't-b', de: '', sujet: '', date: '' } })
-    expect(aLire(triages, [lu, echec, echec], depuis).map((x) => x.id)).toEqual(['b'])
-    expect(aLire(triages, [lu, ...Array(MAX_TENTATIVES).fill(echec)], depuis)).toEqual([])
+  it('takes no mail while his skill is off', () => {
+    const etat = (mode: string, suivi?: string) => ({ mode, ...(suivi ? { competences: { suivi: { mode: suivi } } } : {}) }) as unknown as AgentState
+    expect(achatsALArret(etat('off'))).toBe(true)
+    expect(achatsALArret(etat('actif'))).toBe(true) // the skill's default is « off »
+    expect(achatsALArret(etat('actif', 'off'))).toBe(true)
+    expect(achatsALArret(etat('actif', 'essai'))).toBe(false)
+    expect(achatsALArret(etat('actif', 'supervise'))).toBe(false)
+    expect(achatsALArret(etat('actif', 'autonomie'))).toBe(false)
+  })
+  it('has nothing to poll: no timer, no « Relever maintenant »', async () => {
+    const a = AGENTS.find((x) => x.slug === ACHATS_SLUG)!
+    expect(a.declenchement).toEqual({ type: 'triage' })
+    await expect(a.sonder({} as AgentState, {} as never, null)).rejects.toThrow(/Triage/)
+  })
+})
+
+describe('where his mails come from right now (the card in Agents IA)', () => {
+  const ok = { boite: 'isabelle@etsmalterre.com', mode: 'actif' as const, version: 2, decritAchat: true }
+  it('the Triage in service on a prompt that describes « Achat »: nothing to do', () => {
+    expect(evaluerRelaisAchats([ok], true)).toMatchObject({ source: 'triage' })
+    expect(blocage(ok)).toBeNull()
+  })
+  it('in service but fed by nothing: said with what to do (2026-12-14: supervisé while the Triage ran its first prompt)', () => {
+    const sansAchat = evaluerRelaisAchats([{ ...ok, version: 1, decritAchat: false }], true)
+    expect(sansAchat.source).toBe('bloque')
+    expect(sansAchat.raison).toMatch(/v1.*ne décrit pas cette catégorie.*À faire : publier la version livrée/)
+    expect(evaluerRelaisAchats([{ ...ok, mode: 'off' }], true)).toMatchObject({ source: 'bloque', raison: expect.stringMatching(/à l’arrêt.*À faire : le mettre en service/) })
+    expect(evaluerRelaisAchats([{ ...ok, mode: 'essai' }], true)).toMatchObject({ source: 'bloque', raison: expect.stringMatching(/en essai.*À faire : le passer en service/) })
+  })
+  it('off: nothing is asked now, it is only said for the day he starts', () => {
+    const r = evaluerRelaisAchats([{ ...ok, decritAchat: false }], false)
+    expect(r.source).toBe('triage')
+    expect(r.raison).toMatch(/^À l’arrêt\. À régler avant de le mettre en service\. /)
+  })
+  it('the prompts shipped: v3 does not describe « achat », v4 does', () => {
+    expect(promptDecrit(TRIAGE_PROMPT_V3, 'achat')).toBe(false)
+    expect(promptDecrit(TRIAGE_PROMPT_V4, 'achat')).toBe(true)
+    expect(promptDecrit(TRIAGE_PROMPT_V3, 'fournisseur')).toBe(true)
   })
 })
 
@@ -190,13 +215,13 @@ describe('the dev trial (« Essai de dev »: a person\'s own mailbox, never in p
   it('offers any mailbox no agent reads, its owner the only reader', () => {
     process.env.NODE_ENV = 'development'
     expect(essaiDev()).toBe(true)
-    expect(boiteEssai(' Quelquun@EtsMalterre.com ')).toEqual({ slug: 'essai-dev', boite: 'quelquun@etsmalterre.com', transmet: false, lecteurs: ['quelquun@etsmalterre.com'] })
+    expect(boiteEssai(' Quelquun@EtsMalterre.com ')).toEqual({ slug: 'essai-dev', boite: 'quelquun@etsmalterre.com', cibles: [], lecteurs: ['quelquun@etsmalterre.com'] })
     expect(boiteDesAchats('quelquun@etsmalterre.com')?.slug).toBe('essai-dev')
   })
 
   it('the shared mailbox keeps the usual rights (the route asks a pilot); never a personal mailbox followed for real', () => {
     process.env.NODE_ENV = 'development'
-    expect(boiteEssai('contact@etsmalterre.com')).toEqual({ slug: 'essai-dev', boite: 'contact@etsmalterre.com', transmet: false, lecteurs: null })
+    expect(boiteEssai('contact@etsmalterre.com')).toEqual({ slug: 'essai-dev', boite: 'contact@etsmalterre.com', cibles: [], lecteurs: null })
     expect(boitesEssaiPartagees()).toEqual(['contact@etsmalterre.com'])
     expect(boiteEssai('isabelle@etsmalterre.com')).toBeUndefined()
     expect(boiteDesAchats('isabelle@etsmalterre.com')?.slug).toBe('triage-isabelle')
@@ -210,7 +235,7 @@ describe('the dev trial (« Essai de dev »: a person\'s own mailbox, never in p
     expect(boiteDesAchats('quelquun@etsmalterre.com')).toBeUndefined()
     expect(boiteDesAchats('contact@etsmalterre.com')).toBeUndefined()
     expect(boitesEssaiPartagees()).toEqual([])
-    await expect(essayerMail({ slug: 'essai-dev', boite: 'quelquun@etsmalterre.com', transmet: false, lecteurs: ['quelquun@etsmalterre.com'] }, 'abc123', 'abc123', { id: 1, nom: 'x' }))
+    await expect(essayerMail({ slug: 'essai-dev', boite: 'quelquun@etsmalterre.com', cibles: [], lecteurs: ['quelquun@etsmalterre.com'] }, 'abc123', 'abc123', { id: 1, nom: 'x' }))
       .rejects.toThrow(/production/)
   })
 })

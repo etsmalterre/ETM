@@ -103,7 +103,7 @@ export function lancerReprise(t: BoiteTriage, state: AgentState, version: AgentV
 /** The reprise itself, oldest mail first. Exported for the tests. */
 export async function reprendre(t: BoiteTriage, version: AgentVersion, e: EtatReprise, par: Auteur | null): Promise<void> {
   // Never a hand-off from a reprise, whatever the mailbox (header comment).
-  const sansTransmission: BoiteTriage = { ...t, transmet: false }
+  const sansTransmission: BoiteTriage = { ...t, cibles: [] }
   const du = Math.floor(Date.parse(e.du) / 1000)
   const au = Math.ceil(Date.parse(e.au) / 1000)
   const q = `after:${du} before:${au} -in:sent -in:drafts -in:chats -in:spam -in:trash`

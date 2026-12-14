@@ -6,8 +6,13 @@
 // achats » lists the purchases under way.
 //
 // Where its mails come from: the Triage of the mailbox (one reader per
-// mailbox). It reads the Triage's runs sorted « Achat » (category `achat`,
-// no hand-off: a Triage that only labels stays one) and reads each mail once.
+// mailbox) hands it every mail it sorts « Achat », at once, as it hands a BL
+// to its agent (triage/transmission.ts `DESTINATAIRES`, Vincent 2026-12-14:
+// « c'est lui qui pourrait envoyer directement les emails de cette catégorie
+// à l'agent […] il pourrait traiter ça dans la foulée »). No poll of its own,
+// no fallback: without the Triage no mail is sorted « Achat » anyway. A
+// reading that fails is the Triage's hand-off « erreur », retried by its next
+// polls (3 times in all).
 //
 // One skill, one point per mail (claude_doc/agents_autonomie.md § 10):
 //   observation  he reads and records what he WOULD do; nothing in ETM, nothing
@@ -41,11 +46,11 @@ import { archiverMessage, desarchiverMessage, lireFil } from '../../gmail-reader
 import type { PointMesure, StatutPoint } from '../competences.js'
 import { enregistrerRetour } from '../retours.js'
 import {
-  ajouterRun, etatCompetence, lireEtat, lireRuns, modePlafonne, modifierRun, noteBinaire, nouvelIdRun, tirerCompetence, versionActive,
+  ajouterRun, etatCompetence, lireEtat, modePlafonne, modifierRun, noteBinaire, nouvelIdRun, tirerCompetence, versionActive,
   type AgentRun, type AgentState, type AgentVersion, type Auteur, type RunSource, type RunStatut, type VersionInitiale,
 } from '../store.js'
 import type { BoiteTriage } from '../triage/constantes.js'
-import { ACHATS_NOM, ACHATS_SLUG, ACHATS_TRIAGES, CATEGORIE_ACHAT, COMPETENCE_SUIVI, boiteDesAchats, essaiDev } from './constantes.js'
+import { ACHATS_NOM, ACHATS_SLUG, COMPETENCE_SUIVI, boiteDesAchats, essaiDev } from './constantes.js'
 import {
   achat as lireAchat, creerPoint, ecrire, EcritureImpossible, noterReponse, noterSeul, oublierPoint, point as lirePoint, pointsDesMessages, pointsDuFil, rapprochement, retirer,
   type Achat, type ModePoint, type PointAchat,
@@ -61,12 +66,6 @@ export const ACHATS_VERSION_INITIALE: VersionInitiale = {
   note: 'Version initiale : lit les mails des marchands (commande, expédition, livraison, retard, annulation) et suit chaque achat dans ETM.',
 }
 
-/** A mail older than this is never read (the agent was off). */
-const FENETRE_MS = 7 * 86_400_000
-/** Mails read per poll, oldest first. */
-const MAX_PAR_RELEVE = 15
-/** A reading that fails is retried this many times in all. */
-export const MAX_TENTATIVES = 3
 /** The mail's text given to the model, at most. */
 const TEXTE_MAX = 12_000
 
@@ -215,7 +214,8 @@ export interface ContexteAchat {
 }
 
 /** Read one mail of a followed mailbox. Throws when Gmail, Mistral or the
- *  database fails (the poll records an « erreur » run and retries). */
+ *  database fails: nothing is stored, the Triage keeps the hand-off as
+ *  « erreur » and retries it. */
 export async function lireMailAchat(messageId: string, threadId: string, ctx: ContexteAchat): Promise<AgentRun> {
   const t0 = Date.now()
   const boite = ctx.triage.boite
@@ -292,65 +292,26 @@ export async function essayerMail(t: BoiteTriage, messageId: string, threadId: s
   return lireMailAchat(messageId, threadId, { triage: t, mode: 'supervise', version: versionActive(state), source: 'essai_manuel', lancePar: par, triageRun: null })
 }
 
-// ── The poll ─────────────────────────────────────────────
+// ── Handed by the Triage ─────────────────────────────────
 
-interface MailTrie { id: string; threadId: string; triageRun: string }
+/** Whether he takes no mail right now: his one skill is off (the Triage then says
+ *  « à l'arrêt » on its hand-off, and the mail stays where it is). */
+export const achatsALArret = (state: AgentState): boolean => modeSuivi(state) === 'off'
 
-/** The mails a poll must (still) read among those a Triage sorted « Achat »:
- *  not read yet, or only failed fewer than MAX_TENTATIVES times. Oldest first. Pure. */
-export function aLire(triages: readonly AgentRun[], miens: readonly AgentRun[], depuis: number): MailTrie[] {
-  const echecs = new Map<string, number>()
-  const faits = new Set<string>()
-  for (const r of miens) {
-    const mid = r.message?.id
-    if (!mid) continue
-    if (r.statut === 'erreur') echecs.set(mid, (echecs.get(mid) ?? 0) + 1)
-    else faits.add(mid)
-  }
-  const vus = new Set<string>()
-  const out: MailTrie[] = []
-  for (const r of [...triages].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
-    const mid = r.message?.id
-    if (!mid || r.statut !== 'trie' || vus.has(mid)) continue
-    const categories = (r.resultat as { categories?: unknown }).categories
-    if (!Array.isArray(categories) || !categories.includes(CATEGORIE_ACHAT)) continue
-    if (new Date(r.createdAt).getTime() < depuis) continue
-    vus.add(mid)
-    if (faits.has(mid) || (echecs.get(mid) ?? 0) >= MAX_TENTATIVES) continue
-    out.push({ id: mid, threadId: r.message!.threadId, triageRun: r.id })
-  }
-  return out
+/** The Triage's hand-off (triage/transmission.ts `Destinataire.recevoir`): read this mail of
+ *  the Triage's mailbox now, in the skill's own mode. Throws as `lireMailAchat` does. */
+export async function recevoirAchat(
+  m: { id: string; threadId: string },
+  ctx: { version: AgentVersion; source: RunSource; lancePar: Auteur | null; triage: BoiteTriage; triageRun: string | null },
+): Promise<AgentRun[]> {
+  const mode = modeSuivi(await lireEtat(ACHATS_SLUG, ACHATS_VERSION_INITIALE))
+  if (mode === 'off') return []
+  return [await lireMailAchat(m.id, m.threadId, { triage: ctx.triage, mode, version: ctx.version, source: ctx.source, lancePar: ctx.lancePar, triageRun: ctx.triageRun })]
 }
 
-/** The catalog's `sonder`: read the mails the Triages sorted « Achat » since the
- *  agent started (7 days at most), MAX_PAR_RELEVE per poll. */
-export async function sonder(state: AgentState, version: AgentVersion, lancePar: Auteur | null = null): Promise<AgentRun[]> {
-  const mode = modeSuivi(state)
-  if (mode === 'off' || !state.startedAt) return []
-  const depuis = Math.max(new Date(state.startedAt).getTime(), Date.now() - FENETRE_MS)
-  const miens = await lireRuns(ACHATS_SLUG)
-  const runs: AgentRun[] = []
-  for (const t of ACHATS_TRIAGES) {
-    const mails = aLire(await lireRuns(t.slug), miens, depuis).slice(0, MAX_PAR_RELEVE - runs.length)
-    for (const x of mails) {
-      try {
-        runs.push(await lireMailAchat(x.id, x.threadId, { triage: t, mode, version, source: 'triage', lancePar, triageRun: x.triageRun }))
-      } catch (err) {
-        const erreur = err instanceof Error ? err.message : String(err)
-        console.error(`[agents] ${ACHATS_SLUG}: ${x.id} failed:`, erreur)
-        const run: AgentRun = {
-          id: nouvelIdRun(), slug: ACHATS_SLUG, createdAt: new Date().toISOString(), source: 'triage', mode: mode === 'essai' ? 'essai' : 'actif', lancePar,
-          message: { id: x.id, threadId: x.threadId, de: '', sujet: '', date: '' }, fichiers: [], version: version.version, model: version.model,
-          statut: 'erreur', erreur, competence: COMPETENCE_SUIVI,
-          resultat: { boite: t.boite, triageRun: x.triageRun, lecture: null, doutes: [], phrase: '', idachat: null, nouveau: false, point: null } satisfies ResultatAchat as unknown as Record<string, unknown>,
-          resume: `Lecture impossible : ${erreur.slice(0, 200)}`, coutUsd: 0, dureeMs: 0,
-        }
-        await ajouterRun(run)
-        runs.push(run)
-      }
-    }
-  }
-  return runs
+/** The catalog's `sonder`: he has nothing to poll (declenchement « triage »). */
+export async function sonder(): Promise<AgentRun[]> {
+  throw new Error('Tricobot lit un mail d’achat quand le Triage de sa boîte le lui transmet : il n’a rien à relever.')
 }
 
 // ── A person's answer (Gmail extension) ──────────────────

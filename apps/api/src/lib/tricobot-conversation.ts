@@ -16,7 +16,7 @@
 
 import { lireRuns, noteBinaire, type AgentRun, type Evaluation, type RunStatut } from './agents/store.js'
 import { correctionTransmet, resultatTriage } from './agents/triage/agent.js'
-import { TRIAGES, triageDe } from './agents/triage/constantes.js'
+import { TRIAGES, transmetA, triageDe, triageDeBoite } from './agents/triage/constantes.js'
 import { masquerRunTriage } from './agents/triage/acces.js'
 import { vuesDuFil, type VuePointAchat } from './agents/achats/agent.js'
 import { CATEGORIES } from './agents/triage/categories.js'
@@ -313,6 +313,7 @@ export interface EntreeConversation {
 /** Every message of the conversation some agent handled, oldest first. Pure. */
 export function construireConversation(e: EntreeConversation): ConversationVue {
   const agents = agentsDeLaBoite(e.boite)
+  const triageBoite = e.boite ? triageDeBoite(e.boite) : TRIAGES[0]
   const threadId = e.threadId?.toLowerCase() ?? null
   const ids = new Set(e.messageIds.map((i) => i.toLowerCase()))
   const messages = new Map<string, MessageVue>()
@@ -353,7 +354,9 @@ export function construireConversation(e: EntreeConversation): ConversationVue {
     boite: e.boite,
     suivie: agents.size > 0,
     messages: [...messages.values()].sort((a, b) => a.date.localeCompare(b.date)),
-    categories: CATEGORIES.map((c) => ({ cle: c.cle, libelle: c.libelle, description: c.description, agent: c.cible ?? null })),
+    // `agent`: the one this mailbox's Triage hands the category to, null when another
+    // mailbox feeds it (no promise of a hand-over that will not happen).
+    categories: CATEGORIES.map((c) => ({ cle: c.cle, libelle: c.libelle, description: c.description, agent: triageBoite && transmetA(triageBoite, c.cible) ? c.cible : null })),
   }
 }
 

@@ -213,8 +213,9 @@ async function tick(): Promise<void> {
       const state = await t.lireEtat()
       if (state.mode === 'off' || estVerrouille(t.cle)) continue
       const d = t.declenchement
-      // Started from a screen only (Planning atelier): the timer never runs it.
-      if (d.type === 'ecran') continue
+      // Started from a screen only (Planning atelier), or handed its mails by a Triage
+      // (Achats › Divers): the timer never runs it.
+      if (d.type === 'ecran' || d.type === 'triage') continue
       if (d.type === 'releve') {
         if (now - (dernierReleve.get(t.cle) ?? 0) < d.intervalleMs - 5_000) continue
         dernierReleve.set(t.cle, now)

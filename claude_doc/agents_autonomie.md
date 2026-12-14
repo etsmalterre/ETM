@@ -556,10 +556,28 @@ l'information » : il l'entre dans ETM (`achat_divers`, migration `0126`), puis 
 le mail. Le widget « Suivi des achats » du tableau de bord montre les achats en cours.
 
 - **Une boîte à la fois, celle d'Isabelle d'abord** (`ACHATS_TRIAGES` dans
-  `achats/constantes.ts`). Il ne lit pas la boîte lui-même : il prend les mails que le
-  **Triage** de cette boîte a classés « Achat » (catégorie `achat`, prompt Triage v4,
-  livré pour une boîte suivie seulement : contact@ reste en v3). Le Triage reste le seul
-  lecteur de la boîte.
+  `achats/constantes.ts`). Il ne lit pas la boîte lui-même : le **Triage** de cette
+  boîte reste son seul lecteur (catégorie `achat`, prompt Triage v4, livré pour une
+  boîte suivie seulement : contact@ reste en v3).
+- **C'est le Triage qui le déclenche** (Vincent 2026-12-14, le jour même : « l'agent
+  triage pourrait envoyer directement les emails de cette catégorie à l'agent achats
+  divers, et lui pourrait traiter ça dans la foulée », plutôt qu'un réveil toutes les
+  2 minutes). Le Triage d'une boîte suivie lui **transmet** chaque mail qu'il classe
+  « Achat », aussitôt trié, comme celui de contact@ transmet un BL ou une facture
+  (`triage/transmission.ts`, `recevoirAchat`). Chaque boîte ne transmet qu'à ses
+  agents (`BoiteTriage.cibles` : contact@ vers BL, Factures, Transport ; isabelle@ vers
+  Achats). L'agent n'a **ni relevé ni secours** (`declenchement: { type: 'triage' }`,
+  pas de « Relever maintenant ») : un mail classé « Achat » pendant qu'il est à l'arrêt
+  ne lui est pas transmis ; une lecture qui échoue reste une transmission en erreur du
+  Triage, retentée à ses relevés suivants (3 fois au plus, sur 3 jours) ; corriger un
+  mail vers « Achat » le lui transmet (mail de 7 jours au plus).
+- **Quand le Triage ne lui passe rien, il le dit** (`achats/relais.ts`). Le 2026-12-14 la
+  compétence a été mise en supervisé alors que le Triage d'Isabelle tournait encore sur
+  son premier prompt : les mails Amazon partaient en « Indésirable » et rien ne disait
+  pourquoi l'agent restait sans mail. Désormais, agent en service et Triage à l'arrêt,
+  en essai, ou sur un prompt qui ne décrit pas « Achat » (`promptDecrit`) : sa carte
+  dans Agents IA est **rouge** et dit quoi faire (mettre le Triage en service, publier
+  la version livrée de son prompt). Agent à l'arrêt : c'est seulement écrit.
 - **Le modèle lit, le code vérifie** (`lecture.ts`) : le marchand, le numéro de commande,
   les articles, l'étape (commande, expédition, en cours de livraison, livré, retard,
   annulation), les dates, le transporteur et le suivi, avec le passage du mail qui le dit.

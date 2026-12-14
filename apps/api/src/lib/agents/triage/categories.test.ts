@@ -84,12 +84,12 @@ describe('prompt v4 (2026-12-14)', () => {
     }
     expect(p).toBe(TRIAGE_PROMPT_V3)
   })
-  it('gives the purchases their own category, out of indesirable and transport, with no hand-off', () => {
+  it('gives the purchases their own category, out of indesirable and transport, handed to Achats › Divers', () => {
     expect(TRIAGE_PROMPT_V4).toContain('- achat : suivi d’un achat en ligne')
     expect(TRIAGE_PROMPT_V4).toContain('8. Le suivi d’un achat en ligne')
     expect(TRIAGE_PROMPT_V4).not.toContain('achat personnel')
     expect(categorie('achat')).toMatchObject({ libelle: 'Achat' })
-    expect(categorie('achat')!.cible).toBeUndefined()
+    expect(categorie('achat')!.cible).toBe('suivi-achats')
     expect(libelleGmail(categorie('achat')!, null)).toBe('Tricobot/Achat')
   })
   it('adds no em dash', () => {

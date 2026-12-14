@@ -31,7 +31,14 @@ describe('the folder « Triage » (Vincent 2026-12-11)', () => {
     // contact@ is not followed: it stays on v3.
     expect(triages.find((a) => a.slug === 'triage')!.promptLivre?.prompt).toBe(TRIAGE_PROMPT_V3)
     expect(i.confianceParDefaut).toBe(true)
-    expect(i.modes.actif).not.toMatch(/transmet aux agents/)
+    // It feeds one agent, and says which; contact@ stays the head of the dyers' agents.
+    expect(i.modes.actif).toBe('Trie, pose les libellés Gmail et transmet à Achats › Divers.')
+    expect(i.description).toMatch(/Achat → Achats › Divers/)
+    expect(i.ecritures.join(' ')).not.toMatch(/Flux Ennoblisseur/)
+    const c = triages.find((a) => a.slug === 'triage')!
+    expect(c.modes.actif).toBe('Trie, pose les libellés Gmail et transmet aux agents.')
+    expect(c.ecritures.join(' ')).toMatch(/BL ennoblisseur → Flux Ennoblisseur/)
+    expect(c.ecritures.join(' ')).not.toMatch(/Achats › Divers/)
     expect(i.description).toMatch(/réservés à isabelle@etsmalterre\.com et vincent@etsmalterre\.com/)
   })
 

@@ -39,11 +39,14 @@ export function noterReleveTriage(now = Date.now()): void {
   dernierReleveReussi = now
 }
 
-export type SourceMails = 'triage' | 'boite' | 'secours'
+/** `bloque` (achats/relais.ts): an agent fed by a Triage alone, in service, that
+ *  receives nothing because of that Triage — something to do now, said with the action. */
+export type SourceMails = 'triage' | 'boite' | 'secours' | 'bloque'
 
 export interface Relais {
   /** triage = handed by the Triage; boite = the agent reads the mailbox (Triage
-   *  not in service); secours = it does too, because the Triage is failing. */
+   *  not in service); secours = it does too, because the Triage is failing;
+   *  bloque = nothing reaches it, and `raison` says what to do. */
   source: SourceMails
   /** For the screen, in French. */
   raison: string

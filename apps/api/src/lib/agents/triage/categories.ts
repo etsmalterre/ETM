@@ -22,7 +22,8 @@ export interface Categorie {
   libelle: string
   /** One line for the screen (the prompt carries its own definitions). */
   description: string
-  /** The agent this category's mails are handed to (slug), if any. */
+  /** The agent this category's mails are handed to (slug), if any: by the Triage of a
+   *  mailbox that names it in its `cibles` (constantes.ts), never by another. */
   cible?: string
   /** Gmail label nested by sub-category (« Tricobot/BL ennoblisseur/MATEL »). */
   detailGmail?: boolean
@@ -42,9 +43,9 @@ export const CATEGORIES: readonly Categorie[] = [
   { cle: 'sous_traitant', libelle: 'Échange sous-traitant', description: 'Échange avec un ennoblisseur ou un sous-traitant hors BL et facture : point du jour, plan de charge, question sur un lot.', cible: 'bl-ennoblisseur' },
   { cle: 'fournisseur', libelle: 'Fournisseur', description: 'Achat de fil ou de fournitures : confirmation de commande, offre, délai, livraison d’un fournisseur.' },
   // Since v4 (2026-12-14, Vincent): the notifications of an online purchase we made, apart.
-  // No hand-off (`cible`): the agent « Achats divers » (lib/agents/achats/) reads the
-  // Triage's runs of the mailboxes it follows, so a Triage that only labels stays one.
-  { cle: 'achat', libelle: 'Achat', description: 'Suivi d’un achat en ligne passé chez un marchand (Amazon, Manutan, LDLC…) : commande confirmée, expédiée, en cours de livraison, livrée, retardée ou annulée.' },
+  // Handed to the agent « Achats › Divers » (lib/agents/achats/) by the Triage of a mailbox
+  // whose purchases are followed (constantes.ts `cibles`: isabelle@), as a BL is to its agent.
+  { cle: 'achat', libelle: 'Achat', description: 'Suivi d’un achat en ligne passé chez un marchand (Amazon, Manutan, LDLC…) : commande confirmée, expédiée, en cours de livraison, livrée, retardée ou annulée.', cible: 'suivi-achats' },
   { cle: 'transport', libelle: 'Transport', description: 'Enlèvement, suivi d’expédition, information d’un transporteur (hors facture).' },
   { cle: 'facture_fournisseur', libelle: 'Facture fournisseur', description: 'Facture, relevé, avis de prélèvement ou relance d’un fournisseur ou prestataire (hors sous-traitants et transporteurs).' },
   // Since v3 (2026-12-10): the carriers' invoices apart, the ones Expe › Transporteurs checks.
@@ -63,6 +64,14 @@ export const CLES_CATEGORIES = CATEGORIES.map((c) => c.cle)
 
 export function categorie(cle: string): Categorie | undefined {
   return CATEGORIES.find((c) => c.cle === cle)
+}
+
+/** Whether a Triage prompt describes a category: its own line « - cle : … » in the list
+ *  the model chooses from (prompt.ts). A key the prompt does not describe stays in the
+ *  schema's enum, but the model is never told when to choose it (isabelle@ ran its first
+ *  prompt, without « achat », while the agent behind waited: achats/relais.ts). Pure. */
+export function promptDecrit(prompt: string, cle: string): boolean {
+  return new RegExp(`^\\s*- ${cle} :`, 'm').test(prompt)
 }
 
 /** Known keys, deduplicated, in the given order; « autre » when nothing is left. */

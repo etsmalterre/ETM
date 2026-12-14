@@ -2,7 +2,7 @@
 // and the Gmail extension's conversation. No import but the Triage's own
 // constants (no cycle: catalog.ts imports the agent, the agent imports this).
 
-import { TRIAGES, TRIAGE_ISABELLE_SLUG, type BoiteTriage } from '../triage/constantes.js'
+import { TRIAGES, type BoiteTriage } from '../triage/constantes.js'
 
 export const ACHATS_SLUG = 'suivi-achats'
 /** Its names on every screen of the console: the group « Achats » and, under it, its one
@@ -18,10 +18,11 @@ export const COMPETENCE_SUIVI = 'suivi'
 /** The Triage category whose mails it reads (triage/categories.ts). */
 export const CATEGORIE_ACHAT = 'achat'
 
-/** The mailboxes whose purchases are followed, each through its own Triage
- *  (Vincent 2026-12-14: « on commencerait par le mettre sur la boîte à Isa »).
- *  Another mailbox = one more entry: its Triage must sort « Achat ». */
-export const ACHATS_TRIAGES: readonly BoiteTriage[] = TRIAGES.filter((t) => t.slug === TRIAGE_ISABELLE_SLUG)
+/** The mailboxes whose purchases are followed: those whose Triage hands him its mails
+ *  sorted « Achat » (triage/constantes.ts `cibles`, ONE fact; Vincent 2026-12-14: « on
+ *  commencerait par le mettre sur la boîte à Isa »). Another mailbox = this agent's slug
+ *  in its Triage's `cibles`, and a prompt of that Triage that knows the category. */
+export const ACHATS_TRIAGES: readonly BoiteTriage[] = TRIAGES.filter((t) => t.cibles.includes(ACHATS_SLUG))
 
 /** The followed mailbox of that address (case ignored), undefined when it is not followed. */
 export const boiteSuivie = (boite: string | null | undefined): BoiteTriage | undefined => {
@@ -50,7 +51,7 @@ export const boiteEssai = (boite: string | null | undefined): BoiteTriage | unde
   if (!essaiDev() || !b) return undefined
   const triage = TRIAGES.find((t) => t.boite.toLowerCase() === b)
   if (triage?.lecteurs) return undefined
-  return { slug: 'essai-dev', boite: b, transmet: false, lecteurs: triage ? null : [b] }
+  return { slug: 'essai-dev', boite: b, cibles: [], lecteurs: triage ? null : [b] }
 }
 
 /** The shared mailboxes a dev trial may read (empty in production). */

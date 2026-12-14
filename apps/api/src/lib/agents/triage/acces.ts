@@ -51,6 +51,16 @@ export function masquerRunTriage(r: AgentRun): AgentRun {
   if ('raison' in res) res.raison = ''
   if (Array.isArray(res.piecesJointes)) res.piecesJointes = []
   if (Array.isArray(res.corrections)) res.corrections = (res.corrections as Array<Record<string, unknown>>).map((c) => ({ ...c, commentaire: '' }))
+  // A Triage's hand-offs: the line of each run of the agent behind is what THAT agent read
+  // in the mail (« Achats › Divers »: the purchase), and a failed hand-off's reason may
+  // quote it. Who got the mail and how it went stay.
+  if (Array.isArray(res.transmissions)) {
+    res.transmissions = (res.transmissions as Array<Record<string, unknown>>).map((x) => ({
+      ...x,
+      ...(x.statut === 'erreur' ? { raison: '' } : {}),
+      runs: Array.isArray(x.runs) ? (x.runs as Array<Record<string, unknown>>).map((r) => ({ ...r, resume: '' })) : [],
+    }))
+  }
   // « Achats divers »: what he read in the mail (the purchase, the passage cited, his
   // doubts) and the one line that says it. The point's state stays (the numbers).
   const achat = r.slug === ACHATS_SLUG
