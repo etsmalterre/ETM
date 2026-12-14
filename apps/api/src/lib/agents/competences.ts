@@ -168,8 +168,9 @@ export function mesurer(points: readonly PointMesure[]): Mesures {
 }
 
 /** What one execution brings to a measure: its points counted for it, against
- *  it, and still waiting for a person. */
-export interface Apport { plus: number; moins: number; attente: number }
+ *  it, still waiting for a person, and « non revu » (Fiabilité only: done alone
+ *  in autonomie, nobody has to look, so it neither waits nor counts; doctrine §4). */
+export interface Apport { plus: number; moins: number; attente: number; nonRevu: number }
 
 export interface ApportMesures { fiabilite: Apport; autonomie: Apport; discernement: Apport }
 
@@ -180,12 +181,14 @@ export interface ApportMesures { fiabilite: Apport; autonomie: Apport; discernem
  *  asked: a fact it records either way). No discernement there: nobody is asked,
  *  and whether asking was right is the answer of the person asked. Pure. */
 export function apportMesures(points: readonly PointMesure[]): ApportMesures {
-  const vide = (): Apport => ({ plus: 0, moins: 0, attente: 0 })
+  const vide = (): Apport => ({ plus: 0, moins: 0, attente: 0, nonRevu: 0 })
   const a: ApportMesures = { fiabilite: vide(), autonomie: vide(), discernement: vide() }
   for (const p of points) {
     if (p.decision !== 'aide') {
       if (JUGE_OK.has(p.statut)) a.fiabilite.plus++
       else if (JUGE_KO.has(p.statut)) a.fiabilite.moins++
+      // Done alone and untouched: nobody is awaited, so never a waiting point (Vincent 2026-12-14).
+      else if (p.statut === 'autonome') a.fiabilite.nonRevu++
       else a.fiabilite.attente++
     }
     if (p.decision !== 'aide') { a.autonomie.plus++; continue }
@@ -197,6 +200,12 @@ export function apportMesures(points: readonly PointMesure[]): ApportMesures {
   }
   return a
 }
+
+/** True when the execution was done alone: one of its points was written by the
+ *  agent without a person (mode autonomie, drawn). It stays true once a person
+ *  judged that point: « fait seul » is a fact about the run, the Fiabilité says
+ *  what became of it (Agents IA › Exécutions, Vincent 2026-12-14). Pure. */
+export const faitSeul = (points: readonly Pick<PointMesure, 'autonome'>[]): boolean => points.some((p) => !!p.autonome)
 
 // ── Up / down (doctrine §5) ──────────────────────────────
 

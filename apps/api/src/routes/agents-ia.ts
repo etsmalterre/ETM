@@ -61,7 +61,7 @@ import { DESTINATAIRES } from '../lib/agents/triage/transmission.js'
 import { relaisTriage } from '../lib/agents/triage/relais.js'
 import { relaisAchats } from '../lib/agents/achats/relais.js'
 import { etatReprise, lancerReprise, RepriseRefusee, REPRISE_JOURS_MAX } from '../lib/agents/triage/reprise.js'
-import { apportMesures, conseiller, libelleEtat, mesurer, MODES_COMPETENCE, FENETRE_DEFAUT, type ModeCompetence } from '../lib/agents/competences.js'
+import { apportMesures, conseiller, faitSeul, libelleEtat, mesurer, MODES_COMPETENCE, FENETRE_DEFAUT, type ModeCompetence } from '../lib/agents/competences.js'
 import { changerModeCompetence, etatCompetence, horsScore, modePlafonne, noteBinaire, reglerCycle } from '../lib/agents/store.js'
 import { competenceDuRun as competenceDuRunFlux, runsDesCompetences } from '../lib/agents/flux-ennoblisseur/competences-flux.js'
 import { mailsDuFlux } from '../lib/agents/flux-ennoblisseur/mails.js'
@@ -220,13 +220,15 @@ function dernierControle(runs: AgentRun[]) {
 }
 
 /** A run of an agent with skills: what its own point brings to the three measures
- *  (doctrine §4), for the runs list and the run dialog. A BL is one point, read on
+ *  (doctrine §4) and whether it was done alone, for the runs list and the run dialog. A BL is one point, read on
  *  the run itself: the run's row says what it is about (`reference`). An agent
  *  without skills, or a run no skill had: nothing. */
 function apportDuRun(def: AgentDef, r: AgentRun) {
   const c = def.competences?.find((x) => x.cle === competenceDe(def, r))
   if (!c?.pointsDuRun) return {}
-  return { apport: apportMesures(c.pointsDuRun(r)), reference: c.reference?.(r) ?? null }
+  const points = c.pointsDuRun(r)
+  // `seul`: the run was done alone (autonomie), whatever a person said of it since.
+  return { apport: apportMesures(points), reference: c.reference?.(r) ?? null, seul: faitSeul(points) }
 }
 
 /** A run without the heavy parts (OCR text, findings) for lists. */

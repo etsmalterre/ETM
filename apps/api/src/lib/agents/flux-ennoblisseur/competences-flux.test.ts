@@ -18,6 +18,18 @@ describe('the BL point of a run in service', () => {
     expect(pointsBl([run({ evaluation: note('echec') })])).toMatchObject([{ decision: 'saisie', statut: 'corrigee' }])
   })
 
+  it('a BL Tricobot received alone is an autonomous point: non revu, then judged by a correction', () => {
+    const seul = { ecriture: { seul: { le: '2026-12-14T15:33:00Z', rouleaux: 12 } } }
+    expect(pointsBl([run({ resultat: seul })])).toMatchObject([{ decision: 'saisie', statut: 'autonome', autonome: true }])
+    // A roll corrected afterwards scores the run (échec): corrected, and still done alone.
+    expect(pointsBl([run({ resultat: seul, evaluation: note('echec') })])).toMatchObject([{ decision: 'saisie', statut: 'corrigee', autonome: true }])
+    // Drawn alone but left to a person (a check was raised): an ordinary supervised point.
+    const refuse = pointsBl([run({ resultat: { ecriture: { seulRefuse: 'Un contrôle a été levé sur ce BL : il attend une personne.' } } })])
+    expect(refuse).toMatchObject([{ decision: 'saisie', statut: 'a_revoir' }])
+    expect(refuse[0].autonome).toBeUndefined()
+    expect(mesurer(pointsBl([run({ resultat: seul })]))).toMatchObject({ nonRevus: 1, aRevoir: 0 })
+  })
+
   it('a BL left to a person is an aide: the score a pilot gives it says whether asking was right', () => {
     // Blocked on a roll printed twice, the person had it cut: asking was right.
     expect(pointsBl([run({ statut: 'verifie', verification: verifie, evaluation: note('reussite') })]))
@@ -60,7 +72,7 @@ describe('the BL point of a run in service', () => {
   })
 
   it('one run brings one point to the measures that apply to it', () => {
-    const z = { plus: 0, moins: 0, attente: 0 }
+    const z = { plus: 0, moins: 0, attente: 0, nonRevu: 0 }
     // It asked and was right to: nothing on the fiabilité, −1 autonomie, +1 discernement.
     expect(apportMesures(pointsBl([run({ statut: 'verifie', verification: verifie, evaluation: note('reussite') })])))
       .toEqual({ fiabilite: z, autonomie: { ...z, moins: 1 }, discernement: { ...z, plus: 1 } })

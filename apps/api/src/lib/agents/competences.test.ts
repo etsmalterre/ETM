@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aideInutile, apportMesures, conseiller, crantSuivant, mesurer, nouveauBloc, tirer, type PointMesure } from './competences.js'
+import { aideInutile, apportMesures, conseiller, crantSuivant, faitSeul, mesurer, nouveauBloc, tirer, type PointMesure } from './competences.js'
 
 const p = (x: Partial<PointMesure>): PointMesure => ({ decision: 'saisie', statut: 'validee', le: '2026-11-05T10:00', ...x })
 
@@ -78,7 +78,21 @@ describe('the three measures (doctrine §4)', () => {
 
 describe('what one execution brings to the measures', () => {
   const le = '2026-11-11T08:00:00.000Z'
-  const z = { plus: 0, moins: 0, attente: 0 }
+  const z = { plus: 0, moins: 0, attente: 0, nonRevu: 0 }
+  it('a point done alone is « non revu », never waiting, until a person judges it', () => {
+    // Untouched: nobody is awaited, it counts neither for nor against the fiabilité.
+    const seul = apportMesures([{ decision: 'saisie', statut: 'autonome', autonome: true, le }])
+    expect(seul.fiabilite).toEqual({ ...z, nonRevu: 1 })
+    expect(seul.autonomie).toEqual({ ...z, plus: 1 })
+    // Corrected later: a fiabilité failure, and still a run done alone.
+    const corrige: PointMesure[] = [{ decision: 'saisie', statut: 'corrigee', autonome: true, le }]
+    expect(apportMesures(corrige).fiabilite).toEqual({ ...z, moins: 1 })
+    expect(faitSeul(corrige)).toBe(true)
+    // Supervisé: proposed, waiting for its validation.
+    const supervise: PointMesure[] = [{ decision: 'saisie', statut: 'a_revoir', le }]
+    expect(apportMesures(supervise).fiabilite).toEqual({ ...z, attente: 1 })
+    expect(faitSeul(supervise)).toBe(false)
+  })
   it('counts each point for, against, or waiting', () => {
     const a = apportMesures([
       { decision: 'saisie', statut: 'validee', le },

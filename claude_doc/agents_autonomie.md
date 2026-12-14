@@ -199,6 +199,17 @@ Ce que fait la personne, et ce que ça compte :
 - Un point **autonome** n'attend personne. S'il est corrigé plus tard (la ligne
   modifiée à la main), c'est un échec de fiabilité. Tant que personne n'y touche,
   il est « non revu » : affiché à part, jamais compté comme une réussite.
+  **Dans la console, Exécutions** (Vincent, 2026-12-14) : une exécution faite
+  seule porte un éclair vert devant sa date (« Fait seul » au survol, le vert
+  et l'éclair du mode Autonome), et le garde une fois jugée ; sa Fiabilité montre le jeton
+  « non revu » (œil barré, gris plein) au lieu de l'horloge d'un point qui
+  attend, puis −1 si un rouleau est corrigé. Une pastille « Faits seuls » les
+  filtre. L'API donne le fait par exécution (`seul`, `faitSeul`) et le compte
+  à part (`apport.fiabilite.nonRevu`, `apportMesures`) ; le BL le lit sur son
+  run (`ecriture.seul`, `pointsBl`). Le « +1 Autonomie » ne dit pas cela : il
+  veut dire « a agi sans demander », en supervisé aussi. Pas encore montré : le
+  BL tiré seul et rendu à une personne parce qu'un contrôle s'est levé
+  (`ecriture.seulRefuse`).
 - Modifier à la main une valeur que Tricobot a écrite et qui attendait sa
   validation compte comme une correction (« modifiée depuis la ligne »).
 - Le score reste binaire par point, comme partout ailleurs (`retours.ts`) : un

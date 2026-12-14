@@ -57,7 +57,9 @@ export const runsDesCompetences = <R extends Pick<AgentRun, 'competence' | 'stat
  *  in Agents IA answers « was it right to ask? », the Discernement (Vincent
  *  2026-11-11: réussite = the block was justified, échec = it could decide alone).
  *  Not scored yet = still waiting for a person, whether or not the run was marked
- *  « vérifié » (handling the BL by hand is not judging the request). In
+ *  « vérifié » (handling the BL by hand is not judging the request). A BL Tricobot
+ *  received alone (autonomie) is an autonomous point: « non revu » until a person
+ *  corrects a roll of it. In
  *  observation (essai) the same points, judged by the rolls received
  *  (bl-observation.ts). Errors, ignored mails, PDF tests are no decision. */
 export function pointsBl(runs: readonly AgentRun[]): PointMesure[] {
@@ -84,7 +86,15 @@ export function pointsBl(runs: readonly AgentRun[]): PointMesure[] {
       continue
     }
     if (r.statut !== 'ecrit') continue
-    out.push({ decision: 'saisie', statut: note === 'reussite' ? 'validee' : note === 'echec' ? 'corrigee' : 'a_revoir', le: r.createdAt })
+    // Received alone by Tricobot (autonomie, `ecriture.seul`): nobody has to look, so an
+    // unscored one is « non revu », never waiting; a roll corrected later scores it (échec).
+    const seul = !!(r.resultat as { ecriture?: { seul?: unknown } | null } | null)?.ecriture?.seul
+    out.push({
+      decision: 'saisie',
+      statut: note === 'reussite' ? 'validee' : note === 'echec' ? 'corrigee' : seul ? 'autonome' : 'a_revoir',
+      le: r.createdAt,
+      ...(seul ? { autonome: true } : {}),
+    })
   }
   return out
 }
