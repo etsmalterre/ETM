@@ -3,7 +3,7 @@ import {
   POIDS_RACK_VIDE_KG, actionTransport, blocage, cleTrajet, lireCreation, lireFait, lireModifTransport, placesAuSol, poidsBrut,
   changementsStatut, changementsTransport, journalDe, lireStatut, statutTransport, transportDe, type DocLu, type EtatModifiable, type Fait,
   type StatutTransport, type TypeFait,
-  TRANSPORTS_DEPUIS, etatBon, listeBon, suiviBon,
+  TRANSPORTS_DEPUIS, etatBon, listeBon, suiviAvis, suiviBon,
 } from './expe-transport.js'
 
 const fait = (type: TypeFait, date = '2026-11-26'): Pick<Fait, 'type' | 'date'> => ({ type, date })
@@ -258,6 +258,10 @@ describe('bodies', () => {
     expect(lireModifTransport({ nb_racks: -1 })).toBeNull()
     expect(lireModifTransport({ nb_racks: null })).toEqual({ nb_racks: null })
     expect(lireModifTransport({ numero_suivi: '  AB   12 ' })).toEqual({ numero_suivi: 'AB 12' })
+    // A tracking link is a web address or nothing (lib/expe-lien-suivi.ts).
+    expect(lireModifTransport({ lien_suivi: ' www.transporteur.fr/suivi/ABC ' })).toEqual({ lien_suivi: 'https://www.transporteur.fr/suivi/ABC' })
+    expect(lireModifTransport({ lien_suivi: '' })).toEqual({ lien_suivi: '' })
+    expect(lireModifTransport({ lien_suivi: 'javascript:alert(1)' })).toBeNull()
     expect(lireModifTransport({ livraison_prevue: '2026-12-01' })).toEqual({ livraison_prevue: '2026-12-01' })
     expect(lireModifTransport({ livraison_prevue: '01/12/2026' })).toBeNull()
   })
@@ -288,7 +292,7 @@ describe('the weighed load', () => {
 
 describe('changementsTransport', () => {
   const avant: EtatModifiable = {
-    transporteur: 'LACHAL 59', nb_racks: 3, numero_suivi: '', recepisse: '', enlevement_prevu: null, livraison_prevue: null, poids_pese: null,
+    transporteur: 'LACHAL 59', nb_racks: 3, numero_suivi: '', recepisse: '', lien_suivi: '', enlevement_prevu: null, livraison_prevue: null, poids_pese: null,
     prix_convenu: null, offre_retenue: '', commentaire: '',
   }
   it('names each field that changed, before and after', () => {
@@ -302,6 +306,11 @@ describe('changementsTransport', () => {
     expect(changementsTransport(avant, { ...avant, numero_suivi: 'X1', recepisse: '65478637' })).toEqual([
       { champ: 'N° de suivi', avant: '', apres: 'X1' },
       { champ: 'Récépissé', avant: '', apres: '65478637' },
+    ])
+  })
+  it('names the tracking link pasted on the transport', () => {
+    expect(changementsTransport(avant, { ...avant, lien_suivi: 'https://suivi.transporteur.fr/t/ABC' })).toEqual([
+      { champ: 'Lien de suivi', avant: '', apres: 'https://suivi.transporteur.fr/t/ABC' },
     ])
   })
   it('is empty when nothing changed', () => {
@@ -348,8 +357,8 @@ describe('journalDe', () => {
     const k = journalDe(envoi, [brut({ id: 11, type: 'enlevement_demande', detail: { sans_mail: true, annonce_par: 'MATEL', ramasse_le: '2026-12-11' } })], [])
     expect(k.map((e) => e.titre)).toContain('Ramasse annoncée par MATEL pour le 11/12/2026')
     expect(changementsTransport(
-      { transporteur: '', nb_racks: null, numero_suivi: '', recepisse: '', enlevement_prevu: null, livraison_prevue: null, poids_pese: null, prix_convenu: null, offre_retenue: '', commentaire: '' },
-      { transporteur: '', nb_racks: 0, numero_suivi: '', recepisse: '', enlevement_prevu: null, livraison_prevue: null, poids_pese: null, prix_convenu: null, offre_retenue: '', commentaire: '' },
+      { transporteur: '', nb_racks: null, numero_suivi: '', recepisse: '', lien_suivi: '', enlevement_prevu: null, livraison_prevue: null, poids_pese: null, prix_convenu: null, offre_retenue: '', commentaire: '' },
+      { transporteur: '', nb_racks: 0, numero_suivi: '', recepisse: '', lien_suivi: '', enlevement_prevu: null, livraison_prevue: null, poids_pese: null, prix_convenu: null, offre_retenue: '', commentaire: '' },
     )).toEqual([{ champ: 'Racks', avant: '', apres: 'Sans rack' }])
   })
   it('offers to cancel a departure still standing', () => {
@@ -402,5 +411,32 @@ describe('where a bon stands in ETM', () => {
     expect(listeBon('en_transit')).toBe('en_cours')
     expect(listeBon('livre')).toBe('termines')
     expect(listeBon(null)).toBe('termines')
+  })
+})
+
+describe('what the customer may know of an avis (espace client)', () => {
+  const rien = { numero_suivi: '', recepisse: '', lien_suivi: '', faits: [] }
+  it('says nothing while no person declared it gone', () => {
+    expect(suiviAvis(rien)).toEqual({ etape: null, parti_le: null, livre_le: null, numero: '', lien: '' })
+    expect(suiviAvis({ ...rien, faits: [fait('enlevement_demande')] }).etape).toBeNull()
+  })
+  it('in transit once declared gone, delivered once declared delivered', () => {
+    expect(suiviAvis({ ...rien, faits: [fait('parti', '2026-12-08')] })).toMatchObject({ etape: 'en_transit', parti_le: '2026-12-08', livre_le: null })
+    expect(suiviAvis({ ...rien, faits: [fait('parti', '2026-12-08'), fait('livre', '2026-12-09')] }))
+      .toMatchObject({ etape: 'livre', parti_le: '2026-12-08', livre_le: '2026-12-09' })
+  })
+  it('a delivery declared without a departure is a delivery', () => {
+    expect(suiviAvis({ ...rien, faits: [fait('livre', '2026-12-08')] })).toMatchObject({ etape: 'livre', parti_le: null, livre_le: '2026-12-08' })
+  })
+  it('gives the number the carrier knows it by: the « N° de suivi », else the « Récépissé »', () => {
+    expect(suiviAvis({ ...rien, numero_suivi: '10804002089134' }).numero).toBe('10804002089134')
+    expect(suiviAvis({ ...rien, recepisse: '1973042' }).numero).toBe('1973042')
+    expect(suiviAvis({ ...rien, numero_suivi: 'Par eux même' }).numero).toBe('')
+  })
+  it('gives the link: the one pasted on the transport, else the carrier’s with the number', () => {
+    const modele = 'https://suivi.transporteur.fr/colis/{numero}'
+    expect(suiviAvis({ ...rien, numero_suivi: '10804002089134', modele }).lien).toBe('https://suivi.transporteur.fr/colis/10804002089134')
+    expect(suiviAvis({ ...rien, modele }).lien).toBe('')
+    expect(suiviAvis({ ...rien, lien_suivi: 'https://autre.fr/t/ABC', modele }).lien).toBe('https://autre.fr/t/ABC')
   })
 })

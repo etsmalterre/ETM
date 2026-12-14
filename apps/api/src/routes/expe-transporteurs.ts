@@ -109,7 +109,7 @@ expeTransporteursRouter.put('/fiches/:id', async (req: Request, res: Response) =
     if (!(await peutModifier(req, res))) return
     const id = idDe(req.params.id)
     const m = lireModifTransporteur(req.body)
-    if (!id || !m) { res.status(400).json({ error: 'validation', message: 'Modification invalide (adresse e-mail ?).' }); return }
+    if (!id || !m) { res.status(400).json({ error: 'validation', message: 'Modification invalide : vérifiez l’adresse e-mail et le lien de suivi.' }); return }
     await modifierTransporteur(id, m)
     res.json({ ok: true })
   } catch (err) {

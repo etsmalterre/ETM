@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { avancementLigne, isoDate, statutCommande, statutLigne } from './espace-commandes.js'
+import { avancementLigne, isoDate, livraisonCommande, statutCommande, statutLigne, suiviExpedition } from './espace-commandes.js'
 
 describe('statutLigne', () => {
   it('reads nothing shipped as « à venir », including an unmeasurable line', () => {
@@ -46,5 +46,43 @@ describe('avancementLigne', () => {
     expect(avancementLigne(1440, 0, { pret: 0, ennoblissement: 0, tricotage: 0 }, 1537).fil).toBe(1440)
     expect(avancementLigne(1440, 0, { pret: 0, ennoblissement: 0, tricotage: 1000 }, 1537).fil).toBe(440)
     expect(avancementLigne(1440, 800, { pret: 700, ennoblissement: 0, tricotage: 0 }, 300).fil).toBe(0)
+  })
+})
+
+describe('suiviExpedition', () => {
+  it('is null for a shipment Expe knows nothing of', () => {
+    expect(suiviExpedition(undefined)).toBeNull()
+  })
+  it('gives the customer the step, its days, the number and the link', () => {
+    expect(suiviExpedition({ etape: 'livre', parti_le: '2026-12-08', livre_le: '2026-12-09', numero: '10804002089134', lien: 'https://suivi.transporteur.fr/colis/10804002089134' }))
+      .toEqual({ etape: 'livree', partiLe: '2026-12-08', livreLe: '2026-12-09', numero: '10804002089134', lien: 'https://suivi.transporteur.fr/colis/10804002089134' })
+    expect(suiviExpedition({ etape: null, parti_le: null, livre_le: null, numero: '', lien: '' }))
+      .toEqual({ etape: null, partiLe: null, livreLe: null, numero: null, lien: null })
+  })
+})
+
+describe('livraisonCommande', () => {
+  const bl = (etape: 'en_transit' | 'livree' | null, date = '2026-12-08') => ({ date, suivi: { etape } })
+  const horsExpe = (date: string) => ({ date, suivi: null })
+  it('says nothing of an order not wholly shipped, nor of a closed one', () => {
+    expect(livraisonCommande('partielle', [bl('livree')])).toBeNull()
+    expect(livraisonCommande('en_cours', [])).toBeNull()
+    expect(livraisonCommande('soldee', [bl('livree')])).toBeNull()
+  })
+  it('is delivered when every shipment followed was declared delivered', () => {
+    expect(livraisonCommande('expediee', [bl('livree'), bl('livree')])).toBe('livree')
+  })
+  it('is in transit while one shipment is on the road', () => {
+    expect(livraisonCommande('expediee', [bl('livree'), bl('en_transit')])).toBe('en_transit')
+    expect(livraisonCommande('expediee', [bl('en_transit'), bl(null)])).toBe('en_transit')
+  })
+  it('stays « expédiée » while a shipment has not left, or is in no transport yet', () => {
+    expect(livraisonCommande('expediee', [bl('livree'), bl(null)])).toBeNull()
+    expect(livraisonCommande('expediee', [bl('livree'), horsExpe('2026-12-10')])).toBeNull()
+  })
+  it('leaves out the shipments from before Expe followed the transports: no fact, no step', () => {
+    expect(livraisonCommande('expediee', [horsExpe('2026-10-02')])).toBeNull()
+    expect(livraisonCommande('expediee', [horsExpe('2026-10-02'), bl('livree')])).toBe('livree')
+    expect(livraisonCommande('expediee', [{ date: null, suivi: null }])).toBeNull()
   })
 })

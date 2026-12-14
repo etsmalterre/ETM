@@ -3511,6 +3511,26 @@ ALTER TABLE relance_controle
   ADD COLUMN motif text NOT NULL DEFAULT 'controles' CHECK (motif IN ('controles', 'tirelle'));
 `,
   },
+  {
+    // The tracking link of a shipment (Vincent 2026-12-14, feature num-suivi,
+    // lib/expe-lien-suivi.ts): the customer reads in the espace client what
+    // Expe knows of a shipment, with a link to the carrier's own tracking.
+    // `expe_transporteur` = Expe's settings of a carrier (the legacy
+    // `transporteur` row stays as it is, like expe_sous_traitant): its
+    // `lien_suivi`, the address of its tracking page, typed once, where
+    // « {numero} » stands for the shipment's number. `envoi.lien_suivi` = a
+    // link pasted on ONE transport, which wins over the carrier's.
+    name: '0127_expe_lien_suivi',
+    sql: `
+ALTER TABLE envoi ADD COLUMN lien_suivi text NOT NULL DEFAULT '';
+CREATE TABLE expe_transporteur (
+  idtransporteur bigint PRIMARY KEY,
+  lien_suivi text NOT NULL DEFAULT '',
+  modifie_le timestamptz NOT NULL DEFAULT now()
+);
+${grantApi('SELECT, INSERT, UPDATE', 'expe_transporteur')}
+`,
+  },
 ]
 
 export interface MigrationStatus {

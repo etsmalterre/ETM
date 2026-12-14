@@ -13,11 +13,16 @@
 // « À » of every price request (migration 0099: carriers have their own
 // address for that, cotation@transports-cognard.fr…); the carrier's own mail
 // is offered when none is. A contact is archived, never deleted.
+//
+// Expe's own settings of a carrier live in `expe_transporteur` (migration
+// 0127), one row once a setting is given. The first one: `lien_suivi`, the
+// address of its public tracking page (lib/expe-lien-suivi.ts).
 
 import type { Sql } from 'postgres'
 import { z } from 'zod'
 import { mpsPg } from './mps-pg.js'
 import type { Auteur } from './expe-envoi.js'
+import { lireLien } from './expe-lien-suivi.js'
 
 export interface ContactTransporteur {
   id: number
@@ -43,6 +48,9 @@ export interface FicheTransporteur {
   commentaire: string
   /** Offered in the choice lists (Expe and ETM). */
   visible: boolean
+  /** The address of its public tracking page, « {numero} » standing for the
+   *  shipment's number; '' when it has none (lib/expe-lien-suivi.ts). */
+  lien_suivi: string
   contacts: ContactTransporteur[]
 }
 
@@ -51,9 +59,11 @@ const txt = (v: unknown): string => (v == null ? '' : String(v).trim())
 /** Every carrier with its contacts, visible ones first, by name. */
 export async function listerFiches(sql: Sql = mpsPg()): Promise<FicheTransporteur[]> {
   const [transporteurs, contacts] = await Promise.all([
-    sql<{ id: number; nom: string | null; tel: string | null; mail: string | null; commentaire: string | null; est_visible: number | null }[]>`
-      SELECT idtransporteur AS id, nom::text AS nom, tel::text AS tel, mail::text AS mail, commentaire::text AS commentaire, est_visible
-        FROM transporteur`,
+    sql<{ id: number; nom: string | null; tel: string | null; mail: string | null; commentaire: string | null; est_visible: number | null; lien_suivi: string | null }[]>`
+      SELECT t.idtransporteur AS id, t.nom::text AS nom, t.tel::text AS tel, t.mail::text AS mail, t.commentaire::text AS commentaire, t.est_visible,
+             x.lien_suivi
+        FROM transporteur t
+        LEFT JOIN expe_transporteur x ON x.idtransporteur = t.idtransporteur`,
     sql<(ContactTransporteur & { idtransporteur: number })[]>`
       SELECT id, idtransporteur, prenom, nom, fonction, tel, mail, destinataire_demande, destinataire_cotation, destinataire_facture
         FROM transporteur_contact WHERE archive_le IS NULL ORDER BY nom, prenom, id`,
@@ -67,6 +77,7 @@ export async function listerFiches(sql: Sql = mpsPg()): Promise<FicheTransporteu
       // Legacy comments carry \r line ends.
       commentaire: txt(t.commentaire).replace(/\r\n?/g, '\n'),
       visible: Number(t.est_visible) === 1,
+      lien_suivi: txt(t.lien_suivi),
       contacts: contacts.filter((c) => Number(c.idtransporteur) === Number(t.id)).map((c) => ({
         id: Number(c.id), prenom: c.prenom, nom: c.nom, fonction: c.fonction, tel: c.tel, mail: c.mail,
         destinataire_demande: c.destinataire_demande, destinataire_cotation: c.destinataire_cotation, destinataire_facture: c.destinataire_facture,
@@ -89,13 +100,17 @@ const corpsTransporteur = z.object({
   mail: mailOuVide.optional(),
   commentaire: z.string().max(2000).optional(),
   visible: z.boolean().optional(),
+  lien_suivi: z.string().max(1000).optional(),
 })
 export type ModifTransporteur = z.infer<typeof corpsTransporteur>
 
 export function lireModifTransporteur(body: unknown): ModifTransporteur | null {
   const p = corpsTransporteur.safeParse(body)
   if (!p.success || Object.values(p.data).every((v) => v === undefined)) return null
-  return p.data
+  if (p.data.lien_suivi === undefined) return p.data
+  // Stored as a web address or not at all: the customer's browser opens it.
+  const lien = lireLien(p.data.lien_suivi)
+  return lien === null ? null : { ...p.data, lien_suivi: lien }
 }
 
 async function nomLibre(tx: Sql, nom: string, sauf: number): Promise<void> {
@@ -130,6 +145,11 @@ export async function modifierTransporteur(id: number, m: ModifTransporteur, sql
     if (m.mail !== undefined) await tx`UPDATE transporteur SET mail = ${m.mail} WHERE idtransporteur = ${id}`
     if (m.commentaire !== undefined) await tx`UPDATE transporteur SET commentaire = ${m.commentaire} WHERE idtransporteur = ${id}`
     if (m.visible !== undefined) await tx`UPDATE transporteur SET est_visible = ${m.visible ? 1 : 0} WHERE idtransporteur = ${id}`
+    if (m.lien_suivi !== undefined) {
+      await tx`
+        INSERT INTO expe_transporteur (idtransporteur, lien_suivi, modifie_le) VALUES (${id}, ${m.lien_suivi}, now())
+        ON CONFLICT (idtransporteur) DO UPDATE SET lien_suivi = EXCLUDED.lien_suivi, modifie_le = now()`
+    }
   })
 }
 

@@ -14,6 +14,14 @@
 // out: who knits or dyes, their dates and urgencies, the earliest date and its margin, the line's red / amber
 // colour (our to-do list, not the order's state), launch dates, yarn orders.
 //
+// Shown since 2026-12-14 (Vincent, feature num-suivi): what Expe knows of the trip of each shipment, because an
+// order read « expédiée » then « soldée » with nothing in between: in transit / delivered with their day (a person
+// declares them in Expe), the number the carrier knows it by and the link to the carrier's own tracking
+// (`suivi`, lib/expe-transport.ts `suiviAvis`), and for an order wholly shipped where its shipments stand
+// (`livraison`). What stays out: the delivery day the carrier announced (decided the same day: the customer would
+// read it as our promise), the pickup request, the racks, the weight weighed, the transport's price, its comment,
+// its journal and files, the récépissé as such.
+//
 // Status: ETM's only order status is est_soldee, closed by hand. The customer sees what actually shipped
 // (statutCommande below). « Expédié » is ETM's own figure (lineReservationAggregates: rolls of the line with
 // état Expédié or on a shipment; divers: the expedition_divers ledger). Donation orders are not the customer's.
@@ -24,6 +32,8 @@ import { pickVal } from './accented-keys.js'
 import { stripRtf } from './rtf-utils.js'
 import { SEUIL_EXPEDIE } from './statut-ligne-client.js'
 import { commandesEnPreparation, estEnPreparation } from './preparation-commande.js'
+import { mpsPg } from './mps-pg.js'
+import { TRANSPORTS_DEPUIS, cleAvis, suiviDesAvis, type SuiviAvis } from './expe-transport.js'
 import { withAdresseADefinir, isAdresseADefinir } from './adresse-a-definir.js'
 import {
   diversKey,
@@ -65,6 +75,47 @@ export function statutCommande(estSoldee: boolean, lignes: StatutLigne[]): Statu
   if (lignes.length > 0 && lignes.every((s) => s === 'expediee')) return 'expediee'
   if (lignes.some((s) => s === 'partielle' || s === 'expediee')) return 'partielle'
   return 'en_cours'
+}
+
+/** The trip of a shipment, as Expe knows it (a person declares « parti » and « livré » there). */
+export interface SuiviExpedition {
+  /** null: nothing says it left yet. */
+  etape: 'en_transit' | 'livree' | null
+  /** YYYY-MM-DD */
+  partiLe: string | null
+  livreLe: string | null
+  /** The number the carrier knows the shipment by. */
+  numero: string | null
+  /** The carrier's own tracking page for it (http / https). */
+  lien: string | null
+}
+
+export function suiviExpedition(s: SuiviAvis | undefined): SuiviExpedition | null {
+  if (!s) return null
+  return {
+    etape: s.etape === 'livre' ? 'livree' : s.etape,
+    partiLe: s.parti_le,
+    livreLe: s.livre_le,
+    numero: s.numero || null,
+    lien: s.lien || null,
+  }
+}
+
+/** Where the shipments of an order wholly shipped stand; null when nothing can be said. */
+export type LivraisonCommande = 'en_transit' | 'livree'
+
+/** Only for an order « expédiée » (everything left): « livrée » when every shipment Expe follows was declared
+ *  delivered, « en transit » when one is on the road. A shipment from before Expe followed the transports
+ *  (TRANSPORTS_DEPUIS) says nothing and is left out: no fact, no step. One made since and not in a transport yet
+ *  holds the order at « expédiée ». Pure. */
+export function livraisonCommande(
+  statut: StatutCommande, expeditions: readonly { date: string | null; suivi: Pick<SuiviExpedition, 'etape'> | null }[],
+): LivraisonCommande | null {
+  if (statut !== 'expediee') return null
+  const suivies = expeditions.filter((e) => e.suivi !== null || (e.date !== null && e.date >= TRANSPORTS_DEPUIS))
+  if (suivies.length === 0) return null
+  if (suivies.every((e) => e.suivi?.etape === 'livree')) return 'livree'
+  return suivies.some((e) => e.suivi?.etape === 'en_transit') ? 'en_transit' : null
 }
 
 /** Where the matter of a line stands, in the line's unit: one figure per stage, the furthest along first — the
@@ -138,6 +189,8 @@ export interface CommandeResume {
   prochaineExpedition: string | null
   /** Malterre references on the order, for the portal's search. */
   references: string[]
+  /** An order wholly shipped: where its shipments stand (null: nothing known, or not wholly shipped). */
+  livraison: LivraisonCommande | null
 }
 
 export interface Adresse {
@@ -182,6 +235,8 @@ export interface Expedition {
   nbColis: number
   metrage: number
   poids: number
+  /** Its trip; null when Expe knows nothing of it (a shipment from before Expe, or in no transport yet). */
+  suivi: SuiviExpedition | null
 }
 
 export interface FactureCommande {
@@ -317,6 +372,7 @@ export async function listeCommandesClient(idClient: number): Promise<CommandeRe
   ])
 
   const out: CommandeResume[] = []
+  const statutParCommande = new Map<number, StatutCommande>()
   for (const h of heads) {
     const id = Number(h.IDcommande_client)
     const ls = parCommande.get(id) ?? []
@@ -333,19 +389,51 @@ export async function listeCommandesClient(idClient: number): Promise<CommandeRe
     const references = Array.from(new Set(ls
       .map((l) => resolveRefLabel(maps, Number(l.IDreference) || 0, Number(l.type_kind) || 0).label.trim())
       .filter(Boolean)))
+    const statut = statutCommande(!ouverte, statuts)
+    statutParCommande.set(id, statut)
     out.push({
       id,
       numero: h.numero != null ? Number(h.numero) : null,
       date: isoDate(h.date_commande),
       refClient: String(h.ref_client ?? '').trim() || null,
-      statut: statutCommande(!ouverte, statuts),
+      statut,
       nbLignes: ls.length,
       lignesExpediees: ouverte ? statuts.filter((s) => s === 'expediee').length : ls.length,
       montantHt: round2(ls.reduce((s, l) => s + (Number(l.quantite) || 0) * (Number(l.prix) || 0), 0)),
       prochaineExpedition: prochaine,
       references,
+      livraison: null,
     })
   }
+  // Only the orders wholly shipped and still open have a trip to tell: a handful.
+  const expediees = out.filter((c) => c.statut === 'expediee').map((c) => c.id)
+  const bls = await expeditionsSuivies(expediees)
+  for (const c of out) c.livraison = livraisonCommande(c.statut, bls.get(c.id) ?? [])
+  return out
+}
+
+/** The shipments of these orders with what Expe knows of each, for `livraisonCommande`. */
+async function expeditionsSuivies(idsCommande: number[]): Promise<Map<number, { date: string | null; suivi: SuiviExpedition | null }[]>> {
+  const out = new Map<number, { date: string | null; suivi: SuiviExpedition | null }[]>()
+  const ids = Array.from(new Set(idsCommande.filter((x) => Number.isInteger(x) && x > 0)))
+  if (ids.length === 0) return out
+  const sql = mpsPg()
+  const [avis, divers] = await Promise.all([
+    sql<{ idcommande: number; id: number; date: string | null }[]>`
+      SELECT idcommande_client AS idcommande, idexpedition AS id, date::text AS date
+        FROM expedition WHERE idsociete = 1 AND idcommande_client IN ${sql(ids)}`,
+    sql<{ idcommande: number; id: number; date: string | null }[]>`
+      SELECT idcommande_client AS idcommande, idexpedition_divers AS id, date::text AS date
+        FROM expedition_divers WHERE idcommande_client IN ${sql(ids)}`,
+  ])
+  const suivis = await suiviDesAvis(avis.map((a) => Number(a.id)), divers.map((d) => Number(d.id)), sql)
+  const ajouter = (type: 'avis' | 'avis_divers', r: { idcommande: number; id: number; date: string | null }) => {
+    const liste = out.get(Number(r.idcommande)) ?? []
+    liste.push({ date: r.date ? r.date.slice(0, 10) : null, suivi: suiviExpedition(suivis.get(cleAvis(type, Number(r.id)))) })
+    out.set(Number(r.idcommande), liste)
+  }
+  for (const a of avis) ajouter('avis', a)
+  for (const d of divers) ajouter('avis_divers', d)
   return out
 }
 
@@ -407,7 +495,7 @@ async function expeditionsCommande(idCommande: number): Promise<{ expeditions: E
     (ids) => `SELECT IDligne_expedition, IDexpedition FROM ligne_expedition WHERE IDexpedition IN (${ids})`)
   const leIds = le.map((r) => Number(r.IDligne_expedition)).filter((x) => x > 0)
   const expParLe = new Map(le.map((r) => [Number(r.IDligne_expedition), Number(r.IDexpedition)]))
-  const [fini, ecru, cartons, transporteurs] = await Promise.all([
+  const [fini, ecru, cartons, transporteurs, suivis] = await Promise.all([
     queryIn<{ le: number; metrage: number | null; poids: number | null }>(leIds,
       (ids) => `SELECT IDligne_expedition AS le, metrage, poids FROM stock_fini WHERE IDligne_expedition IN (${ids})`),
     queryIn<{ le: number; metrage: number | null; poids: number | null }>(leIds,
@@ -415,6 +503,7 @@ async function expeditionsCommande(idCommande: number): Promise<{ expeditions: E
     queryIn<{ IDexpedition_divers: number }>(diversHeads.map((h) => Number(h.IDexpedition_divers)),
       (ids) => `SELECT IDexpedition_divers FROM ligne_expedition_divers WHERE IDexpedition_divers IN (${ids})`),
     resolveTransporteurNamesCC([...heads, ...diversHeads].map((h) => Number(h.IDtransporteur) || 0)),
+    suiviDesAvis(heads.map((h) => Number(h.IDexpedition)), diversHeads.map((h) => Number(h.IDexpedition_divers))),
   ])
 
   const acc = new Map<number, { n: number; metrage: number; poids: number }>()
@@ -443,6 +532,7 @@ async function expeditionsCommande(idCommande: number): Promise<{ expeditions: E
         nbColis: 0,
         metrage: round2(a.metrage),
         poids: round2(a.poids),
+        suivi: suiviExpedition(suivis.get(cleAvis('avis', Number(h.IDexpedition)))),
       }
     }),
     ...diversHeads.filter((h) => colis.has(Number(h.IDexpedition_divers))).map((h): Expedition => ({
@@ -454,6 +544,7 @@ async function expeditionsCommande(idCommande: number): Promise<{ expeditions: E
       nbColis: colis.get(Number(h.IDexpedition_divers)) ?? 0,
       metrage: 0,
       poids: 0,
+      suivi: suiviExpedition(suivis.get(cleAvis('avis_divers', Number(h.IDexpedition_divers)))),
     })),
   ].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '') || b.numero - a.numero)
   return { expeditions, leIds, diversIds: diversHeads.map((h) => Number(h.IDexpedition_divers)) }
@@ -564,12 +655,14 @@ export async function commandeClient(idClient: number, idCommande: number): Prom
   let prochaine: string | null = null
   if (!soldee) for (const l of lignesOut) if (l.statut !== 'expediee' && l.expeditionPrevue && (!prochaine || l.expeditionPrevue < prochaine)) prochaine = l.expeditionPrevue
 
+  const statut = statutCommande(soldee, statuts)
   return {
     id: idCommande,
     numero: h.numero != null ? Number(h.numero) : null,
     date: isoDate(h.date_commande),
     refClient: String(h.ref_client ?? '').trim() || null,
-    statut: statutCommande(soldee, statuts),
+    statut,
+    livraison: livraisonCommande(statut, exp.expeditions),
     nbLignes: lignesOut.length,
     lignesExpediees: statuts.filter((s) => s === 'expediee').length,
     montantHt,

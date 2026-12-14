@@ -53,6 +53,7 @@ import { destinationDe, lieuDe, lireDeparts, type Depart, type Destination, type
 import type { AdresseEnlevement } from './expe-transports.js'
 import type { Auteur } from './expe-envoi.js'
 import { lieuxQuiCommandent } from './expe-sous-traitants.js'
+import { lienSuivi, lireLien, modelesSuivi, numeroPublic } from './expe-lien-suivi.js'
 import { blocageProspect, lireEchantillonsDocs, reporterSurProspects } from './expe-echantillons.js'
 import { colisDe, lireColis, modifierColis, type ColisBrut, type SaisieColis } from './expe-colis.js'
 import { loadEnlevementAdresse } from '../routes/expeditions.js'
@@ -174,6 +175,12 @@ export interface Transport {
   /** The carrier's own number of the shipment (Mazet's « Récépissé »): the
    *  key its invoice lines are matched by. '' when not known. */
   recepisse: string
+  /** A tracking link pasted on this transport ('' when none): it wins over
+   *  the carrier's own (lib/expe-lien-suivi.ts). */
+  lien_suivi: string
+  /** The link that opens the carrier's tracking of this transport: the one
+   *  pasted, else the carrier's with the number in it; '' when none. Computed. */
+  lien_suivi_ouvert: string
   /** Free text typed by a person in « Modifier » ('' when none). */
   commentaire: string
   nb_racks: number | null
@@ -238,6 +245,7 @@ export interface EtatModifiable {
   nb_racks: number | null
   numero_suivi: string
   recepisse: string
+  lien_suivi: string
   enlevement_prevu: string | null
   livraison_prevue: string | null
   poids_pese: number | null
@@ -619,6 +627,7 @@ interface EnvoiBrut {
   id: number
   numero_suivi: string | null
   recepisse?: string | null
+  lien_suivi?: string | null
   commentaire?: string | null
   nb_racks: number | null
   enlevement_prevu: string | null
@@ -773,6 +782,7 @@ export function changementsTransport(avant: EtatModifiable, apres: EtatModifiabl
     ['Transporteur', (s) => s.transporteur],
     ['N° de suivi', (s) => s.numero_suivi],
     ['Récépissé', (s) => s.recepisse],
+    ['Lien de suivi', (s) => s.lien_suivi],
     ['Enlèvement prévu', (s) => dateFr(s.enlevement_prevu)],
     ['Livraison au plus tard', (s) => dateFr(s.livraison_prevue)],
     ['Racks', (s) => (s.nb_racks == null ? '' : s.nb_racks === 0 ? 'Sans rack' : String(s.nb_racks))],
@@ -839,6 +849,9 @@ export function transportDe(
     transporteur_mail: unSeul ? premier.transporteur_mail : '',
     numero_suivi: txt(e.numero_suivi),
     recepisse: txt(e.recepisse),
+    lien_suivi: txt(e.lien_suivi),
+    // The carrier's own link is added by the reader (lireTransports).
+    lien_suivi_ouvert: lienSuivi({ lien: txt(e.lien_suivi), numero: numeroPublic(e.numero_suivi, e.recepisse) }),
     commentaire: txt(e.commentaire),
     nb_racks: nbRacks,
     places_sol: nbRacks != null ? placesAuSol(nbRacks) : null,
@@ -920,8 +933,14 @@ async function lireTransports(sql: Sql, envois: EnvoiBrut[], maintenant: string)
       quiCommandent,
       sesDocs.length > 0 ? null : colis.get(Number(e.id)) ?? null,
     ))
-  const consignes = await consignesLivraison(sql, transports.map((t) => t.idadresse))
-  for (const t of transports) t.consigne_livraison = consignes.get(t.idadresse) ?? ''
+  const [consignes, modeles] = await Promise.all([
+    consignesLivraison(sql, transports.map((t) => t.idadresse)),
+    modelesSuivi(sql, transports.map((t) => t.idtransporteur)),
+  ])
+  for (const t of transports) {
+    t.consigne_livraison = consignes.get(t.idadresse) ?? ''
+    t.lien_suivi_ouvert = lienSuivi({ lien: t.lien_suivi, modele: modeles.get(t.idtransporteur), numero: numeroPublic(t.numero_suivi, t.recepisse) })
+  }
   return transports
 }
 
@@ -936,7 +955,7 @@ async function consignesLivraison(sql: Sql, idsAdresse: number[]): Promise<Map<n
 }
 
 const ENVOI_COLONNES = (sql: Sql) => sql`
-  e.id, e.numero_suivi, e.recepisse, e.commentaire, e.nb_racks, e.enlevement_prevu::text AS enlevement_prevu, e.livraison_prevue::text AS livraison_prevue,
+  e.id, e.numero_suivi, e.recepisse, e.lien_suivi, e.commentaire, e.nb_racks, e.enlevement_prevu::text AS enlevement_prevu, e.livraison_prevue::text AS livraison_prevue,
   e.poids_pese::float8 AS poids_pese, e.cree_par, e.idoffre_retenue, e.prix_convenu::float8 AS prix_convenu,
   to_char(e.cree_le AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD HH24:MI:SS') AS cree_le`
 
@@ -1124,6 +1143,8 @@ export interface ModifTransport {
   idtransporteur?: number
   numero_suivi?: string
   recepisse?: string
+  /** A web address, '' = none (lib/expe-lien-suivi.ts). */
+  lien_suivi?: string
   /** Free text, '' = none. */
   commentaire?: string
   enlevement_prevu?: string | null
@@ -1142,6 +1163,7 @@ const corpsModif = z.object({
   idtransporteur: z.number().int().nonnegative().optional(),
   numero_suivi: z.string().max(400).optional(),
   recepisse: z.string().max(200).optional(),
+  lien_suivi: z.string().max(1000).optional(),
   commentaire: z.string().max(4000).optional(),
   enlevement_prevu: jour.nullable().optional(),
   livraison_prevue: jour.nullable().optional(),
@@ -1166,6 +1188,11 @@ export function lireModifTransport(body: unknown): ModifTransport | null {
     out.recepisse = d.recepisse.replace(/\s+/g, ' ').trim()
     if (out.recepisse.length > 60) return null
   }
+  if (d.lien_suivi !== undefined) {
+    const lien = lireLien(d.lien_suivi)
+    if (lien === null) return null
+    out.lien_suivi = lien
+  }
   // Lines kept (a note can be a short list), blanks at the ends and runs of
   // empty lines dropped.
   if (d.commentaire !== undefined) out.commentaire = d.commentaire.replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim()
@@ -1185,6 +1212,7 @@ export async function modifierTransport(idenvoi: number, m: ModifTransport, par:
       ...(m.nb_racks !== undefined && { nb_racks: m.nb_racks }),
       ...(m.numero_suivi !== undefined && { numero_suivi: m.numero_suivi }),
       ...(m.recepisse !== undefined && { recepisse: m.recepisse }),
+      ...(m.lien_suivi !== undefined && { lien_suivi: m.lien_suivi }),
       ...(m.commentaire !== undefined && { commentaire: m.commentaire }),
       ...(m.enlevement_prevu !== undefined && { enlevement_prevu: m.enlevement_prevu }),
       ...(m.livraison_prevue !== undefined && { livraison_prevue: m.livraison_prevue }),
@@ -1213,6 +1241,7 @@ export async function modifierTransport(idenvoi: number, m: ModifTransport, par:
     if (m.nb_racks !== undefined) await tx`UPDATE envoi SET nb_racks = ${m.nb_racks} WHERE id = ${idenvoi}`
     if (m.numero_suivi !== undefined) await tx`UPDATE envoi SET numero_suivi = ${m.numero_suivi} WHERE id = ${idenvoi}`
     if (m.recepisse !== undefined) await tx`UPDATE envoi SET recepisse = ${m.recepisse} WHERE id = ${idenvoi}`
+    if (m.lien_suivi !== undefined) await tx`UPDATE envoi SET lien_suivi = ${m.lien_suivi} WHERE id = ${idenvoi}`
     if (m.commentaire !== undefined) await tx`UPDATE envoi SET commentaire = ${m.commentaire} WHERE id = ${idenvoi}`
     if (m.enlevement_prevu !== undefined) await tx`UPDATE envoi SET enlevement_prevu = ${m.enlevement_prevu}::date WHERE id = ${idenvoi}`
     if (m.livraison_prevue !== undefined) await tx`UPDATE envoi SET livraison_prevue = ${m.livraison_prevue}::date WHERE id = ${idenvoi}`
@@ -1243,8 +1272,8 @@ export async function modifierColisTransport(idenvoi: number, s: SaisieColis, pa
 /** What the journal compares a modification against: the envoi's own fields
  *  and the carrier its documents name (« plusieurs » when they differ). */
 async function etatModifiable(tx: Sql, idenvoi: number, docs: readonly RefDocument[]): Promise<EtatModifiable> {
-  const [e] = await tx<{ nb_racks: number | null; numero_suivi: string | null; recepisse: string | null; commentaire: string | null; enlevement_prevu: string | null; livraison_prevue: string | null; poids_pese: number | null; prix_convenu: number | null; idoffre_retenue: number | null }[]>`
-    SELECT nb_racks, numero_suivi, recepisse, commentaire, enlevement_prevu::text AS enlevement_prevu, livraison_prevue::text AS livraison_prevue,
+  const [e] = await tx<{ nb_racks: number | null; numero_suivi: string | null; recepisse: string | null; lien_suivi: string | null; commentaire: string | null; enlevement_prevu: string | null; livraison_prevue: string | null; poids_pese: number | null; prix_convenu: number | null; idoffre_retenue: number | null }[]>`
+    SELECT nb_racks, numero_suivi, recepisse, lien_suivi, commentaire, enlevement_prevu::text AS enlevement_prevu, livraison_prevue::text AS livraison_prevue,
            poids_pese::float8 AS poids_pese, prix_convenu::float8 AS prix_convenu, idoffre_retenue
       FROM envoi WHERE id = ${idenvoi}`
   const avis = idsDe(docs, 'avis')
@@ -1269,6 +1298,7 @@ async function etatModifiable(tx: Sql, idenvoi: number, docs: readonly RefDocume
     nb_racks: racksLus(e?.nb_racks),
     numero_suivi: txt(e?.numero_suivi),
     recepisse: txt(e?.recepisse),
+    lien_suivi: txt(e?.lien_suivi),
     enlevement_prevu: e?.enlevement_prevu ?? null,
     livraison_prevue: e?.livraison_prevue ?? null,
     poids_pese: e?.poids_pese != null ? num(e.poids_pese) : null,
@@ -1674,6 +1704,86 @@ export async function bonsEnCours(sql: Sql = mpsPg()): Promise<number[]> {
                                   WHERE v.idenvoi = ed.idenvoi AND v.type = 'livre' AND v.annule_le IS NULL) END
      ORDER BY b.idbon_transfert DESC`
   return rows.map((r) => Number(r.id))
+}
+
+// What the CUSTOMER may know of the trip of its avis (espace client, Vincent
+// 2026-12-14: an order read « expédiée » then « soldée », with nothing in
+// between). Only what a person declared: gone, delivered (decided the same
+// day: yes, though Laetitia declares it by hand), the number the carrier
+// knows the shipment by and the link to its tracking. Never the delivery day
+// the carrier announced (decided the same day: the customer would read it as
+// our promise), nor the racks, the weight weighed, the price, the comment,
+// the journal. Read by lib/espace-commandes.ts.
+
+export interface SuiviAvis {
+  /** How far a declared fact takes it; null while nothing says it left. */
+  etape: 'en_transit' | 'livre' | null
+  /** 'YYYY-MM-DD': the day a person declared it gone / delivered. */
+  parti_le: string | null
+  livre_le: string | null
+  /** The number the carrier knows it by ('' when none), lib/expe-lien-suivi.ts. */
+  numero: string
+  /** The link to the carrier's tracking ('' when none). */
+  lien: string
+}
+
+/** Pure. The step is `statutTransport`'s: a delivery declared without a
+ *  departure is still a delivery. */
+export function suiviAvis(a: {
+  numero_suivi: string | null
+  recepisse: string | null
+  lien_suivi: string | null
+  /** The tracking link of the avis's carrier, when it has one. */
+  modele?: string | null
+  faits: readonly Pick<Fait, 'type' | 'date'>[]
+}): SuiviAvis {
+  const statut = statutTransport({ nb_racks: null, faits: a.faits })
+  const numero = numeroPublic(a.numero_suivi, a.recepisse)
+  return {
+    etape: statut === 'livre' || statut === 'en_transit' ? statut : null,
+    parti_le: dernier(a.faits, 'parti')?.date ?? null,
+    livre_le: dernier(a.faits, 'livre')?.date ?? null,
+    numero,
+    lien: lienSuivi({ lien: a.lien_suivi, modele: a.modele, numero }),
+  }
+}
+
+export const cleAvis = (type: 'avis' | 'avis_divers', id: number): string => `${type}:${id}`
+
+/** Where each of these avis (ETM's) and avis divers stands, by `cleAvis`. An
+ *  avis no transport carries has no entry: Expe knows nothing of it. */
+export async function suiviDesAvis(avis: readonly number[], divers: readonly number[], sql: Sql = mpsPg()): Promise<Map<string, SuiviAvis>> {
+  const suivis = new Map<string, SuiviAvis>()
+  interface Ligne { id: number; idenvoi: number; numero_suivi: string | null; recepisse: string | null; lien_suivi: string | null; idtransporteur: number | null }
+  const [lAvis, lDivers] = await Promise.all([
+    avis.length === 0 ? [] as Ligne[] : sql<Ligne[]>`
+      SELECT ed.iddocument AS id, ed.idenvoi, e.numero_suivi, e.recepisse, e.lien_suivi, x.idtransporteur
+        FROM envoi_document ed JOIN envoi e ON e.id = ed.idenvoi
+        LEFT JOIN expedition x ON x.idexpedition = ed.iddocument AND x.idsociete = 1
+       WHERE ed.type_doc = 'avis' AND ed.iddocument IN ${sql([...new Set(avis)])}`,
+    divers.length === 0 ? [] as Ligne[] : sql<Ligne[]>`
+      SELECT ed.iddocument AS id, ed.idenvoi, e.numero_suivi, e.recepisse, e.lien_suivi, x.idtransporteur
+        FROM envoi_document ed JOIN envoi e ON e.id = ed.idenvoi
+        LEFT JOIN expedition_divers x ON x.idexpedition_divers = ed.iddocument
+       WHERE ed.type_doc = 'avis_divers' AND ed.iddocument IN ${sql([...new Set(divers)])}`,
+  ])
+  const lignes = [...lAvis.map((l) => ({ ...l, type: 'avis' as const })), ...lDivers.map((l) => ({ ...l, type: 'avis_divers' as const }))]
+  if (lignes.length === 0) return suivis
+  const envois = [...new Set(lignes.map((l) => Number(l.idenvoi)))]
+  const [faits, modeles] = await Promise.all([
+    sql<{ idenvoi: number; type: TypeFait; date: string }[]>`
+      SELECT idenvoi, type, date_fait::text AS date FROM envoi_evenement
+       WHERE idenvoi IN ${sql(envois)} AND annule_le IS NULL ORDER BY cree_le, id`,
+    modelesSuivi(sql, lignes.map((l) => Number(l.idtransporteur) || 0)),
+  ])
+  for (const l of lignes) {
+    suivis.set(cleAvis(l.type, Number(l.id)), suiviAvis({
+      numero_suivi: l.numero_suivi, recepisse: l.recepisse, lien_suivi: l.lien_suivi,
+      modele: modeles.get(Number(l.idtransporteur) || 0),
+      faits: faits.filter((f) => Number(f.idenvoi) === Number(l.idenvoi)),
+    }))
+  }
+  return suivis
 }
 
 export const BON_VERROUILLE ='L’enlèvement de ce bon a été demandé au transporteur (Expe) : il ne peut plus être modifié. Voyez avec la personne qui suit les transports.'

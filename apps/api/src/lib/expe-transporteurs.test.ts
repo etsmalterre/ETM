@@ -51,6 +51,11 @@ describe('bodies', () => {
     expect(lireModifTransporteur({ mail: 'exploitation59@lachal.com' })).toEqual({ mail: 'exploitation59@lachal.com' })
     expect(lireModifTransporteur({ nom: '' })).toBeNull()
   })
+  it('its tracking link is a web address or nothing', () => {
+    expect(lireModifTransporteur({ lien_suivi: ' suivi.transporteur.fr/colis/{numero} ' })).toEqual({ lien_suivi: 'https://suivi.transporteur.fr/colis/{numero}' })
+    expect(lireModifTransporteur({ lien_suivi: '' })).toEqual({ lien_suivi: '' })
+    expect(lireModifTransporteur({ lien_suivi: 'voir leur site' })).toBeNull()
+  })
 })
 
 describe('who the clarification of an invoice goes to', () => {
