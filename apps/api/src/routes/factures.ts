@@ -134,6 +134,17 @@ const SCOPE_TRM: FacturesScope = {
   permissions: TRM_PERMISSIONS,
 }
 
+/** The PDF of a DEFINITIVE invoice or avoir, per société, for a caller that is not this router: the espace client
+ *  (lib/espace-commandes.ts `facturePdfCommande`, which decides whose invoice it is). Each router instance registers
+ *  its own, since the builder needs the société's scope. Never a proforma. */
+type PdfDefinitif = (id: number) => Promise<{ numero: string; type: number; pdf: Buffer } | null>
+const pdfDefinitifParSociete = new Map<number, PdfDefinitif>()
+
+/** An ETS Malterre (IDsociete 1) definitive invoice / avoir as its PDF, or null when there is none under that id. */
+export async function factureDefinitivePdfEtm(id: number): Promise<{ numero: string; type: number; pdf: Buffer } | null> {
+  return (await pdfDefinitifParSociete.get(SCOPE_ETM.societe)?.(id)) ?? null
+}
+
 /** Guard for every invoice write path: create, header edit, delete, line
  *  CRUD, generate, batch-delete and convert (edit_factures permission).
  *  Reads (list / detail / pdf / email) stay open to everyone.
@@ -2377,6 +2388,11 @@ async function renderFacturePdfBuffer(data: FacturePdfData): Promise<Buffer> {
     >,
   )
 }
+
+pdfDefinitifParSociete.set(scope.societe, async (id) => {
+  const data = await buildFacturePdfData('def', id)
+  return data ? { numero: data.numero, type: data.type, pdf: await renderFacturePdfBuffer(data) } : null
+})
 
 router.get('/:kind/:id/pdf', async (req: Request, res: Response) => {
   try {

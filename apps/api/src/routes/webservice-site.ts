@@ -27,7 +27,7 @@ import { buildFicheTechniquePdfData, renderFicheTechniquePdfBuffer } from './ref
 import { insertProspect, type ProspectFields } from './prospects.js'
 import { enregistrerActivite, EspaceIndisponible, listeAcces } from '../lib/espace-client-acces.js'
 import { ficheClient } from '../lib/espace-fiche.js'
-import { commandeClient, confirmationCommandePdf, listeCommandesClient } from '../lib/espace-commandes.js'
+import { bonLivraisonPdfCommande, commandeClient, confirmationCommandePdf, facturePdfCommande, listeCommandesClient } from '../lib/espace-commandes.js'
 import { enregistrerActivitePartenaires, listeAccesPartenaires, partenairesVisibles } from '../lib/espace-partenaire-acces.js'
 import { bonDeCommandePartenaire, commandePartenaire, documentPartenaire, listeCommandesPartenaire, lotPartenaire, lotsPartenaire } from '../lib/espace-partenaire-commandes.js'
 import { donnerDelaiPartenaire, enregistrerMesuresPartenaire, RefusSaisie } from '../lib/espace-partenaire-saisies.js'
@@ -401,6 +401,37 @@ webserviceSiteRouter.get('/espace/clients/:id/commandes/:idCommande/confirmation
   if (!doc) { fault(res, 404, 'Commande introuvable'); return }
   res.setHeader('Content-Type', 'application/pdf')
   res.setHeader('Content-Disposition', `inline; filename="confirmation-commande-${doc.numero ?? idCommande}.pdf"`)
+  res.send(doc.pdf)
+}))
+
+/** An invoice or avoir of the order, as Malterre sends it — 404 unless the order's page lists it for this client.
+ *  No extension in the path: a new espace/* path is one more line of the factory Caddy allowlist, kept to digits. */
+webserviceSiteRouter.get('/espace/clients/:id/commandes/:idCommande/factures/:idFacture', handle(async (req, res) => {
+  const id = idParam(req.params.id)
+  const idCommande = idParam(req.params.idCommande)
+  const idFacture = idParam(req.params.idFacture)
+  if (!id || !idCommande || !idFacture) { fault(res, 400, 'Identifiant invalide'); return }
+  const doc = await facturePdfCommande(id, idCommande, idFacture)
+  if (!doc) { fault(res, 404, 'Document introuvable'); return }
+  res.setHeader('Content-Type', 'application/pdf')
+  res.setHeader('Content-Disposition', `inline; filename="${doc.type}-${doc.numero}.pdf"`)
+  res.send(doc.pdf)
+}))
+
+/** The avis d'expédition of one of the order's shipments — the customer's name for the document ETM's screens call
+ *  « bon de livraison »: its PDF, the mail that carries it and the invoice's lines all say « avis »
+ *  (`avis-expedition-divers`: a shipment of divers articles, numbered apart) — 404 unless the order's page lists it
+ *  for this client. */
+webserviceSiteRouter.get('/espace/clients/:id/commandes/:idCommande/:famille(avis-expedition|avis-expedition-divers)/:numero', handle(async (req, res) => {
+  const id = idParam(req.params.id)
+  const idCommande = idParam(req.params.idCommande)
+  const numero = idParam(req.params.numero)
+  if (!id || !idCommande || !numero) { fault(res, 400, 'Identifiant invalide'); return }
+  const divers = req.params.famille === 'avis-expedition-divers'
+  const doc = await bonLivraisonPdfCommande(id, idCommande, divers ? 'divers' : 'formelle', numero)
+  if (!doc) { fault(res, 404, 'Document introuvable'); return }
+  res.setHeader('Content-Type', 'application/pdf')
+  res.setHeader('Content-Disposition', `inline; filename="avis-expedition-${divers ? 'divers-' : ''}${doc.numero}.pdf"`)
   res.send(doc.pdf)
 }))
 

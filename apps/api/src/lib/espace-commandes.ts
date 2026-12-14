@@ -27,6 +27,13 @@
 // read it as our promise), the pickup request, the racks, the weight weighed, the transport's price, its comment,
 // its journal and files, the récépissé as such.
 //
+// Downloadable since 2026-12-14 (Vincent, feature espace-client-doc): the documents Malterre already sends the
+// customer about an order, as the very PDF of the ERP — its definitive invoices and avoirs (`facturePdfCommande`)
+// and the avis d'expédition of each shipment (`bonLivraisonPdfCommande`: ETM's « bon de livraison », which the
+// customer only ever reads as « Avis d'expédition », on the PDF, its mail and the invoice). A document is served only when it is in
+// the list `commandeClient` gives for THAT order of THAT client: never by its bare id. What stays out: a proforma,
+// an invoice of another société or billed to another client, the « info matières » and transport request PDFs.
+//
 // Status: ETM's only order status is est_soldee, closed by hand. The customer sees what actually shipped
 // (statutCommande below). « Expédié » is ETM's own figure (lineReservationAggregates: rolls of the line with
 // état Expédié or on a shipment; divers: the expedition_divers ledger). Donation orders are not the customer's.
@@ -57,6 +64,8 @@ import {
   buildClientPdfData,
   renderClientPdfBuffer,
 } from '../routes/commandes-client.js'
+import { buildBlDiversPdfData, buildBlPdfData, renderBlDiversPdfBuffer, renderBlPdfBuffer } from '../routes/expeditions.js'
+import { factureDefinitivePdfEtm } from '../routes/factures.js'
 
 // ── Status (pure) ───────────────────────────────────────────
 
@@ -263,9 +272,13 @@ export interface Expedition {
   poids: number
   /** Its trip; null when Expe knows nothing of it (a shipment from before Expe, or in no transport yet). */
   suivi: SuiviExpedition | null
+  /** Its bon de livraison can be downloaded (`bonLivraisonPdfCommande`); false while its address is « À définir ». */
+  bon: boolean
 }
 
 export interface FactureCommande {
+  /** IDfacture: what `facturePdfCommande` is asked for. */
+  id: number
   numero: number | null
   date: string | null
   type: 'facture' | 'avoir'
@@ -511,11 +524,11 @@ async function designationsParRef(idClient: number): Promise<Map<number, number>
 
 async function expeditionsCommande(idCommande: number): Promise<{ expeditions: Expedition[]; leIds: number[]; diversIds: number[] }> {
   const [heads, diversHeads] = await Promise.all([
-    query<{ IDexpedition: number; dexp: string | null; IDtransporteur: number | null }>(
-      `SELECT IDexpedition, DATE AS dexp, IDtransporteur FROM expedition WHERE IDcommande_client = ${idCommande} AND IDsociete = 1`,
+    query<{ IDexpedition: number; dexp: string | null; IDtransporteur: number | null; IDadresse: number | null }>(
+      `SELECT IDexpedition, DATE AS dexp, IDtransporteur, IDadresse FROM expedition WHERE IDcommande_client = ${idCommande} AND IDsociete = 1`,
     ),
-    query<{ IDexpedition_divers: number; dexp: string | null; IDtransporteur: number | null }>(
-      `SELECT IDexpedition_divers, DATE AS dexp, IDtransporteur FROM expedition_divers WHERE IDcommande_client = ${idCommande}`,
+    query<{ IDexpedition_divers: number; dexp: string | null; IDtransporteur: number | null; IDadresse: number | null }>(
+      `SELECT IDexpedition_divers, DATE AS dexp, IDtransporteur, IDadresse FROM expedition_divers WHERE IDcommande_client = ${idCommande}`,
     ),
   ])
   const le = await queryIn<{ IDligne_expedition: number; IDexpedition: number }>(heads.map((h) => Number(h.IDexpedition)),
@@ -560,6 +573,7 @@ async function expeditionsCommande(idCommande: number): Promise<{ expeditions: E
         metrage: round2(a.metrage),
         poids: round2(a.poids),
         suivi: suiviExpedition(suivis.get(cleAvis('avis', Number(h.IDexpedition)))),
+        bon: !isAdresseADefinir(Number(h.IDadresse) || 0),
       }
     }),
     ...diversHeads.filter((h) => colis.has(Number(h.IDexpedition_divers))).map((h): Expedition => ({
@@ -572,6 +586,7 @@ async function expeditionsCommande(idCommande: number): Promise<{ expeditions: E
       metrage: 0,
       poids: 0,
       suivi: suiviExpedition(suivis.get(cleAvis('avis_divers', Number(h.IDexpedition_divers)))),
+      bon: !isAdresseADefinir(Number(h.IDadresse) || 0),
     })),
   ].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '') || b.numero - a.numero)
   return { expeditions, leIds, diversIds: diversHeads.map((h) => Number(h.IDexpedition_divers)) }
@@ -579,18 +594,19 @@ async function expeditionsCommande(idCommande: number): Promise<{ expeditions: E
 
 /** Definitive invoices and credit notes of the order's shipments (ETM links them through ligne_facture →
  *  ligne_expedition; divers through facture.IDexpedition_divers). No proforma. Invoices keyed before that link
- *  existed can't be found. */
-async function facturesCommande(leIds: number[], diversIds: number[]): Promise<FactureCommande[]> {
+ *  existed can't be found. Only those billed to this client: the list is also what may be downloaded. */
+async function facturesCommande(idClient: number, leIds: number[], diversIds: number[]): Promise<FactureCommande[]> {
   const viaLignes = await queryIn<{ IDfacture: number }>(leIds,
     (ids) => `SELECT IDfacture FROM ligne_facture WHERE IDligne_expedition IN (${ids})`)
   const viaDivers = await queryIn<{ IDfacture: number }>(diversIds,
     (ids) => `SELECT IDfacture FROM facture WHERE IDexpedition_divers IN (${ids})`)
-  const rows = await queryIn<{ IDfacture: number; numero: number | null; DATE: string | null; TYPE: number | null; IDsociete: number | null }>(
+  const rows = await queryIn<{ IDfacture: number; numero: number | null; DATE: string | null; TYPE: number | null; IDsociete: number | null; IDclient: number | null }>(
     [...viaLignes, ...viaDivers].map((r) => Number(r.IDfacture)),
-    (ids) => `SELECT IDfacture, numero, DATE, TYPE, IDsociete FROM facture WHERE IDfacture IN (${ids})`)
+    (ids) => `SELECT IDfacture, numero, DATE, TYPE, IDsociete, IDclient FROM facture WHERE IDfacture IN (${ids})`)
   return rows
-    .filter((r) => Number(r.IDsociete) === 1)
+    .filter((r) => Number(r.IDsociete) === 1 && Number(r.IDclient) === idClient)
     .map((r): FactureCommande => ({
+      id: Number(r.IDfacture),
       numero: r.numero != null ? Number(r.numero) : null,
       date: isoDate(r.DATE),
       type: Number(r.TYPE) === 2 ? 'avoir' : 'facture',
@@ -635,7 +651,7 @@ export async function commandeClient(idClient: number, idCommande: number): Prom
     libelle('echeance', Number(h.IDecheance) || 0),
     expeditionsCommande(idCommande),
   ])
-  const factures = await facturesCommande(exp.leIds, exp.diversIds)
+  const factures = await facturesCommande(idClient, exp.leIds, exp.diversIds)
 
   const lignesOut = lignes.map((l): LigneCommande => {
     const typeKind = Number(l.type_kind) || 0
@@ -714,13 +730,47 @@ export async function commandeClient(idClient: number, idCommande: number): Prom
 /** The order confirmation PDF — the document Malterre sends the customer (Clients › Commandes « PDF »), or null when
  *  the order isn't this client's. Same ownership rule as commandeClient. */
 export async function confirmationCommandePdf(idClient: number, idCommande: number): Promise<{ numero: string | null; pdf: Buffer } | null> {
+  if (!(await commandeDuClient(idClient, idCommande))) return null
+  const data = await buildClientPdfData(idCommande)
+  if (!data) return null
+  return { numero: data.numero || null, pdf: await renderClientPdfBuffer(data) }
+}
+
+/** The order is this client's to see: the ownership rule of commandeClient, for its documents. */
+async function commandeDuClient(idClient: number, idCommande: number): Promise<boolean> {
   const rows = await query<{ IDclient: number; IDsociete: number; IDcommande_ETM: number; donation: number | null }>(
     `SELECT IDclient, IDsociete, IDcommande_ETM, donation FROM commande_client WHERE IDcommande_client = ${idCommande}`,
   )
   const h = rows[0]
-  if (!h || Number(h.IDclient) !== idClient || Number(h.IDsociete) !== 1 || Number(h.IDcommande_ETM) !== 0 || Number(h.donation) === 1) return null
-  if (await estEnPreparation(idCommande)) return null
-  const data = await buildClientPdfData(idCommande)
-  if (!data) return null
-  return { numero: data.numero || null, pdf: await renderClientPdfBuffer(data) }
+  if (!h || Number(h.IDclient) !== idClient || Number(h.IDsociete) !== 1 || Number(h.IDcommande_ETM) !== 0 || Number(h.donation) === 1) return false
+  return !(await estEnPreparation(idCommande))
+}
+
+/** An invoice or avoir of the order, as the PDF Malterre sends — null when the order isn't this client's, or when
+ *  the invoice isn't one of those the order's page lists (another order's, another client's, a proforma). */
+export async function facturePdfCommande(
+  idClient: number, idCommande: number, idFacture: number,
+): Promise<{ numero: string; type: 'facture' | 'avoir'; pdf: Buffer } | null> {
+  if (!(await commandeDuClient(idClient, idCommande))) return null
+  const exp = await expeditionsCommande(idCommande)
+  const factures = await facturesCommande(idClient, exp.leIds, exp.diversIds)
+  if (!factures.some((f) => f.id === idFacture)) return null
+  const doc = await factureDefinitivePdfEtm(idFacture)
+  return doc ? { numero: doc.numero, type: doc.type === 2 ? 'avoir' : 'facture', pdf: doc.pdf } : null
+}
+
+/** The bon de livraison of one of the order's shipments, as the PDF Malterre sends — null when the order isn't this
+ *  client's, when the shipment isn't one of those the order's page lists, or while its address is « À définir ». */
+export async function bonLivraisonPdfCommande(
+  idClient: number, idCommande: number, kind: Expedition['kind'], numero: number,
+): Promise<{ numero: number; pdf: Buffer } | null> {
+  if (!(await commandeDuClient(idClient, idCommande))) return null
+  const { expeditions } = await expeditionsCommande(idCommande)
+  if (!expeditions.some((e) => e.kind === kind && e.numero === numero && e.bon)) return null
+  if (kind === 'divers') {
+    const data = await buildBlDiversPdfData(numero)
+    return data ? { numero, pdf: await renderBlDiversPdfBuffer(data) } : null
+  }
+  const data = await buildBlPdfData(numero)
+  return data ? { numero, pdf: await renderBlPdfBuffer(data) } : null
 }
