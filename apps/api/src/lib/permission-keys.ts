@@ -34,6 +34,12 @@ export const PERMISSION_KEYS = [
     category: 'Tableau de bord',
   },
   {
+    key: 'dashboard_suivi_achats',
+    label: 'Suivi des achats',
+    description: 'Affiche le widget « Suivi des achats » sur le tableau de bord : les achats en ligne que Tricobot suit à partir des mails des marchands (commandé, expédié, en cours de livraison, livré). Les achats lus dans une boîte mail personnelle ne sont montrés qu’aux lecteurs de cette boîte.',
+    category: 'Tableau de bord',
+  },
+  {
     key: 'dashboard_notifications',
     label: 'Notifications',
     description:

@@ -41,6 +41,10 @@ export const CATEGORIES: readonly Categorie[] = [
   // mail now leaves an « ignoré » run there (« Aucun PDF à lire »), like another sous-traitant's.
   { cle: 'sous_traitant', libelle: 'Échange sous-traitant', description: 'Échange avec un ennoblisseur ou un sous-traitant hors BL et facture : point du jour, plan de charge, question sur un lot.', cible: 'bl-ennoblisseur' },
   { cle: 'fournisseur', libelle: 'Fournisseur', description: 'Achat de fil ou de fournitures : confirmation de commande, offre, délai, livraison d’un fournisseur.' },
+  // Since v4 (2026-12-14, Vincent): the notifications of an online purchase we made, apart.
+  // No hand-off (`cible`): the agent « Achats divers » (lib/agents/achats/) reads the
+  // Triage's runs of the mailboxes it follows, so a Triage that only labels stays one.
+  { cle: 'achat', libelle: 'Achat', description: 'Suivi d’un achat en ligne passé chez un marchand (Amazon, Manutan, LDLC…) : commande confirmée, expédiée, en cours de livraison, livrée, retardée ou annulée.' },
   { cle: 'transport', libelle: 'Transport', description: 'Enlèvement, suivi d’expédition, information d’un transporteur (hors facture).' },
   { cle: 'facture_fournisseur', libelle: 'Facture fournisseur', description: 'Facture, relevé, avis de prélèvement ou relance d’un fournisseur ou prestataire (hors sous-traitants et transporteurs).' },
   // Since v3 (2026-12-10): the carriers' invoices apart, the ones Expe › Transporteurs checks.

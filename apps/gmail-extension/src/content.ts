@@ -1,18 +1,43 @@
 // Content script (mail.google.com): detects the open conversation, reports
-// its ids and the Gmail account to the background worker, and shows a
-// Tricobot chip next to the subject. Clicking the chip opens the side panel.
+// its ids and the Gmail account to the background worker, and shows Tricobot
+// in the page in two ways, both only where he handled a mail as an agent
+// (Vincent 2026-12-14; a mail the Triage only sorted shows nothing):
+//   - a chip next to the subject; clicking it opens the side panel;
+//   - Tricobot OVER the mail when he waits for the person's answer on it
+//     (overlay.ts: « Est-ce correct ? »).
 // The panel itself is a Chrome side panel, not injected markup, so a Gmail
-// redesign can only break this chip and the id detection — never the panel.
+// redesign can only break the chip, the overlay's zone and the id detection,
+// never the panel.
 
 import { readConversation, readMailbox } from './gmail-ids'
-import type { BadgeMessage, RescanMessage, WorkerMessage } from './background'
+import type { BadgeMessage, ReponseAchatResultat, RescanMessage, WorkerMessage } from './background'
+import { filDe } from './format'
+import { TricobotParDessus } from './overlay'
 import type { GmailContext } from './types'
 
 const CHIP_CLASS = 'tricobot-chip'
 
 let lastKey = ''
+/** The conversation on screen (mailbox + thread), '' in a list view. */
+let lastFil = ''
 let lastBadge: BadgeMessage | null = null
 let timer: number | undefined
+
+/** Gmail keeps changing its DOM for a second or more while a mail loads. Waiting for it to
+ *  settle made Tricobot arrive a second and a half after the mail (Vincent 2026-12-14): look
+ *  at once, then at most every SCAN_MS while it changes. The last change is always followed
+ *  by a look. */
+const SCAN_MS = 80
+let dernierScan = 0
+function planifier(): void {
+  if (timer !== undefined) return
+  timer = window.setTimeout(() => {
+    timer = undefined
+    dernierScan = performance.now()
+    scan()
+  }, Math.max(0, SCAN_MS - (performance.now() - dernierScan)))
+}
+
 
 /** False once the extension was reloaded or updated while Gmail stayed open:
  *  this script is orphaned, and every chrome.runtime call THROWS
@@ -35,13 +60,29 @@ function send(msg: WorkerMessage): void {
   }
 }
 
-/** Orphaned: stop watching Gmail and take the chip away (it would open nothing). */
+/** Orphaned: stop watching Gmail and take the chip and Tricobot away (they would do nothing). */
 function stop(): void {
   observer.disconnect()
   window.clearTimeout(timer)
+  timer = undefined
   window.removeEventListener('hashchange', onHashChange)
   removeChip()
+  parDessus?.fermer()
 }
+
+/** Tricobot over the mail. The answer goes through the worker (this script cannot call the API). */
+const parDessus: TricobotParDessus | null = connected()
+  ? new TricobotParDessus(chrome.runtime.getURL('icons/tricobot-mascot.png'), async (id, reponse) => {
+      const perdu: ReponseAchatResultat = { ok: false, erreur: 'L’extension a été mise à jour : recharge l’onglet Gmail.' }
+      if (!connected()) return perdu
+      try {
+        const r = (await chrome.runtime.sendMessage({ type: 'achat-reponse', id, reponse } satisfies WorkerMessage)) as ReponseAchatResultat | undefined
+        return r ?? { ok: false, erreur: 'Tricobot ne répond pas. Réessaie.' }
+      } catch {
+        return perdu
+      }
+    })
+  : null
 
 function scan(): void {
   const conv = readConversation(document)
@@ -49,8 +90,15 @@ function scan(): void {
   const key = JSON.stringify(context)
   if (key !== lastKey) {
     lastKey = key
-    lastBadge = null
-    removeChip()
+    const fil = filDe(context)
+    // Another conversation (or none): he never stays over a mail that is not his. The same
+    // one with more of its mails rendered: the chip and Tricobot stay until the worker answers.
+    if (fil === '' || fil !== lastFil) {
+      lastBadge = null
+      removeChip()
+      parDessus?.fermer()
+    }
+    lastFil = fil
     send({ type: 'context', context })
   } else if (lastBadge && !document.querySelector(`.${CHIP_CLASS}`)) {
     // Gmail re-rendered the header: put the chip back. (Only when missing —
@@ -79,15 +127,11 @@ function renderChip(badge: BadgeMessage): void {
       removeChip()
       return
     }
-    text = badge.summary.text + (badge.summary.attention ? ' · à vérifier' : '')
+    text = badge.summary.text + (badge.summary.attention && !badge.achat ? ' · à vérifier' : '')
     if (badge.summary.attention) modifier = 'attention'
-  } else if (badge.state === 'login') {
-    text = 'connexion requise'
-    modifier = 'muted'
-  } else if (badge.state === 'error') {
-    text = 'ETM injoignable'
-    modifier = 'muted'
   } else {
+    // Not logged in, ETM unreachable, no conversation: no chip. Tricobot shows
+    // only where he handled a mail; the toolbar icon says a login is needed.
     removeChip()
     return
   }
@@ -125,19 +169,18 @@ chrome.runtime.onMessage.addListener((msg: BadgeMessage | RescanMessage, _sender
     return
   }
   if (msg?.type !== 'badge') return
+  // An answer about a conversation that is no longer on screen (it came late): ignored.
+  if (msg.fil !== undefined && msg.fil !== lastFil) return
   lastBadge = msg
   renderChip(msg)
+  parDessus?.proposer(msg.state === 'ok' ? msg.achat : null)
 })
 
-const observer = new MutationObserver(() => {
-  window.clearTimeout(timer)
-  timer = window.setTimeout(scan, 300)
-})
+const observer = new MutationObserver(planifier)
 observer.observe(document.body, { childList: true, subtree: true })
 
 function onHashChange(): void {
-  window.clearTimeout(timer)
-  timer = window.setTimeout(scan, 300)
+  planifier()
 }
 window.addEventListener('hashchange', onHashChange)
 scan()

@@ -17,12 +17,23 @@ const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
 
 // static/ → dist/, then rewrite the manifest: version from package.json, and
 // the store build drops the localhost permission (dev installs stay unpacked).
+// Every other build is a dev one and says so (Vincent 2026-12-14: tell it from
+// the store's at a glance): its name ends with « (dev) » and its icons carry a
+// gold « DEV » band (static/icons/dev/, the toolbar and chrome://extensions).
+// The chip Tricobot puts in Gmail keeps the plain icon.
 function copyStatic() {
   cpSync('static', 'dist', { recursive: true })
   const manifest = JSON.parse(readFileSync('static/manifest.json', 'utf8'))
   manifest.version = version
   if (store) {
     manifest.host_permissions = manifest.host_permissions.filter(p => !p.startsWith('http://localhost'))
+    rmSync('dist/icons/dev', { recursive: true, force: true })
+  } else {
+    const dev = icons => Object.fromEntries(Object.entries(icons).map(([size, path]) => [size, path.replace('icons/', 'icons/dev/')]))
+    manifest.name += ' (dev)'
+    manifest.short_name += ' dev'
+    manifest.icons = dev(manifest.icons)
+    manifest.action.default_icon = dev(manifest.action.default_icon)
   }
   writeFileSync('dist/manifest.json', JSON.stringify(manifest, null, 2) + '\n')
 }

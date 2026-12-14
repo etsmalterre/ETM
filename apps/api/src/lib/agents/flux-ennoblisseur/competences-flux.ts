@@ -14,6 +14,7 @@
 import type { ModeCompetence, PointMesure } from '../competences.js'
 import { noteBinaire, type AgentRun } from '../store.js'
 import { saisiesDeCompetence, pointDe } from './saisies.js'
+import type { BilanObservation } from './observation.js'
 
 export interface CompetenceDef {
   cle: string
@@ -30,6 +31,9 @@ export interface CompetenceDef {
   pointsDuRun?(run: AgentRun): PointMesure[]
   /** What the run is about, in a word (the runs list's « Référence »). */
   reference?(run: AgentRun): string | null
+  /** The skill's bilan while in observation (the Score's Accord and its gaps). Absent: the
+   *  BL's, compared with the rolls received. The runs are given as the caller may see them. */
+  observation?(runs: readonly AgentRun[], version: number | null): BilanObservation
 }
 
 /** The « skill » of a mail that went to none (Vincent 2026-11-11): no PDF to read. It is

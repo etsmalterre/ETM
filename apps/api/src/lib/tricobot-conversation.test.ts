@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import type { AgentRun } from './agents/store.js'
 import { agentsDeLaBoite, construireConversation, filSansDoublons, messageFil, redresser, type FacturePg, type MessageFil } from './tricobot-conversation.js'
 import type { MessageComplet } from './gmail-reader.js'
+import type { VuePointAchat } from './agents/achats/agent.js'
 
 const MAIL = { id: '1a134ff08898f793', threadId: '1a134ff08898f793', de: 'Céline <mct.celine@mateltextiles.fr>', sujet: 'BL 109484', date: '2026-10-13T11:21:26.000Z' }
 
@@ -43,6 +44,35 @@ const runs = {
   'bl-ennoblisseur': [bl],
   'factures-ennoblisseur': [facture],
 }
+
+describe('construireConversation: the purchase mails (Achats divers)', () => {
+  const point = (messageId: string): VuePointAchat => ({
+    id: 7, messageId, threadId: 'cccccccccccccc03', mailLe: '2026-12-13T09:00:00.000Z', sujet: 'Expédié', decision: 'saisie', etat: 'attente', question: 'saisie',
+    phrase: 'Switch PoE : expédié le 13/12/2026', objet: 'Switch PoE', information: 'Expédié le 13/12/2026', doutes: [], applicable: true, seul: false, archive: false,
+    lecture: { marchand: 'Amazon', numeroCommande: '404-1', articles: [], montant: null, dateEvenement: '2026-12-13', livraisonPrevue: null, transporteur: '', suivi: '' },
+    achat: null, commentaire: null, reponduPar: null, reponduLe: null,
+  })
+  const boite = 'isabelle@etsmalterre.com'
+  const trie = run('triage-isabelle', 'tr-achat', { categories: ['achat'] }, { message: { ...MAIL, id: 'cccccccccccccc03', threadId: 'cccccccccccccc03' } })
+
+  it('goes on the message its Triage run carries', () => {
+    const c = construireConversation({ boite, threadId: 'cccccccccccccc03', messageIds: [], runs: { 'triage-isabelle': [trie] }, factures: [], achats: [point('cccccccccccccc03')] })
+    expect(c.messages).toHaveLength(1)
+    expect(c.messages[0].triage?.categories).toEqual(['achat'])
+    expect(c.messages[0].achats.map((a) => a.id)).toEqual([7])
+  })
+
+  it('brings its own mail when no run carries it', () => {
+    const c = construireConversation({ boite, threadId: 'cccccccccccccc03', messageIds: [], runs: {}, factures: [], achats: [point('cccccccccccccc03')] })
+    expect(c.messages).toEqual([expect.objectContaining({ id: 'cccccccccccccc03', de: 'Amazon', sujet: 'Expédié', date: '2026-12-13T09:00:00.000Z', triage: null })])
+    expect(c.messages[0].achats).toHaveLength(1)
+  })
+
+  it('a conversation without purchase points keeps empty lists', () => {
+    const c = construireConversation({ boite, threadId: 'cccccccccccccc03', messageIds: [], runs: { 'triage-isabelle': [trie] }, factures: [] })
+    expect(c.messages[0].achats).toEqual([])
+  })
+})
 
 describe('construireConversation', () => {
   it('gathers what each agent did with the conversation, oldest message first', () => {

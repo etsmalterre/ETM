@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { AGENTS, DOSSIER_TRIAGE, dossierDef, dossiersDe, agentsDe } from './catalog.js'
-import { TRIAGE_PROMPT_V3 } from './triage/prompt.js'
+import { TRIAGE_PROMPT_V3, TRIAGE_PROMPT_V4 } from './triage/prompt.js'
+import { NOTE_MAX } from './notes-courtes.js'
 
 describe('the folder « Triage » (Vincent 2026-12-11)', () => {
   const triages = AGENTS.filter((a) => a.groupe === DOSSIER_TRIAGE)
@@ -21,10 +22,14 @@ describe('the folder « Triage » (Vincent 2026-12-11)', () => {
     expect(agentsDe('etm').filter((a) => a.groupe === DOSSIER_TRIAGE)).toHaveLength(2)
   })
 
-  it('isabelle@ starts from contact@\'s v3, naming its own mailbox, with nothing shipped to publish', () => {
+  it('isabelle@ starts from contact@\'s v3, naming its own mailbox; v4 (the category Achat) is shipped for it alone', () => {
     const i = triages.find((a) => a.slug === 'triage-isabelle')!
     expect(i.versionInitiale.prompt).toBe(TRIAGE_PROMPT_V3.replace('la boîte contact@etsmalterre.com', 'la boîte isabelle@etsmalterre.com'))
-    expect(i.promptLivre).toBeUndefined()
+    // Its purchases are followed (lib/agents/achats/): the Triage must sort « Achat ».
+    expect(i.promptLivre?.prompt).toBe(TRIAGE_PROMPT_V4.replace('la boîte contact@etsmalterre.com', 'la boîte isabelle@etsmalterre.com'))
+    expect(i.promptLivre!.note.length).toBeLessThanOrEqual(NOTE_MAX)
+    // contact@ is not followed: it stays on v3.
+    expect(triages.find((a) => a.slug === 'triage')!.promptLivre?.prompt).toBe(TRIAGE_PROMPT_V3)
     expect(i.confianceParDefaut).toBe(true)
     expect(i.modes.actif).not.toMatch(/transmet aux agents/)
     expect(i.description).toMatch(/réservés à isabelle@etsmalterre\.com et vincent@etsmalterre\.com/)

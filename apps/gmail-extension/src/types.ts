@@ -97,6 +97,56 @@ export interface Facture {
   lienRun: string
 }
 
+/** « Achats divers »: what Tricobot read in one purchase mail and what he asks
+ *  (apps/api/src/lib/agents/achats/agent.ts `VuePointAchat`). */
+export interface PointAchat {
+  id: number
+  messageId: string
+  threadId: string
+  mailLe: string
+  sujet: string
+  decision: 'saisie' | 'aide'
+  etat: 'attente' | 'enregistre' | 'refuse' | 'laisse' | 'corrige'
+  /** What he waits for now, null when nothing. */
+  question: 'saisie' | 'aide' | 'discernement' | null
+  /** « Switch PoE : expédié le 13/12/2026 ». */
+  phrase: string
+  /** The same in two parts (absent from an older API): what was bought, and the one piece of
+   *  information taken from the mail. */
+  objet?: string
+  information?: string
+  doutes: string[]
+  /** An aide he could still write (there is a purchase to put it on). */
+  applicable: boolean
+  /** Written alone (autonomie). */
+  seul: boolean
+  archive: boolean
+  lecture: {
+    marchand: string
+    numeroCommande: string
+    articles: Array<{ designation: string; quantite: number | null }>
+    montant: number | null
+    dateEvenement: string | null
+    livraisonPrevue: string | null
+    transporteur: string
+    suivi: string
+  }
+  achat: { id: number; designation: string; marchand: string; statut: string } | null
+  commentaire: string | null
+  reponduPar: string | null
+  reponduLe: string | null
+}
+
+/** The answers POST /api/tricobot/achats/:id/reponse takes. */
+export type ReponseAchat =
+  | { type: 'oui' }
+  | { type: 'non'; pourquoi: string }
+  /** On a doubt. `justifie`: was he right not to handle this mail alone (asked first). */
+  | { type: 'appliquer'; justifie?: boolean; commentaire?: string }
+  | { type: 'laisser'; justifie?: boolean; commentaire?: string }
+  | { type: 'discernement'; justifie: boolean; commentaire?: string }
+  | { type: 'corriger'; pourquoi: string }
+
 export interface Message {
   id: string
   threadId: string
@@ -106,6 +156,8 @@ export interface Message {
   triage: Triage | null
   bl: Bl[]
   factures: Facture[]
+  /** Absent from an API older than the agent « Achats divers » (2026-12-14). */
+  achats?: PointAchat[]
 }
 
 export interface Categorie {
@@ -120,7 +172,11 @@ export interface Conversation {
   suivie: boolean
   messages: Message[]
   categories: Categorie[]
-  droits: { corrigerTriage: boolean; piloter: boolean; factures: boolean }
+  /** `achats`: the caller may answer Tricobot on this mailbox's purchase mails (its readers). */
+  droits: { corrigerTriage: boolean; piloter: boolean; factures: boolean; achats?: boolean }
+  /** Dev API only: this is the caller's own mailbox, where « Essai de dev » has the agent
+   *  « Achats divers » read the open mail. Never sent by production. */
+  essai?: boolean
 }
 
 /** What the content script saw in Gmail for the open conversation. */

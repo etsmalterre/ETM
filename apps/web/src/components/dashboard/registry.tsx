@@ -8,7 +8,7 @@
 // renaming one silently drops that widget from every layout that mentions it
 // (it degrades gracefully: the widget reappears at the end with its defaults).
 
-import { TrendingUp, FileSpreadsheet, LineChart, ShoppingCart, Wallet, Truck } from 'lucide-react'
+import { TrendingUp, FileSpreadsheet, LineChart, ShoppingBag, ShoppingCart, Wallet, Truck } from 'lucide-react'
 import { BobineIcon } from '@/components/icons/BobineIcon'
 import { TmRollIcon } from '@/components/icons/TmRollIcon'
 import { TricobotMascot } from '@/components/icons/TricobotMascot'
@@ -23,6 +23,7 @@ import { SuiviPieceWidget } from './SuiviPieceWidget'
 import { CommandesDuJourWidget } from './CommandesDuJourWidget'
 import { ChargesWidget } from './ChargesWidget'
 import { EvolutionCaWidget } from './EvolutionCaWidget'
+import { SuiviAchatsWidget } from './SuiviAchatsWidget'
 import type { DashboardApp, WidgetDef } from './types'
 
 export type { WidgetDef }
@@ -183,6 +184,20 @@ export const WIDGET_REGISTRY: readonly WidgetDef[] = [
     minWidth: 3,
     defaultHeightPx: 500,
     Component: CommandesFilWidget,
+  },
+  {
+    key: 'suivi_achats',
+    // The API also filters by mailbox: a purchase read in a confidential
+    // mailbox is listed for that mailbox's readers only (routes/achats-divers.ts).
+    permission: 'dashboard_suivi_achats',
+    title: 'Suivi des achats',
+    icon: ShoppingBag,
+    defaultWidth: 6,
+    // A card = a title, a four-step bar with its labels, a line and « Reçu »:
+    // below 3 columns the step labels stop fitting.
+    minWidth: 3,
+    defaultHeightPx: 500,
+    Component: SuiviAchatsWidget,
   },
   {
     key: 'la_gentle',

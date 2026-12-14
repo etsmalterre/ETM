@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { categorie, CATEGORIES, libelleGmail, normaliserCategories } from './categories.js'
-import { CHANGEMENTS_V3, TRIAGE_PROMPT_V1, TRIAGE_PROMPT_V2, TRIAGE_PROMPT_V3, TRIAGE_SCHEMA } from './prompt.js'
+import { CHANGEMENTS_V3, CHANGEMENTS_V4, TRIAGE_PROMPT_V1, TRIAGE_PROMPT_V2, TRIAGE_PROMPT_V3, TRIAGE_PROMPT_V4, TRIAGE_SCHEMA } from './prompt.js'
 
 describe('categories', () => {
   it('unknown keys dropped, duplicates removed, order kept, « autre » when empty', () => {
@@ -19,11 +19,15 @@ describe('categories', () => {
     expect(CATEGORIES.some((c) => /^(spam|inbox|trash|sent|draft|important|starred)$/i.test(c.libelle))).toBe(false)
   })
   it('the prompt defines every category and the schema enumerates them all', () => {
-    for (const c of CATEGORIES) expect(TRIAGE_PROMPT_V3).toContain(`- ${c.cle} :`)
-    // Before v3, every category but facture_transport (born with v3).
+    for (const c of CATEGORIES) expect(TRIAGE_PROMPT_V4).toContain(`- ${c.cle} :`)
+    // v3: every category but achat (born with v4).
+    for (const c of CATEGORIES) if (c.cle !== 'achat') expect(TRIAGE_PROMPT_V3).toContain(`- ${c.cle} :`)
+    expect(TRIAGE_PROMPT_V3).not.toContain('- achat :')
+    // Before v3, neither facture_transport (born with v3).
     for (const p of [TRIAGE_PROMPT_V1, TRIAGE_PROMPT_V2]) {
-      for (const c of CATEGORIES) if (c.cle !== 'facture_transport') expect(p).toContain(`- ${c.cle} :`)
+      for (const c of CATEGORIES) if (c.cle !== 'facture_transport' && c.cle !== 'achat') expect(p).toContain(`- ${c.cle} :`)
       expect(p).not.toContain('- facture_transport :')
+      expect(p).not.toContain('- achat :')
     }
     expect(TRIAGE_SCHEMA.properties.categories.items.enum).toEqual(CATEGORIES.map((c) => c.cle))
   })
@@ -68,5 +72,27 @@ describe('prompt v3 (2026-12-10)', () => {
   })
   it('adds no em dash', () => {
     for (const [, apres] of CHANGEMENTS_V3) expect(apres).not.toMatch(/[—–]/)
+  })
+})
+
+describe('prompt v4 (2026-12-14)', () => {
+  it('is v3 with its passages rewritten, each one once', () => {
+    let p = TRIAGE_PROMPT_V4
+    for (const [avant, apres] of [...CHANGEMENTS_V4].reverse()) {
+      expect(p.split(apres).length - 1).toBe(1)
+      p = p.replace(apres, avant)
+    }
+    expect(p).toBe(TRIAGE_PROMPT_V3)
+  })
+  it('gives the purchases their own category, out of indesirable and transport, with no hand-off', () => {
+    expect(TRIAGE_PROMPT_V4).toContain('- achat : suivi d’un achat en ligne')
+    expect(TRIAGE_PROMPT_V4).toContain('8. Le suivi d’un achat en ligne')
+    expect(TRIAGE_PROMPT_V4).not.toContain('achat personnel')
+    expect(categorie('achat')).toMatchObject({ libelle: 'Achat' })
+    expect(categorie('achat')!.cible).toBeUndefined()
+    expect(libelleGmail(categorie('achat')!, null)).toBe('Tricobot/Achat')
+  })
+  it('adds no em dash', () => {
+    for (const [, apres] of CHANGEMENTS_V4) expect(apres).not.toMatch(/[—–]/)
   })
 })

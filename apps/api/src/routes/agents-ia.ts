@@ -48,6 +48,10 @@ import { gmailLectureErreur, lireFil, lirePieceJointe } from '../lib/gmail-reade
 import { correctionTransmet, corrigerTriage, CorrectionInvalide } from '../lib/agents/triage/agent.js'
 import { triageDe, type BoiteTriage } from '../lib/agents/triage/constantes.js'
 import { lecteurAgent, lecteurTriage, masquerRunTriage } from '../lib/agents/triage/acces.js'
+import { ACHATS_SLUG, boiteDesAchats } from '../lib/agents/achats/constantes.js'
+import { resultatAchat } from '../lib/agents/achats/agent.js'
+import { achat } from '../lib/agents/achats/db.js'
+import { LIBELLE_STATUT } from '../lib/agents/achats/etat.js'
 import { CATEGORIES } from '../lib/agents/triage/categories.js'
 import { BL_ENNOBLISSEUR_SLUG, etiqueterVerifie } from '../lib/agents/bl-ennoblisseur.js'
 import { rouleauxEnStock, type RouleauEnStock } from '../lib/agents/bl-ennoblisseur-db.js'
@@ -295,13 +299,13 @@ async function vueAgent(def: AgentDef, req: Request) {
     versionActive: { version: v.version, model: v.model },
     stats: statistiques(def, runs, state),
     sondage: etatSondage(def.slug),
-    competences: await vueCompetences(def, runs, state),
+    competences: await vueCompetences(def, runs, state, vuPar(await lecteurAgent(req, def.slug))),
   }
 }
 
 /** Each skill: its mode, its three measures on the version it runs, and
  *  whether to propose going up or down (claude_doc/agents_autonomie.md). */
-async function vueCompetences(def: AgentDef, runs: AgentRun[], state: AgentState) {
+async function vueCompetences(def: AgentDef, runs: AgentRun[], state: AgentState, vu: (r: AgentRun) => AgentRun) {
   if (!def.competences) return []
   return Promise.all(def.competences.map(async (c) => {
     const stocke = etatCompetence(state, c.cle, c.defaut)
@@ -317,7 +321,8 @@ async function vueCompetences(def: AgentDef, runs: AgentRun[], state: AgentState
     try {
       points = await c.points(runs, def.slug, prompts.activeVersion)
       // In observation the Score shows executions, the comparison with people and the gaps (2026-11-09).
-      if (etat.mode === 'essai') observation = bilanObservationBl(runs, prompts.activeVersion)
+      // The gaps carry words of the runs: read on the runs as the caller may see them.
+      if (etat.mode === 'essai') observation = (c.observation ?? bilanObservationBl)(runs.map(vu), prompts.activeVersion)
     } catch (e) { erreur = e instanceof Error ? e.message : String(e) }
     return {
       cle: c.cle,
@@ -480,7 +485,9 @@ routes.get('/:slug/mails', async (req, res) => {
     const membres = await Promise.all(agentsDe(scopeDe(res).app).filter((a) => a.groupe === def.slug).map(async (a) => ({
       slug: a.slug, runs: await runsDe(a), titre: a.titreRun ?? ((r: AgentRun) => r.resume),
     })))
-    const mails = mailsDuFlux(await runsDe(def), def.competences.map((c) => c.cle), membres)
+    // What an agent read in a confidential mailbox stays its readers': the run's line is masked.
+    const vu = vuPar(await lecteurAgent(req, def.slug))
+    const mails = mailsDuFlux((await runsDe(def)).map(vu), def.competences.map((c) => c.cle), membres, def.titreRun)
     const limit = Math.min(1000, Math.max(1, parseInt(String(req.query.limit ?? '300'), 10) || 300))
     res.json({ total: mails.length, mails: mails.slice(0, limit) })
   } catch (err) {
@@ -502,7 +509,8 @@ routes.get('/:slug/competences/:cle/mesures', async (req, res) => {
     const tout = req.query.version === 'tout'
     const version = tout ? null : parseInt(String(req.query.version ?? ''), 10) || state.activeVersion
     const etat = etatCompetence(state, c.cle, c.defaut)
-    const observation = modePlafonne(state.mode, etat.mode) === 'essai' ? bilanObservationBl(runs, version) : null
+    const vu = vuPar(await lecteurAgent(req, def.slug))
+    const observation = modePlafonne(state.mode, etat.mode) === 'essai' ? (c.observation ?? bilanObservationBl)(runs.map(vu), version) : null
     res.json({ cle: c.cle, version, mesures: mesurer(await c.points(runs, def.slug, version)), observation })
   } catch (err) {
     console.error('[agents-ia] competence measures failed:', err)
@@ -640,7 +648,15 @@ routes.get('/:slug/runs/:id', async (req, res) => {
   // hand-over that will not happen.
   // `lecteur`: whether the caller may open its mail and correct it (a confidential mailbox).
   const triage = triageDe(def.slug) ? { correctionTransmet: correctionTransmet(r), lecteur } : {}
-  res.json({ ...r, ...(enStock ? { enStock } : {}), ...apportDuRun(def, r), ...triage })
+  // « Achats divers »: `lecteur` too (the mail and what he read in it are the mailbox's
+  // readers'), and for them the purchase the mail went on, as it stands now.
+  let achats = {}
+  if (def.slug === ACHATS_SLUG) {
+    const id = lecteur ? resultatAchat(r).idachat : null
+    const a = id ? await achat(id).catch(() => null) : null
+    achats = { lecteur, achat: a ? { id: a.id, designation: a.designation, marchand: a.marchand, numeroCommande: a.numeroCommande, statut: LIBELLE_STATUT[a.statut] } : null }
+  }
+  res.json({ ...r, ...(enStock ? { enStock } : {}), ...apportDuRun(def, r), ...triage, ...achats })
 })
 
 routes.get('/:slug/runs/:id/fichiers/:n', async (req, res) => {
@@ -792,6 +808,14 @@ routes.post('/:slug/runs/:id/verifie', async (req, res) => {
 // 2026-10-05) — the one agent scored from Agents IA. Correct by default: a
 // correction is an échec with why (lib/agents/triage/agent.ts corrigerTriage).
 
+/** The mailbox a run's mail is read in: the Triage's own, or for « Achats divers » the
+ *  followed mailbox its run names. A 409 for any other agent. */
+function boiteDuRun(def: AgentDef, r: AgentRun | undefined | null, res: Response): BoiteTriage | null {
+  const t = triageDe(def.slug) ?? (def.slug === ACHATS_SLUG && r ? boiteDesAchats(resultatAchat(r).boite) : undefined)
+  if (!t) res.status(409).json({ error: 'cet agent ne lit pas de mail' })
+  return t ?? null
+}
+
 /** The Triage this agent is (one per mailbox), or a 409. */
 function triageOu409(def: AgentDef, res: Response): BoiteTriage | null {
   const t = triageDe(def.slug)
@@ -814,19 +838,21 @@ routes.get('/:slug/categories', async (req, res) => {
   res.json(CATEGORIES.map((c) => ({ ...c, cibleNom: c.cible ? agentDef(c.cible)?.nom ?? c.cible : null })))
 })
 
-/** The mail of a Triage run and its thread, read live from Gmail (the run
- *  stores no body). Bodies cut at 20 000 characters. */
+/** The mail of a Triage run (or of a purchase mail's run) and its thread, read live from
+ *  Gmail (the run stores no body). Bodies cut at 20 000 characters. */
 routes.get('/:slug/runs/:id/mail', async (req, res) => {
   if (session(req, res) === null) return
   const def = agentOu404(req, res)
-  const t = def && triageOu409(def, res)
-  if (!def || !t || !(await lecteurOu403(req, res, t))) return
+  if (!def) return
   // Every run read once: the run itself, and the Triage of each message of the thread.
-  const runs = await lireRuns(def.slug)
-  const r = runs.find((x) => x.id === req.params.id)
+  const siens = await lireRuns(def.slug)
+  const r = siens.find((x) => x.id === req.params.id)
   if (!r?.message?.threadId) { res.status(404).json({ error: 'exécution introuvable' }); return }
+  const t = boiteDuRun(def, r, res)
+  if (!t || !(await lecteurOu403(req, res, t))) return
   // The categories that stand per message (latest run, after correction): the
-  // same index as Charge opérationnelle.
+  // same index as Charge opérationnelle. A purchase mail: its mailbox's Triage runs.
+  const runs = triageDe(def.slug) ? siens : await lireRuns(t.slug)
   const triage = indexerTriage(runs)
   try {
     const fil = await lireFil(t.boite, r.message.threadId)
@@ -842,7 +868,7 @@ routes.get('/:slug/runs/:id/mail', async (req, res) => {
         id: m.id, de: m.de, a: m.a, cc: m.cc, sujet: m.sujet, date: m.date, envoye: m.envoye,
         categories: triage.parMail.get(source ?? m.id) ?? null,
         categoriesDe: source,
-        runId: triage.runs.get(m.id)?.id ?? null,
+        runId: triageDe(def.slug) ? triage.runs.get(m.id)?.id ?? null : null,
         texte: m.texte.length > 20_000 ? `${m.texte.slice(0, 20_000)}…` : m.texte,
         piecesJointes: m.piecesJointes.map((p, n) => ({ n, nom: p.nom, mimeType: p.mimeType, taille: p.taille })),
         }
@@ -858,10 +884,11 @@ routes.get('/:slug/runs/:id/mail', async (req, res) => {
 routes.get('/:slug/runs/:id/mail/:messageId/pieces/:n', async (req, res) => {
   if (session(req, res) === null) return
   const def = agentOu404(req, res)
-  const t = def && triageOu409(def, res)
-  if (!def || !t || !(await lecteurOu403(req, res, t))) return
+  if (!def) return
   const r = await lireRun(def.slug, req.params.id)
   if (!r?.message?.threadId) { res.status(404).json({ error: 'exécution introuvable' }); return }
+  const t = boiteDuRun(def, r, res)
+  if (!t || !(await lecteurOu403(req, res, t))) return
   try {
     // Only a message of THIS run's thread: the route never reads the mailbox at large.
     const m = (await lireFil(t.boite, r.message.threadId)).find((x) => x.id === req.params.messageId)

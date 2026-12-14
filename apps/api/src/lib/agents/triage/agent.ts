@@ -56,7 +56,7 @@ import { noteCourteDe } from '../notes-courtes.js'
 import { TRIAGE_BOITE, TRIAGE_CONTACT, TRIAGE_SLUG, triageDe, type BoiteTriage } from './constantes.js'
 import { categorie, libelleActuel, libelleGmail, normaliserCategories, type Categorie } from './categories.js'
 import { adresseDe, annuaire, identifier, type Organisation } from './annuaire.js'
-import { entreeTriage, remplacer, TRIAGE_PROMPT_V1, TRIAGE_PROMPT_V3, TRIAGE_SCHEMA, type ReponseTriage } from './prompt.js'
+import { entreeTriage, remplacer, TRIAGE_PROMPT_V1, TRIAGE_PROMPT_V3, TRIAGE_PROMPT_V4, TRIAGE_SCHEMA, type ReponseTriage } from './prompt.js'
 import { DESTINATAIRES, sousCategorie, transmettre, type Destinataire, type Transmission } from './transmission.js'
 import { noterReleveTriage } from './relais.js'
 
@@ -86,6 +86,20 @@ export function versionInitialeBoite(boite: string): VersionInitiale {
     note: `Version initiale — le prompt v3 du Triage de contact@, pour la boîte ${boite}.`,
   }
 }
+
+/** Shipped for a mailbox whose purchases Tricobot follows (lib/agents/achats/,
+ *  Vincent 2026-12-14): v4, with the category « Achat ». Offered in its Prompt
+ *  tab until a pilot publishes it; without it no mail is sorted « Achat » and
+ *  the agent « Achats divers » has nothing to read. */
+export function versionLivreeBoite(boite: string): VersionInitiale {
+  return {
+    model: 'mistral-small-latest',
+    prompt: remplacer(TRIAGE_PROMPT_V4, 'la boîte contact@etsmalterre.com', `la boîte ${boite}`),
+    note: NOTE_TRIAGE_ACHAT,
+  }
+}
+
+export const NOTE_TRIAGE_ACHAT = 'Nouvelle catégorie Achat : le suivi d’un achat en ligne (commande, expédition, livraison) n’est plus indésirable ni transport. L’agent Achats divers lit ces mails.'
 
 /** A new mail older than this is never triaged (the agent was off, or it is a backfill). */
 const FENETRE_MS = 7 * 86_400_000

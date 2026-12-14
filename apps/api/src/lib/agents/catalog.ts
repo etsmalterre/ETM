@@ -23,7 +23,11 @@ import {
   executer as executerSuperviseur,
 } from './superviseur/superviseur.js'
 import { CONTROLES } from './superviseur/controles/index.js'
-import { resultatTriage, sonderBoite as sonderTriage, TRIAGE_PROMPT_LIVRE, TRIAGE_VERSION_INITIALE, versionInitialeBoite } from './triage/agent.js'
+import { resultatTriage, sonderBoite as sonderTriage, TRIAGE_PROMPT_LIVRE, TRIAGE_VERSION_INITIALE, versionInitialeBoite, versionLivreeBoite } from './triage/agent.js'
+import {
+  ACHATS_NOM, ACHATS_SLUG, ACHATS_VERSION_INITIALE, COMPETENCE_SUIVI, pointsAchats, pointsDuRun as pointsDuRunAchat, referenceAchat, resultatAchat,
+  sonder as sonderAchats, bilanObservationAchats } from './achats/agent.js'
+import { ACHATS_TRIAGES, COMPETENCE_SUIVI_NOM, boiteSuivie } from './achats/constantes.js'
 import { TRIAGES, type BoiteTriage } from './triage/constantes.js'
 import { CATEGORIES, triageCorrige } from './triage/categories.js'
 import { DESTINATAIRES } from './triage/transmission.js'
@@ -216,7 +220,9 @@ function agentTriage(t: BoiteTriage): AgentDef {
       `Le mail transmis à l’agent de sa catégorie (${CATEGORIES.filter((c) => c.cible).map((c) => `${c.libelle} → ${DESTINATAIRES[c.cible!]?.nom ?? c.cible}`).join(', ')}), quand cet agent est en service. Cet agent lit et enregistre selon son propre mode. Tant que le Triage est en service, ces agents ne relèvent plus la boîte eux-mêmes ; ils la relèvent de nouveau s’il est à l’arrêt, en essai ou en panne (aucun relevé réussi depuis 15 min, ou ses 3 derniers tris en échec). Sauf ${FACTURES_TRANSPORT_NOM} (Expe), qui ne relève jamais de boîte : sans le Triage, les factures des transporteurs restent dans contact@. Il ne reçoit que les mails d’un transporteur d’Expe.`,
     ] : [
       `Un libellé Gmail par catégorie sur le mail : « Tricobot/Transport », « Tricobot/Qualité »… ; pour un BL ou une facture d’ennoblisseur, un niveau de plus avec l’ennoblisseur reconnu par l’expéditeur (« Inconnu » à défaut). Mode actif seulement.`,
-      `Rien d’autre : aucun mail n’est transmis aux agents (BL, factures, transport), aucun n’est archivé.`,
+      boiteSuivie(t.boite)
+        ? `Rien d’autre : aucun mail n’est transmis aux agents (BL, factures, transport), et le Triage n’en archive aucun. Les mails qu’il classe « Achat » (à partir de la v4) sont lus ensuite par l’agent ${ACHATS_NOM}, qui les relève lui-même dans ces exécutions.`
+        : `Rien d’autre : aucun mail n’est transmis aux agents (BL, factures, transport), aucun n’est archivé.`,
     ],
     abstention: !t.transmet
       ? `En essai, il trie et garde l’exécution, sans libellé. Un mail dont le tri échoue (Gmail ou Mistral indisponible) est retenté aux relevés suivants, 3 fois au plus. Corriger les catégories d’un mail déplace ses libellés, rien d’autre.`
@@ -246,7 +252,8 @@ function agentTriage(t: BoiteTriage): AgentDef {
     },
     // contact@ keeps its history; another mailbox starts from contact@'s v3.
     versionInitiale: t.transmet ? TRIAGE_VERSION_INITIALE : versionInitialeBoite(t.boite),
-    promptLivre: t.transmet ? TRIAGE_PROMPT_LIVRE : undefined,
+    // A mailbox whose purchases are followed gets v4 (the category « Achat ») to publish.
+    promptLivre: t.transmet ? TRIAGE_PROMPT_LIVRE : boiteSuivie(t.boite) ? versionLivreeBoite(t.boite) : undefined,
     modeles: MODELES_MISTRAL,
     sonder: (state, version, par) => sonderTriage(state, version, par, t),
     ligne: (run) => {
@@ -507,6 +514,63 @@ export const AGENTS: readonly AgentDef[] = [
       const r = resultatFactureTransport(run)
       // The Exécutions table's three columns: invoice, who added it, lines read.
       return { bordereau: r.lue?.numero || null, commande: run.lancePar?.nom ?? null, nbPieces: r.lue?.lignes.length ?? null }
+    },
+  },
+  {
+    slug: ACHATS_SLUG,
+    nom: ACHATS_NOM,
+    titreRun: (run) => referenceAchat(run) ?? (run.statut === 'ignore' ? 'Pas un achat' : 'Achat'),
+    description:
+      `Suit les achats en ligne (Amazon, Manutan, LDLC, un site marchand…) à partir des mails reçus dans la boîte ${ACHATS_TRIAGES.map((t) => t.boite).join(', ')} : commande confirmée, expédiée, en cours de livraison, livrée, retardée ou annulée. Il prend l’information (l’achat et son avancement dans ETM, widget « Suivi des achats » du tableau de bord) et archive le mail. En supervisé, Tricobot se pose par-dessus le mail dans Gmail (extension Tricobot), dit l’information qu’il a prise dans le mail et demande « Est-ce correct ? » : Oui enregistre et archive, Non ne fait rien et garde ce qui n’était pas correct pour la version suivante. Quand il a un doute, il dit « En autonomie, je n’aurais pas traité ce mail sans toi. J’aurais bien fait ? », puis demande quoi faire du mail. Le contenu des mails et ce qu’il y a lu sont réservés aux lecteurs de la boîte.`,
+    declenchement: { type: 'releve', intervalleMs: 2 * 60_000 },
+    declencheur:
+      `Relève toutes les 2 minutes les mails que le Triage de la boîte suivie (${ACHATS_TRIAGES.map((t) => t.boite).join(', ')}) a classés « Achat », depuis sa mise en route et au plus les 7 derniers jours, du plus ancien au plus récent : il ne lit jamais la boîte entière. Le Triage de cette boîte doit être en service sur sa v4 (la catégorie Achat). Le modèle lit l’objet et le texte du mail ; le code vérifie que la phrase et les numéros cités sont bien dans le mail, que les dates tiennent, et retrouve l’achat par le numéro de commande.`,
+    ecritures: [
+      'L’achat dans ETM (marchand, numéro de commande, ce qui a été acheté, montant) et son avancement, recalculé à chaque mail : commandé, expédié, en cours de livraison, livré, annulé, avec la livraison prévue, le transporteur et le numéro de suivi. Supervisé : seulement après le « Oui » ; autonome : seul.',
+      'Le mail archivé dans Gmail (il quitte la boîte de réception, garde son libellé « Tricobot/Achat »), une fois l’information prise. Jamais en observation, jamais après un « Non ».',
+      'La réponse de la personne sur chaque mail : Oui, ou Non avec son pourquoi, lu ici dans Retours.',
+    ],
+    abstention:
+      'Un mail qui n’annonce aucune étape d’un achat (publicité, demande d’avis, facture seule) est ignoré : rien d’enregistré, le mail reste. Au moindre doute, il demande au lieu d’enregistrer : le modèle n’est pas sûr, la phrase ou un numéro cité n’est pas dans le mail, une date ne tient pas, ou le mail ne dit pas de quelle commande il s’agit. En observation il n’écrit rien, ni dans ETM ni dans Gmail, et personne ne le voit. Une lecture qui échoue (Gmail ou Mistral indisponible) est retentée aux relevés suivants, 3 fois au plus.',
+    evaluation: {
+      reussite: 'Juste : à « Est-ce correct ? », la personne a répondu « Oui » dans Gmail (ou, en observation, un pilote a jugé la lecture juste).',
+      echec: 'Faux : la personne a répondu « Non » en disant ce qui n’est pas correct, ou a corrigé ce qu’il avait enregistré.',
+      guide: {
+        question: 'L’information qu’il a prise dans ce mail est-elle correcte ? Oui → réussite. Non → échec, en disant ce qui n’est pas correct.',
+        exemples: {
+          reussite: '« Switch PoE : expédié le 13/12/2026 », le bon achat, la bonne étape, la bonne date.',
+          echec: 'Il a pris une demande d’avis Amazon pour une livraison.',
+        },
+        remarques: [
+          'En supervisé et en autonomie, la réponse se donne dans Gmail, sur le mail, jamais ici.',
+          'En observation personne ne lui répond : c’est ici qu’un pilote juge ses lectures.',
+          'Quand il a demandé (un doute), la note dit s’il a eu raison de demander.',
+        ],
+      },
+    },
+    pointsEvaluables: false,
+    modes: {
+      off: 'Ne lit aucun mail.',
+      actif: 'Lit les mails classés « Achat » par le Triage, selon le mode de sa compétence.',
+    },
+    versionInitiale: ACHATS_VERSION_INITIALE,
+    modeles: MODELES_MISTRAL,
+    sonder: sonderAchats,
+    competences: [{
+      cle: COMPETENCE_SUIVI,
+      nom: COMPETENCE_SUIVI_NOM,
+      description: 'Les achats du quotidien faits en ligne (fournitures, matériel), hors fil et hors sous-traitance. Un point par mail d’achat lu. Observation : il lit et note ce qu’il ferait, sans rien écrire ni rien montrer. Supervisé : par-dessus le mail dans Gmail, il dit l’information prise et demande « Est-ce correct ? » (sa fiabilité) ; avec un doute, « je n’aurais pas traité ce mail sans toi. J’aurais bien fait ? » (son discernement). Autonomie : la part tirée au sort des mails sans doute est enregistrée et archivée seule.',
+      modes: ['off', 'essai', 'supervise', 'autonomie'],
+      defaut: 'off',
+      points: (runs, _slug, v) => pointsAchats(runs, v),
+      pointsDuRun: pointsDuRunAchat,
+      reference: referenceAchat,
+      observation: bilanObservationAchats,
+    }],
+    ligne: (run) => {
+      const r = resultatAchat(run)
+      // The Exécutions table's three columns: merchant, order number, articles read.
+      return { bordereau: r.lecture?.marchand || null, commande: r.lecture?.numeroCommande || null, nbPieces: r.lecture?.articles.length ?? null }
     },
   },
 ]

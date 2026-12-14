@@ -18,6 +18,7 @@ import { commandesFilRouter } from './routes/commandes-fil.js'
 import { commandesSousTraitantRouter } from './routes/commandes-sous-traitant.js'
 import { facturesSstRouter } from './routes/factures-sst.js'
 import { tricobotRouter } from './routes/tricobot.js'
+import { achatsDiversRouter } from './routes/achats-divers.js'
 import { tricobotSaisiesRouter } from './routes/tricobot-saisies.js'
 import { commandesClientRouter } from './routes/commandes-client.js'
 import { etiquettesSpRouter } from './routes/etiquettes-sp.js'
@@ -203,6 +204,7 @@ app.use('/api/factures-sst', facturesSstRouter)
 // Tricobot feedback given where the work is done (lib/agents/retours.ts).
 app.use('/api/tricobot/saisies', tricobotSaisiesRouter)
 app.use('/api/tricobot', tricobotRouter)
+app.use('/api/achats-divers', achatsDiversRouter)
 app.use('/api/commandes-client', commandesClientRouter)
 // Simone Pérèle roll labels (LIVA #1200) — the « Étiquettes » tab of an order line.
 app.use('/api/etiquettes-sp', etiquettesSpRouter)

@@ -3512,6 +3512,76 @@ ALTER TABLE relance_controle
 `,
   },
   {
+    // Agent « Achats divers » (Vincent 2026-12-14, lib/agents/achats/): the
+    // online purchases followed from the mails of a mailbox (Isabelle's first).
+    //   - achat_divers: one purchase (a merchant's order). Its state (statut,
+    //     dates, carrier, tracking) is RECOMPUTED from its mails written
+    //     (achats/etat.ts), never typed; `recu_le` is a person's « Reçu » when
+    //     no delivery mail ever came. `boite`: the mailbox it was read in; a
+    //     confidential mailbox's purchases are its readers' only.
+    //   - achat_divers_mail: one mail Tricobot read = one POINT of the skill
+    //     (claude_doc/agents_autonomie.md): what he read (`lecture`), his
+    //     doubts, his decision (saisie / aide), the mode it was read in, and
+    //     what the person answered in Gmail (« J'aurais bien fait ? » oui /
+    //     non with why; an aide: applied or not, then « Ai-je bien fait de te
+    //     demander ? »). `ecrit`: its reading is part of the purchase's state;
+    //     `archive`: the mail left the inbox.
+    name: '0126_achats_divers',
+    sql: `
+CREATE TABLE achat_divers (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  boite text NOT NULL,
+  marchand text NOT NULL,
+  numero_commande text NOT NULL DEFAULT '',
+  designation text NOT NULL DEFAULT '',
+  montant numeric(12, 2),
+  statut text NOT NULL DEFAULT 'commande' CHECK (statut IN ('commande', 'expedie', 'livraison', 'livre', 'annule')),
+  commande_le date,
+  expedie_le date,
+  livraison_prevue date,
+  livre_le date,
+  annule_le date,
+  transporteur text NOT NULL DEFAULT '',
+  suivi text NOT NULL DEFAULT '',
+  recu_le timestamptz,
+  recu_par text,
+  cree_le timestamptz NOT NULL DEFAULT now(),
+  maj_le timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX achat_divers_commande ON achat_divers (boite, lower(marchand), numero_commande) WHERE numero_commande <> '';
+CREATE TABLE achat_divers_mail (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idachat bigint REFERENCES achat_divers (id) ON DELETE SET NULL,
+  boite text NOT NULL,
+  message_id text NOT NULL,
+  thread_id text NOT NULL DEFAULT '',
+  mail_le timestamptz NOT NULL,
+  sujet text NOT NULL DEFAULT '',
+  agent_run text NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  mode text NOT NULL CHECK (mode IN ('observation', 'supervise', 'autonome')),
+  decision text NOT NULL CHECK (decision IN ('saisie', 'aide')),
+  lecture jsonb NOT NULL,
+  doutes jsonb NOT NULL DEFAULT '[]',
+  statut text NOT NULL CHECK (statut IN ('observation', 'a_revoir', 'autonome', 'validee', 'corrigee', 'supprimee', 'resolue')),
+  ecrit boolean NOT NULL DEFAULT false,
+  archive boolean NOT NULL DEFAULT false,
+  commentaire text,
+  doute_justifie boolean,
+  doute_commentaire text,
+  revu_par_id bigint NOT NULL DEFAULT 0,
+  revu_par text,
+  revu_le timestamptz,
+  cree_le timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (boite, message_id)
+);
+CREATE INDEX achat_divers_mail_achat ON achat_divers_mail (idachat);
+CREATE INDEX achat_divers_mail_attente ON achat_divers_mail (boite) WHERE statut = 'a_revoir';
+${grantApi('SELECT, INSERT, UPDATE, DELETE', 'achat_divers, achat_divers_mail')}
+${grantApi('USAGE, SELECT', 'SEQUENCE achat_divers_id_seq, achat_divers_mail_id_seq')}
+`,
+  },
+  {
     // The tracking link of a shipment (Vincent 2026-12-14, feature num-suivi,
     // lib/expe-lien-suivi.ts): the customer reads in the espace client what
     // Expe knows of a shipment, with a link to the carrier's own tracking.

@@ -206,6 +206,15 @@ LIVA #1267 (asked by Nico on TRM, built in ETM only by decision — separation o
 - Sorted by what needs attention: lines with no date first, then the date that matters for the phase (relance `date_notif` while « Attente délai », delivery date after), « Reçue » (delivered, not clôturée) last.
 - A line click opens `/fils/commandes?commande=<IDcommande_fil>` (deep link added for it; the auto-select is suspended while the list loads so it doesn't drop the linked selection).
 
+### Suivi des achats widget (tableau de bord)
+
+Vincent 2026-12-14. The miscellaneous purchases Tricobot follows from the merchants' mails (agent « Achats › Divers », `agents_autonomie.md` § 10). Permission `dashboard_suivi_achats` (closed by default); widget `components/dashboard/SuiviAchatsWidget.tsx`; routes `GET /api/achats-divers`, `PUT /api/achats-divers/:id/recu` (`routes/achats-divers.ts`).
+- Each purchase under way with its step on a four-part bar (Commandé, Expédié, En cours de livraison, Livré), what it waits for (« Livraison prévue le … »), the carrier and tracking number, and a link to its latest mail in Gmail. Those closed in the last 10 days stay, dimmed.
+- **Nothing is red nor amber**: a parcel on its way is someone else working. A delivery day that passed is not coloured either (no Malterre action was decided for it).
+- « Reçu » closes a purchase no delivery mail closed (who and when are kept); « Pas encore reçu » takes it back.
+- « Tricobot attend ta réponse sur N mails dans Gmail »: his questions are answered on the mail, never in the widget.
+- ⚠️ **Two gates**: the permission, AND the mailbox. A purchase read in a personal mailbox (Isabelle's) is listed for that mailbox's readers only; the API filters (`lecteurTriage`), the widget shows what it is given. Never the mail's text there.
+
 ### Utilisation fil widget (tableau de bord)
 
 Ports legacy *FI_Utilisation_fil.wdw*: pick a fil (+ optionally one of its coloris) → the écru références whose composition uses it. Permission `dashboard_utilisation_fil`; endpoint `GET /api/references-fil/:id/utilisation?colori=<id>`; widget `components/dashboard/UtilisationFilWidget.tsx`. Two facts about `composition_ecru` (`IDref_ecru × IDcolori_ecru × IDref_fil × IDcolori_fil × pourcentage`) drive it:

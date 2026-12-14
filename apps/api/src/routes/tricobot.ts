@@ -19,6 +19,8 @@
 //   GET /conversation — what Tricobot did with a Gmail conversation, for the
 //     Tricobot Gmail extension (apps/gmail-extension).
 //   GET /fil — that conversation's mails, read live from Gmail (+ attachments).
+//   POST /achats/:id/reponse : the answer given to Tricobot in Gmail on a
+//     purchase mail (agent « Achats divers », lib/agents/achats/).
 //
 // Gate: the screen where the work is done (Écrans), no action key.
 
@@ -35,6 +37,9 @@ import { lireFichier, lireRuns, modifierRun } from '../lib/agents/store.js'
 import { agentsDeLaBoite, chargerConversation, filConnu, lireFilConversation } from '../lib/tricobot-conversation.js'
 import { TRIAGES, triageDeBoite } from '../lib/agents/triage/constantes.js'
 import { lecteurTriage } from '../lib/agents/triage/acces.js'
+import { boiteDesAchats, boiteEssai, essaiDev } from '../lib/agents/achats/constantes.js'
+import { essayerMail, repondre as repondreAchat, ReponseRefusee, resultatAchat, vuePoint } from '../lib/agents/achats/agent.js'
+import { achat as achatDivers, point as pointAchat } from '../lib/agents/achats/db.js'
 import { gmailLectureErreur, lireFil, lirePieceJointe } from '../lib/gmail-reader.js'
 import { ECRAN_FACTURES_SST } from './factures-sst.js'
 
@@ -183,14 +188,20 @@ tricobotRouter.get('/conversation', async (req, res) => {
     const masques = new Set<string>()
     for (const t of TRIAGES) if (t.lecteurs && !(await lecteurTriage(req, t))) masques.add(t.slug)
     const confidentiel = boite !== null ? triageDeBoite(boite) : undefined
+    // « Achats divers »: what he read in a followed mailbox is its readers' only.
+    const suivie = boiteDesAchats(boite)
+    const achats = !!suivie && (await lecteurTriage(req, suivie))
     const [conversation, piloter, correcteur, factures] = await Promise.all([
-      chargerConversation(boite, thread, messages, masques),
+      chargerConversation(boite, thread, messages, masques, achats),
       userHasPermission(uid, admin, 'edit_agents_ia'),
       userHasPermission(uid, admin, 'corriger_triage'),
       userCanOpenScreen(uid, admin, '/sous-traitants', ECRAN_FACTURES_SST),
     ])
     res.json({
       ...conversation,
+      // Dev only: « Essai de dev » has the agent read the open mail (the caller's own mailbox,
+      // or the shared one for a pilot).
+      ...(achats && essaiPermis(boiteEssai(boite), piloter) ? { essai: true } : {}),
       // Triage: pilot or corriger_triage (routes/agents-ia.ts correcteurTriage).
       // BL « vérifié » / échec: the pilot's gestures (pilote). Invoice lines:
       // whoever checks the invoices.
@@ -199,11 +210,86 @@ tricobotRouter.get('/conversation', async (req, res) => {
         corrigerTriage: confidentiel?.lecteurs ? !masques.has(confidentiel.slug) : piloter || correcteur,
         piloter,
         factures,
+        // Answering Tricobot on a purchase mail: the readers of the mailbox (Isabelle on hers).
+        achats,
       },
     })
   } catch (err) {
     console.error('[tricobot] conversation failed:', err)
     res.status(500).json({ error: 'Internal server error' })
+  }
+})
+
+// ── POST /achats/:id/reponse : the answer to Tricobot on a purchase mail ──
+// Given in Gmail, on top of the mail (the extension's overlay): « Est-ce correct ? »
+// Oui / Non with what was wrong; on a doubt, « je n'aurais pas traité ce mail sans
+// toi. J'aurais bien fait ? » sent with the mail applied or left; a correction of
+// what he wrote. Who: a reader of the
+// mailbox the mail was read in (lib/agents/achats/agent.ts `repondre`).
+
+const reponseAchat = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('oui') }),
+  z.object({ type: z.literal('non'), pourquoi: z.string().trim().min(1).max(2000) }),
+  z.object({ type: z.literal('appliquer'), justifie: z.boolean().optional(), commentaire: z.string().trim().max(2000).optional() }),
+  z.object({ type: z.literal('laisser'), justifie: z.boolean().optional(), commentaire: z.string().trim().max(2000).optional() }),
+  z.object({ type: z.literal('discernement'), justifie: z.boolean(), commentaire: z.string().trim().max(2000).optional() }),
+  z.object({ type: z.literal('corriger'), pourquoi: z.string().trim().min(1).max(2000) }),
+])
+
+tricobotRouter.post('/achats/:id/reponse', async (req, res) => {
+  if (req.userId === undefined) { res.status(401).json({ error: 'not authenticated' }); return }
+  const id = parseInt(req.params.id, 10)
+  const p = reponseAchat.safeParse(req.body)
+  if (!Number.isFinite(id) || id <= 0 || !p.success) {
+    res.status(400).json({ error: p.success ? 'point invalide' : 'Dis-moi pourquoi, c’est ce qui me fera progresser.' })
+    return
+  }
+  try {
+    const point = await pointAchat(id)
+    const t = point ? boiteDesAchats(point.boite) : undefined
+    // A point of a mailbox the caller does not read does not exist for them.
+    if (!point || !t || !(await lecteurTriage(req, t))) { res.status(404).json({ error: 'Point introuvable.' }); return }
+    const apres = await repondreAchat(id, p.data, await auteur(req.userId))
+    res.json({ point: vuePoint(apres, apres.idachat !== null ? await achatDivers(apres.idachat) : null) })
+  } catch (err) {
+    if (err instanceof ReponseRefusee) { res.status(err.code).json({ error: err.message }); return }
+    console.error('[tricobot] achats reponse failed:', err)
+    res.status(500).json({ error: 'Internal server error' })
+  }
+})
+
+// ── POST /achats/essai : the dev trial (never in production) ──
+// « Essai de dev » in the extension's panel: the agent reads the mail open in the caller's OWN
+// mailbox (or the shared one, for a pilot), as in supervisé, and Tricobot comes over it in
+// Gmail. 404 in production.
+
+/** A shared mailbox is tried by a pilot; a personal one by its owner (`lecteurTriage`). */
+const essaiPermis = (t: ReturnType<typeof boiteEssai>, piloter: boolean): boolean => !!t && (t.lecteurs !== null || piloter)
+
+const essaiAchat = z.object({
+  boite: z.string().trim().toLowerCase().regex(/^[^\s@]+@[^\s@]+$/).max(200),
+  thread: z.string().trim().regex(GMAIL_ID),
+  message: z.string().trim().regex(GMAIL_ID),
+})
+
+tricobotRouter.post('/achats/essai', async (req, res) => {
+  if (!essaiDev()) { res.status(404).json({ error: 'not found' }); return }
+  if (req.userId === undefined) { res.status(401).json({ error: 'not authenticated' }); return }
+  const p = essaiAchat.safeParse(req.body)
+  if (!p.success) { res.status(400).json({ error: 'mail invalide' }); return }
+  const t = boiteEssai(p.data.boite)
+  const piloter = await userHasPermission(req.userId, isEffectiveAdmin(req), 'edit_agents_ia')
+  if (!t || !(await lecteurTriage(req, t)) || !essaiPermis(t, piloter)) {
+    res.status(403).json({ error: 'L’essai lit ta propre boîte, ou la boîte partagée pour un pilote.' })
+    return
+  }
+  try {
+    const run = await essayerMail(t, p.data.message.toLowerCase(), p.data.thread.toLowerCase(), await auteur(req.userId))
+    const r = resultatAchat(run)
+    res.json({ lu: r.point !== null, phrase: r.phrase, raison: r.lecture?.raison ?? '' })
+  } catch (err) {
+    console.error('[tricobot] achats essai failed:', err)
+    res.status(502).json({ error: `Lecture impossible : ${gmailLectureErreur(err)}` })
   }
 })
 

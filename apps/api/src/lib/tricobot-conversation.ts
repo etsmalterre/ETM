@@ -18,6 +18,7 @@ import { lireRuns, noteBinaire, type AgentRun, type Evaluation, type RunStatut }
 import { correctionTransmet, resultatTriage } from './agents/triage/agent.js'
 import { TRIAGES, triageDe } from './agents/triage/constantes.js'
 import { masquerRunTriage } from './agents/triage/acces.js'
+import { vuesDuFil, type VuePointAchat } from './agents/achats/agent.js'
 import { CATEGORIES } from './agents/triage/categories.js'
 import { BL_ENNOBLISSEUR_BOITE, BL_ENNOBLISSEUR_SLUG, type ResultatBl } from './agents/bl-ennoblisseur.js'
 import { FACTURES_SST_BOITE, FACTURES_SST_SLUG, type ResultatFacture } from './agents/factures-sst/agent.js'
@@ -131,6 +132,10 @@ export interface MessageVue {
   triage: TriageVue | null
   bl: BlVue[]
   factures: FactureVue[]
+  /** « Achats divers »: what Tricobot read in this mail and what he asks
+   *  (lib/agents/achats/). Only for the readers of the mailbox; never a point
+   *  read in observation. */
+  achats: VuePointAchat[]
 }
 
 export interface ConversationVue {
@@ -301,6 +306,8 @@ export interface EntreeConversation {
   messageIds: readonly string[]
   runs: Partial<Record<string, readonly AgentRun[]>>
   factures: readonly FacturePg[]
+  /** The points of « Achats divers » on these mails, already as the caller may see them. */
+  achats?: readonly VuePointAchat[]
 }
 
 /** Every message of the conversation some agent handled, oldest first. Pure. */
@@ -313,7 +320,7 @@ export function construireConversation(e: EntreeConversation): ConversationVue {
     const m = r.message!
     let v = messages.get(m.id)
     if (!v) {
-      v = { id: m.id, threadId: m.threadId, de: m.de, sujet: m.sujet, date: m.date, triage: null, bl: [], factures: [] }
+      v = { id: m.id, threadId: m.threadId, de: m.de, sujet: m.sujet, date: m.date, triage: null, bl: [], factures: [], achats: [] }
       messages.set(m.id, v)
     }
     return v
@@ -331,6 +338,16 @@ export function construireConversation(e: EntreeConversation): ConversationVue {
   }
   for (const r of runsDe(BL_ENNOBLISSEUR_SLUG)) message(r).bl.push(blVue(r))
   for (const r of runsDe(FACTURES_SST_SLUG)) message(r).factures.push(factureVue(r, e.factures))
+  // A purchase mail normally has its Triage run (the agent reads the Triage's runs); when it
+  // has none here, the point brings its own mail, signed by the merchant he read.
+  for (const p of e.achats ?? []) {
+    let v = messages.get(p.messageId)
+    if (!v) {
+      v = { id: p.messageId, threadId: p.threadId, de: p.lecture.marchand, sujet: p.sujet, date: p.mailLe, triage: null, bl: [], factures: [], achats: [] }
+      messages.set(v.id, v)
+    }
+    v.achats.push(p)
+  }
 
   return {
     boite: e.boite,
@@ -393,6 +410,8 @@ async function facturesPg(runs: readonly AgentRun[]): Promise<FacturePg[]> {
  *  leave masked (no reason, attachment names nor words of a correction). */
 export async function chargerConversation(
   boite: string | null, threadId: string | null, messageIds: readonly string[], masques: ReadonlySet<string> = new Set(),
+  /** Whether the caller may read what « Achats divers » read in this mailbox. */
+  lireAchats = false,
 ): Promise<ConversationVue> {
   const agents = agentsDeLaBoite(boite)
   const runs: Record<string, AgentRun[]> = {}
@@ -401,11 +420,12 @@ export async function chargerConversation(
     runs[slug] = masques.has(slug) && triageDe(slug) ? xs.map(masquerRunTriage) : xs
   }))
   // Only the invoices of this conversation's runs are read from PG.
-  const vide = construireConversation({ boite, threadId, messageIds, runs, factures: [] })
+  const achats = lireAchats ? await vuesDuFil(boite, threadId, messageIds) : []
+  const vide = construireConversation({ boite, threadId, messageIds, runs, factures: [], achats })
   const ids = new Set(vide.messages.flatMap((m) => m.factures.map((f) => f.runId)))
   if (!ids.size) return vide
   const runsFactures = (runs[FACTURES_SST_SLUG] ?? []).filter((r) => ids.has(r.id))
-  return construireConversation({ boite, threadId, messageIds, runs, factures: await facturesPg(runsFactures) })
+  return construireConversation({ boite, threadId, messageIds, runs, factures: await facturesPg(runsFactures), achats })
 }
 
 // ── The thread itself (the panel's « Conversation » tab) ──

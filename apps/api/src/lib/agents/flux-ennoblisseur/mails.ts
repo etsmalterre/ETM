@@ -63,8 +63,10 @@ const raisonSansSuite = (r: AgentRun): string =>
 
 /** The mails of the agent, newest first, each with the runs it gave per skill. A run read
  *  again (« Retraiter ») is replaced by its re-run. `cles`: the agent's skills. `membres`:
- *  the agents of its group, each one more column (its slug is the key). */
-export function mailsDuFlux(runs: readonly AgentRun[], cles: readonly string[], membres: readonly MembreFlux[] = []): MailFlux[] {
+ *  the agents of its group, each one more column (its slug is the key). `titre`: what a run of
+ *  the agent itself read, in a few words (the BL's by default; another agent with skills gives
+ *  its own `titreRun`). */
+export function mailsDuFlux(runs: readonly AgentRun[], cles: readonly string[], membres: readonly MembreFlux[] = [], titre: (r: AgentRun) => string = titreDuRun): MailFlux[] {
   const membreDe = new Map(membres.map((m) => [m.slug, m]))
   const tous = [...runs, ...membres.flatMap((m) => m.runs)]
   const retraites = new Set(tous.map((r) => r.retraiteDe).filter((x): x is string => !!x))
@@ -92,7 +94,7 @@ export function mailsDuFlux(runs: readonly AgentRun[], cles: readonly string[], 
       if (!colonnes.includes(cle)) continue
       const membre = membreDe.get(r.slug)
       ;(parCle[cle] ??= []).push({
-        id: r.id, statut: r.statut, titre: membre ? membre.titre(r) : titreDuRun(r), le: r.createdAt,
+        id: r.id, statut: r.statut, titre: membre ? membre.titre(r) : titre(r), le: r.createdAt,
         ...(membre ? { agent: r.slug } : {}),
       })
     }

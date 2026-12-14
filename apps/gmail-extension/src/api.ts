@@ -3,7 +3,7 @@
 // the extension's own, carried as a bearer — never the browser's ETM cookie.
 
 import { getSession, getSettings, setSession, type Session } from './config'
-import type { Conversation, GmailContext, MessageFil } from './types'
+import type { Conversation, GmailContext, MessageFil, PointAchat, ReponseAchat } from './types'
 
 export class ApiError extends Error {
   constructor(
@@ -74,6 +74,19 @@ export function fetchConversation(ctx: GmailContext): Promise<Conversation> {
 /** A correction / score on an existing ETM route (paths come from the conversation). */
 export function send(method: 'PUT' | 'POST', path: string, body: Record<string, unknown>): Promise<unknown> {
   return request(path, { method, body: JSON.stringify(body) })
+}
+
+/** The answer to Tricobot on a purchase mail (« Est-ce correct ? »). */
+export function repondreAchat(id: number, reponse: ReponseAchat): Promise<{ point: PointAchat | null }> {
+  return request(`/tricobot/achats/${id}/reponse`, { method: 'POST', body: JSON.stringify(reponse) })
+}
+
+/** Dev trial (a dev API only): the agent « Achats divers » reads the last mail of the open
+ *  conversation, in the caller's own mailbox, as in supervisé. */
+export function essayerAchat(ctx: GmailContext): Promise<{ lu: boolean; phrase: string; raison: string }> {
+  const message = ctx.messageIds[ctx.messageIds.length - 1]
+  if (!ctx.mailbox || !ctx.threadId || !message) return Promise.reject(new ApiError('Ouvre un mail dans Gmail d’abord.', 400))
+  return request('/tricobot/achats/essai', { method: 'POST', body: JSON.stringify({ boite: ctx.mailbox, thread: ctx.threadId, message }) })
 }
 
 export function fetchFil(boite: string, threadId: string): Promise<{ messages: MessageFil[] }> {

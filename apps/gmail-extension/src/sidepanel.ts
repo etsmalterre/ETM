@@ -1,21 +1,22 @@
 // Tricobot side panel: what Tricobot did with the Gmail conversation open in
-// the active tab — Triage (categories, why, what it handed to which agent),
+// the active tab: Triage (categories, why, what it handed to which agent),
 // BL Ennoblisseur (the rolls it pre-filled), Factures Ennoblisseur (the
-// invoice and its checked lines) — and the corrections a person makes, sent
-// to the existing ETM routes whose paths the conversation carries.
+// invoice and its checked lines), Achats divers (what he read in a
+// purchase mail); and the corrections a person makes, sent to the existing
+// ETM routes whose paths the conversation carries.
 //
 // Doctrine (CLAUDE.md « Agents IA »): users only see « Tricobot », silence is
 // a réussite, a correction is an échec with a why. So there is no « juste »
 // button: only « Tricobot s'est trompé ? » gestures.
 
-import { ApiError, fetchConversation, fetchFil, login, logout, ouvrirPieceJointe, send } from './api'
-import { contextKey, getSession, getSettings, saveSettings, type Session, type Settings } from './config'
+import { ApiError, essayerAchat, fetchConversation, fetchFil, login, logout, ouvrirPieceJointe, repondreAchat, send } from './api'
+import { contextKey, DEFAULT_API_URL, getSession, getSettings, saveSettings, type Session, type Settings } from './config'
 import {
-  formatDate, formatEuro, formatNombre, libelleCategorie, nomExpediteur, ORGANISATION_LABEL, STATUT_LABEL, statutTone,
+  detailsAchat, formatDate, formatEuro, formatNombre, libelleCategorie, nomExpediteur, ORGANISATION_LABEL, STATUT_LABEL, statutTone,
   TRAITEMENT_LABEL, TRANSMISSION_LABEL, verdictLigne,
 } from './format'
 import type { RescanMessage, WorkerMessage } from './background'
-import type { Avis, Bl, Conversation, Facture, GmailContext, LigneFacture, Message, MessageFil, RunStatut, Triage } from './types'
+import type { Avis, Bl, Conversation, Facture, GmailContext, LigneFacture, Message, MessageFil, PointAchat, RunStatut, Triage } from './types'
 
 const COMMENT_MAX = 2000
 
@@ -26,6 +27,7 @@ type Form =
   | { kind: 'bl-echec'; commentaire: string }
   | { kind: 'bl-verifie'; commentaire: string }
   | { kind: 'ligne'; action: 'conforme' | 'ecart' | 'corriger'; commentaire: string }
+  | { kind: 'achat-corriger'; commentaire: string }
 
 const state = {
   tabId: null as number | null,
@@ -617,7 +619,7 @@ function renderHeader(): HTMLElement {
     'div',
     { class: 'header' },
     h('img', { src: 'icons/tricobot-avatar.png', alt: '' }),
-    h('div', { class: 'brand' }, h('span', { class: 'title' }, 'Tricobot'), h('span', { class: 'tagline' }, 'Agents IA · ETM')),
+    h('div', { class: 'brand' }, h('span', { class: 'title' }, 'Tricobot'), h('span', { class: 'tagline' }, state.settings && state.settings.apiUrl !== DEFAULT_API_URL ? `Dev · ${state.settings.apiUrl.replace(/^https?:\/\//, '').replace(/\/api\/?$/, '')}` : 'Agents IA · ETM')),
     h('span', { class: 'spacer' }),
     state.session ? h('span', { class: 'user' }, state.session.prenom || state.session.identifiant) : null,
     h(
@@ -897,6 +899,76 @@ function renderOnglets(): HTMLElement {
   )
 }
 
+const ACHAT_ETAT: Record<PointAchat['etat'], { label: string; tone: string }> = {
+  attente: { label: 'Attend ta réponse', tone: 'warn' },
+  enregistre: { label: 'Enregistré dans ETM', tone: 'ok' },
+  refuse: { label: 'Non enregistré', tone: 'muted' },
+  laisse: { label: 'Laissé tel quel', tone: 'muted' },
+  corrige: { label: 'Corrigé', tone: 'muted' },
+}
+
+/** « Achats divers »: what Tricobot read in this mail and what became of it. He asks his
+ *  question on top of the mail (content script); here the person reads it back, and says so
+ *  when what he wrote was wrong. */
+/** Dev trial (a dev API, the caller's own mailbox): have the agent « Achats divers » read the
+ *  open mail, as in supervisé. Tricobot then comes over the mail in Gmail. */
+function renderEssai(): HTMLElement {
+  const deja = !!state.conv?.messages.some(m => m.achats?.length)
+  return h(
+    'div',
+    { class: 'section' },
+    h('div', { class: 'section-title' }, 'Essai de dev', h('span', { class: 'spacer' }), pill('Achats divers', 'muted')),
+    h('div', { class: 'muted small' }, 'L’agent lit le dernier mail de cette conversation, comme en supervisé, puis Tricobot vient te poser sa question sur le mail. Le texte du mail part au modèle. Depuis le dev, rien n’est archivé dans Gmail.'),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn', disabled: state.busy, onclick: () => void act('essai', async () => {
+        const r = await essayerAchat(state.context!)
+        return r.lu ? `Lu : « ${r.phrase} ». Tricobot t’attend sur le mail.` : `Rien à suivre dans ce mail${r.raison ? ` : ${r.raison}` : '.'}`
+      }) }, state.busy ? 'Lecture…' : deja ? 'Relire ce mail' : 'Lire ce mail'),
+    ),
+  )
+}
+
+function renderAchat(a: PointAchat): HTMLElement {
+  const key = `achat:${a.id}`
+  const form = state.forms.get(key)
+  const etat = ACHAT_ETAT[a.etat]
+  const peutRepondre = !!state.conv?.droits.achats
+  const fait = a.reponduPar
+    ? `${a.etat === 'refuse' ? 'Non' : a.etat === 'corrige' ? 'Corrigé' : 'Répondu'} par ${a.reponduPar}${a.reponduLe ? ` · ${formatDate(a.reponduLe)}` : ''}`
+    : a.seul ? 'Enregistré et archivé seul (autonomie)' : null
+  return h(
+    'div',
+    { class: 'section' },
+    h('div', { class: 'section-title' }, 'Achat', h('span', { class: 'spacer' }), pill(etat.label, etat.tone)),
+    h('div', { class: 'headline' }, a.phrase),
+    ...detailsAchat(a).map(d => h('div', { class: 'muted small' }, d)),
+    a.achat ? h('div', { class: 'small' }, `Dans ETM : ${a.achat.designation || a.achat.marchand} · ${a.achat.statut}`) : null,
+    a.doutes.length ? h('ul', { class: 'checks' }, ...a.doutes.map(d => h('li', { class: 'bloquant' }, d))) : null,
+    fait ? h('div', { class: 'muted small' }, fait) : null,
+    a.commentaire ? h('div', { class: 'small' }, `« ${a.commentaire} »`) : null,
+    a.etat === 'attente' ? h('div', { class: 'muted small' }, peutRepondre ? 'Tricobot attend ta réponse sur le mail.' : 'Tricobot attend la réponse de la personne de cette boîte.') : null,
+    a.etat === 'enregistre' && peutRepondre && !form
+      ? h('div', { class: 'actions' }, h('button', { class: 'btn ghost', disabled: state.busy, onclick: () => openForm(key, { kind: 'achat-corriger', commentaire: '' }) }, 'Tricobot s’est trompé ?'))
+      : null,
+    form?.kind === 'achat-corriger'
+      ? commentForm({
+          key,
+          label: 'Qu’est-ce qui n’allait pas ?',
+          placeholder: 'Ex. ce n’était pas une livraison, mauvaise commande… (obligatoire)',
+          form,
+          required: true,
+          submitLabel: 'Retirer de l’achat',
+          danger: true,
+          hint: 'L’information est retirée de l’achat dans ETM et le mail revient dans la boîte de réception.',
+          onSubmit: () => void act(key, async () => {
+            await repondreAchat(a.id, { type: 'corriger', pourquoi: form.commentaire.trim() })
+            return 'C’est corrigé : l’information est retirée de l’achat.'
+          }),
+        })
+      : null,
+  )
+}
+
 function renderMessage(m: Message): HTMLElement {
   return h(
     'div',
@@ -905,6 +977,7 @@ function renderMessage(m: Message): HTMLElement {
     m.triage ? renderTriage(m.triage) : null,
     ...m.bl.map(renderBl),
     ...m.factures.map(renderFacture),
+    ...(m.achats ?? []).map(renderAchat),
   )
 }
 
@@ -939,16 +1012,17 @@ function renderMain(): HTMLElement {
     content.append(h('div', { class: 'empty' }, 'Chargement…'))
     return content
   }
-  if (state.conv && !state.conv.suivie) {
+  if (state.conv && !state.conv.suivie && !state.conv.essai) {
     content.append(h('div', { class: 'empty' }, `Tricobot ne lit pas encore la boîte ${state.conv.boite ?? 'ouverte'}.`))
     return content
   }
-  if (state.onglet === 'conversation') {
+  if (state.onglet === 'conversation' && state.conv?.suivie !== false) {
     content.append(renderConversation())
     return content
   }
+  if (state.conv?.essai) content.append(renderEssai())
   if (state.conv && state.conv.messages.length === 0) {
-    content.append(h('div', { class: 'empty' }, 'Tricobot n’a pas traité cette conversation.'))
+    content.append(h('div', { class: 'empty' }, state.conv.essai ? 'Tricobot n’a pas encore lu ce mail.' : 'Tricobot n’a pas traité cette conversation.'))
   }
   // Newest first: the mail just opened is usually the latest one.
   for (const m of [...(state.conv?.messages ?? [])].reverse()) content.append(renderMessage(m))
@@ -985,6 +1059,11 @@ async function reloadForTab(): Promise<void> {
 }
 
 chrome.tabs.onActivated.addListener(() => void reloadForTab())
+
+// An answer was given to Tricobot on top of the mail (content script → worker): show it here too.
+chrome.runtime.onMessage.addListener((msg: { type?: string; tabId?: number }) => {
+  if (msg?.type === 'achat-repondu' && msg.tabId === state.tabId) void loadConversation()
+})
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'session' && state.tabId !== null && contextKey(state.tabId) in changes) {

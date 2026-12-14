@@ -544,6 +544,79 @@ viendront) rapproche chaque ligne de son transport et la vérifie au tarif
   agent (`competenceDuRun(r, defaut)`) ; les points par run (`pointsDuRun`) sont
   optionnels (le BL les a, les factures non).
 
+## 10. Achats › Divers, troisième agent sur ce modèle
+
+Décidé avec Vincent le 2026-12-14. Dans Agents IA c'est le groupe « **Achats** » et sa
+compétence « **Divers** » (noms choisis par Vincent le 2026-12-14 : les achats de fil
+viendront peut-être un jour sous « Achats », et ils n'ont « rien à voir » avec « les
+achats du quotidien » suivis ici ; le slug `suivi-achats` et la clé `suivi` restent, le
+widget d'ETM reste « Suivi des achats »). L'agent (`lib/agents/achats/`) suit les achats divers faits en ligne (Amazon, LDLC, fournitures :
+hors fil et hors sous-traitance) à partir des mails des marchands. Il « prend
+l'information » : il l'entre dans ETM (`achat_divers`, migration `0126`), puis archive
+le mail. Le widget « Suivi des achats » du tableau de bord montre les achats en cours.
+
+- **Une boîte à la fois, celle d'Isabelle d'abord** (`ACHATS_TRIAGES` dans
+  `achats/constantes.ts`). Il ne lit pas la boîte lui-même : il prend les mails que le
+  **Triage** de cette boîte a classés « Achat » (catégorie `achat`, prompt Triage v4,
+  livré pour une boîte suivie seulement : contact@ reste en v3). Le Triage reste le seul
+  lecteur de la boîte.
+- **Le modèle lit, le code vérifie** (`lecture.ts`) : le marchand, le numéro de commande,
+  les articles, l'étape (commande, expédition, en cours de livraison, livré, retard,
+  annulation), les dates, le transporteur et le suivi, avec le passage du mail qui le dit.
+  Le code refuse ce qui n'est pas dans le mail (numéro de commande, suivi, citation) et
+  les dates impossibles : un doute fait un point « aide », jamais une écriture.
+- **Un achat = une ligne suivie de mail en mail**, née au premier mail. Son état est
+  RECALCULÉ depuis ses mails écrits (`etat.ts`, l'ordre d'arrivée ne compte pas, une
+  étape ne recule jamais). Un mail est rattaché par le numéro de commande et le
+  marchand, sinon par le numéro de suivi ; sinon il demande (`rapprocher`).
+- **Une compétence, « Divers » (clé `suivi`), un point par mail** :
+  - *observation* : il lit et note ce qu'il aurait fait ; rien dans ETM, rien dans
+    Gmail, rien montré à la personne. Rien n'est saisi dans ETM à quoi comparer sa
+    lecture : **un pilote qui lit la boîte dit, sur l'exécution, s'il a lu juste**
+    (`bilanObservationAchats`, l'Accord du Score). Un mail où il aurait demandé n'est
+    pas jugé.
+  - *supervisé* : **Tricobot vient par-dessus le mail dans Gmail** (extension,
+    `apps/gmail-extension/src/overlay.ts`, le cadre de `TricobotParDessus` refait pour
+    Gmail), avec **une question par mesure** (Vincent 2026-12-14 : « comme ça, on a
+    vraiment le scoring complet de cet agent ») :
+    - *sans doute* (ce qu'il aurait traité seul en autonomie) : « J'ai lu ce mail. J'y
+      ai pris cette information : … **Est-ce correct ?** » **Oui** : l'information entre
+      dans ETM et le mail est archivé. **Non** : « Qu'est-ce qui n'est pas correct ? »
+      (obligatoire), rien n'est enregistré, le mail reste, et la réponse est gardée pour
+      la version suivante. C'est sa **Fiabilité**.
+    - *avec un doute* : « J'ai lu ce mail. **En autonomie, je ne l'aurais pas traité
+      sans toi.** » suivi de ce qui le fait douter et de ce qu'il lit, puis « **J'aurais
+      bien fait ?** » Oui / Non ; Non dit ce qui lui aurait permis de décider seul
+      (obligatoire). C'est son **Discernement**. Vient ensuite « Je l'enregistre dans
+      ETM et j'archive ce mail ? » Oui / « Non, laisse-le » ; les deux réponses partent
+      ensemble (`appliquer` / `laisser` avec `justifie`).
+    - la part des mails sans doute est son **Autonomie**.
+    **Rien n'entre dans ETM avant la réponse.** C'est la personne de la boîte qui répond
+    (Isabelle sur la sienne).
+  - *autonomie* : la part tirée au sort des mails SANS doute est enregistrée et
+    archivée seule ; un doute est toujours demandé.
+- **Confidentialité** : la boîte d'Isabelle est personnelle. Ce qu'il y a lu (la
+  lecture, ses doutes, la phrase, le mail, le pourquoi d'une réponse) appartient aux
+  lecteurs de la boîte (`triage/acces.ts` : `lecteurAgent`, `masquerRunTriage`), dans
+  Agents IA, dans l'extension et dans le widget. Un pilote qui ne lit pas la boîte voit
+  les chiffres, l'expéditeur, l'objet et la date.
+- **L'archivage** retire le mail de la boîte de réception (`archiverMessage`,
+  `gmail-reader.ts`), **en production seulement** : une API de dev ne déplace jamais un
+  vrai mail. Un mail qu'il n'a pas pu archiver reste en boîte, et il le dit.
+- **Corriger après coup** : « Tricobot s'est trompé ? » dans le panneau de l'extension
+  retire l'information de l'achat (son état est recalculé), remet le mail en boîte et
+  compte un échec avec son pourquoi.
+- **L'essai de dev** (Vincent 2026-12-14 : « un faux agent de dev que je mets sur Gmail ») :
+  hors production seulement, une personne fait lire à l'agent UN mail de sa PROPRE boîte
+  (ou, pour un pilote, de la boîte partagée contact@), sur son clic dans le panneau de l'extension (« Essai de dev », `POST
+  /tricobot/achats/essai`, `essayerMail`) ; le mail est vraiment lu, comme en supervisé,
+  et Tricobot vient dessus dans le vrai Gmail. Jamais d'archivage depuis le dev, jamais
+  la boîte personnelle d'un autre, exécution hors score. Mode d'emploi : README de l'extension.
+- **Dans Agents IA** : une exécution = un mail ; son statut ne passe jamais « à
+  vérifier » (ce n'est la tâche d'aucun pilote : la question est posée à la personne,
+  dans Gmail) ; le dialogue montre à gauche ce qu'il a lu et ce qu'il en a fait, à
+  droite le mail.
+
 ## 8. Ce qui reste à faire
 
 - (Retiré le 2026-11-27 avec Délais et Contrôles : plus de prompt par

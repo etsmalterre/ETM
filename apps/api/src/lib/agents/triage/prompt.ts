@@ -1,4 +1,4 @@
-// Agent « Triage » — the prompt (versions 1 to 3, stored and versioned in Agents IA
+// Agent « Triage »: the prompt (versions 1 to 4, stored and versioned in Agents IA
 // like every agent's), the strict JSON schema, and what the model reads for
 // one mail.
 //
@@ -120,6 +120,35 @@ export const CHANGEMENTS_V3: ReadonlyArray<readonly [string, string]> = [
 /** v3 (2026-12-10) = v2 + the corrections made on v2, TAD's shipment BL, and
  *  the new category facture_transport. */
 export const TRIAGE_PROMPT_V3 = CHANGEMENTS_V3.reduce((p, [avant, apres]) => remplacer(p, avant, apres), TRIAGE_PROMPT_V2)
+
+/** One passage of v3 and what v4 writes instead (exported for the tests). */
+export const CHANGEMENTS_V4: ReadonlyArray<readonly [string, string]> = [
+  // The new category, right after the suppliers': an online order followed from mail to mail
+  // by the agent « Achats divers » (Vincent 2026-12-14). Until v4 these notifications were
+  // indesirable (« notification automatique sans action à mener », « achat personnel »),
+  // transport (the parcel's tracking) or fournisseur.
+  [
+    'Un échange avec un fournisseur n’est jamais un suivi_client.',
+    'Un échange avec un fournisseur n’est jamais un suivi_client. Le suivi automatique d’une commande passée sur un site marchand n’est pas ici (→ achat).\n'
+    + '- achat : suivi d’un achat en ligne que NOUS avons passé chez un marchand (Amazon, Cdiscount, LDLC, Manutan, un site marchand…), hors fil : commande confirmée, expédiée, colis en cours de livraison ou livré, livraison retardée, commande annulée ou remboursée (voir la règle 8). Sa facture seule → facture_fournisseur ; sa publicité, ses recommandations et ses demandes d’avis → indesirable.',
+  ],
+  [
+    'reste transport quel que soit l’expéditeur : un ennoblisseur, un client ou un fournisseur.',
+    'reste transport quel que soit l’expéditeur : un ennoblisseur, un client ou un fournisseur. Sauf le suivi du colis d’un achat en ligne que nous avons passé (→ achat).',
+  ],
+  [
+    'voir la règle 7), achat personnel.',
+    'voir la règle 7 ; jamais le suivi d’une commande passée sur un site marchand : voir la règle 8).',
+  ],
+  [
+    'ou facture_transport s’il vient d’un transporteur ou de La Poste.',
+    'ou facture_transport s’il vient d’un transporteur ou de La Poste.\n8. Le suivi d’un achat en ligne que nous avons passé (commande confirmée, expédiée, colis en cours de livraison ou livré, retard, annulation, remboursement) n’est JAMAIS indesirable ni transport, même envoyé par un robot et sans action à mener → achat, seul. Le message du transporteur du colis (Colissimo, Chronopost, Amazon Logistics…) qui annonce la livraison de cet achat aussi.',
+  ],
+]
+
+/** v4 (2026-12-14) = v3 + the category achat. Shipped for the mailboxes the agent
+ *  « Achats divers » follows (agent.ts `versionLivreeBoite`); contact@ stays on v3. */
+export const TRIAGE_PROMPT_V4 = CHANGEMENTS_V4.reduce((p, [avant, apres]) => remplacer(p, avant, apres), TRIAGE_PROMPT_V3)
 
 export const TRIAGE_SCHEMA = {
   type: 'object',

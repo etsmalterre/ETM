@@ -1,6 +1,6 @@
 {
   "name": "@mps/gmail-extension",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "Tricobot — panneau ETM dans Gmail (extension Chrome, Manifest V3)",
@@ -9,7 +9,9 @@
     "package": "node package.mjs",
     "watch": "node build.mjs --watch",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "publish-store": "node publish.mjs",
+    "store-auth": "node store-auth.mjs"
   },
   "devDependencies": {
     "@types/chrome": "^0.1.4",

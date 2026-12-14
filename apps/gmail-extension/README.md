@@ -16,6 +16,13 @@ Vector de MFProd (`MFPROD/apps/gmail-extension`), dont elle reprend la structure
   écart… », « Mauvaise raison… » tant que la facture n'est pas close — les mêmes gestes que
   Sous-traitants › Factures (`PUT /factures-sst/lignes/:id/avis`, écran Factures).
 
+- **Achats divers** (agent « Achats › Divers », boîte d'Isabelle, 2026-12-14) : ce que Tricobot a lu dans un mail d'achat
+  (« Switch PoE : expédié le 13/12/2026 », marchand, commande, colis) et ce qu'il en est advenu.
+  En supervisé, **Tricobot vient par-dessus le mail** (voir plus bas) ; la carte « Achat » du
+  panneau garde la trace, avec « Tricobot s'est trompé ? » sur une information enregistrée (elle
+  est retirée de l'achat dans ETM et le mail revient dans la boîte). Réponses :
+  `POST /tricobot/achats/:id/reponse`, réservées aux lecteurs de la boîte.
+
 - **Onglet Conversation** (barre du bas) : le fil lu en direct dans Gmail (`GET /api/tricobot/fil`), en bulles façon Messages — le groupe Malterre à droite, l’extérieur à gauche, l’historique cité retiré, les lignes coupées à 76 colonnes recollées, chaque pièce jointe sur le premier mail qui la porte (hors logos de signature). Seulement un fil que Tricobot a traité : la route n’ouvre jamais la boîte au hasard.
 
 Pas de bouton « juste » : un mail non corrigé compte comme une réussite (doctrine Agents IA).
@@ -28,6 +35,26 @@ La lecture passe par `GET /api/tricobot/conversation` (`apps/api/src/lib/tricobo
   `data-legacy-message-id` = ID de l'API Gmail stockés dans `run.message`) et la boîte du
   compte (titre de l'onglet), et affiche une pastille « Tricobot · … » à côté de l'objet.
   Un clic ouvre le panneau.
+- **La pastille ne paraît que là où Tricobot a traité le mail en tant qu'agent** (Vincent
+  2026-12-14) : un BL, une facture, un achat. Un mail seulement trié n'en a pas (sa catégorie est
+  dans le panneau et dans son libellé Gmail), et il n'y a plus de pastille « connexion requise »
+  ni « ETM injoignable » sur chaque mail : un « ! » sur l'icône de l'extension dit qu'il faut se
+  connecter (`badgeSummary` dans `format.ts`, `refreshBadge` dans `background.ts`).
+- **Tricobot par-dessus le mail** (`overlay.ts`, styles dans `static/content.css`) : quand il
+  attend la réponse de la personne sur un mail d'achat, le mail se voile et Tricobot parle dans
+  sa bulle, en bas à gauche, avec une question par mesure (Vincent 2026-12-14). Sans doute :
+  l'information qu'il a prise dans le mail et « Est-ce correct ? » Oui / Non ; Non demande ce
+  qui n'est pas correct (obligatoire : c'est la matière de la version suivante) : c'est sa
+  fiabilité. Avec un doute : « En autonomie, je ne l'aurais pas traité sans toi », ce qui le
+  fait douter, ce qu'il lit, et « J'aurais bien fait ? » Oui / Non (Non dit ce qui lui aurait
+  permis de décider seul) : c'est son discernement ; puis « Je l'enregistre dans ETM et
+  j'archive ce mail ? », les deux réponses partent ensemble. Un
+  clic sur le fond (ou Échap) laisse lire le mail : il attend dans une pastille « Tricobot attend
+  ta réponse · Reprendre ». Après un Oui, le mail est archivé par l'API et Gmail revient à la
+  boîte de réception. C'est le cadre d'ETM (`apps/web/src/components/tricobot/TricobotParDessus.tsx`)
+  refait en DOM simple ; la réponse passe par le worker (`achat-reponse`), le script de page
+  n'appelle jamais l'API. Les raccourcis clavier de Gmail ne reçoivent rien de ce qui est tapé
+  dans la bulle.
 - Les ID Gmail sont **propres à chaque boîte** : l'API ne cherche que parmi les agents qui
   lisent la boîte ouverte. Une autre boîte (isabelle@…) répond « Tricobot ne lit pas encore
   cette boîte » — l'y brancher = déclarer ses agents dans `agentsDeLaBoite()`.
@@ -45,6 +72,7 @@ La lecture passe par `GET /api/tricobot/conversation` (`apps/api/src/lib/tricobo
 cd apps/gmail-extension
 pnpm build        # ou: pnpm watch
 pnpm package      # zip pour le Chrome Web Store
+pnpm publish-store  # envoi + soumission au store (store/STORE.md)
 pnpm test
 pnpm typecheck
 ```
@@ -60,11 +88,40 @@ pnpm typecheck
 
 Après un `pnpm build`, rechargez l'extension (↻ dans `chrome://extensions`) puis l'onglet Gmail.
 
+## Essai de dev dans le vrai Gmail (agent Achats › Divers)
+
+Vincent 2026-12-14 : « un faux agent de dev que je mets sur Gmail ». Sur une API de dev (jamais en
+production : la route répond 404), chacun peut faire lire à l'agent **un mail de sa propre boîte**,
+sur son clic, et voir Tricobot venir par-dessus ce mail dans le vrai Gmail. Un pilote
+(`edit_agents_ia`) peut aussi le faire sur la **boîte partagée** contact@, où arrivent les mails de
+commande de l'entreprise.
+
+1. `pnpm build`, puis `chrome://extensions` › mode développeur › « Charger l'extension non
+   empaquetée » › dossier `dist`. Un build qui n'est pas celui du store se reconnaît : son nom
+   finit par « (dev) » et son icône porte un bandeau doré « DEV » (`static/icons/dev/`, posés
+   par `build.mjs`). Désactiver l'extension du store le temps de l'essai (sinon deux
+   Tricobot sur chaque mail).
+2. Panneau Tricobot › Réglages : API `http://localhost:808N/api`, ETM `http://localhost:300N`
+   (slot N du worktree), puis se connecter avec son compte ETM. L'en-tête du panneau dit alors
+   « Dev · localhost:808N » au lieu de « Agents IA · ETM ».
+3. Ouvrir dans Gmail un mail d'achat de sa boîte (Amazon, LDLC…) : le panneau montre la carte
+   « Essai de dev » › « Lire ce mail ». L'agent lit le dernier mail de la conversation avec son
+   vrai prompt (le texte part au modèle), comme en supervisé, et Tricobot pose sa question sur le
+   mail. « Relire ce mail » oublie la lecture précédente et recommence.
+
+Ce que l'essai ne fait pas : il n'archive jamais (une API de dev ne déplace aucun vrai mail), il ne
+lit que la boîte de la personne connectée ou la boîte partagée (`boiteEssai` dans
+`lib/agents/achats/constantes.ts`, `POST /tricobot/achats/essai`), jamais la boîte personnelle de
+quelqu'un d'autre (celle d'Isabelle comprise), et ses exécutions sont hors score (`essai_manuel`).
+
 ## Distribution
 
 Comme Vector : extension non répertoriée du Chrome Web Store (compte développeur
 vincent@etsmalterre.com), installée d'office par la console d'administration Google. Pour une
-mise à jour : augmenter `version` dans `package.json`, `pnpm package` →
-`release/tricobot-gmail-<version>.zip`, à téléverser dans le tableau de bord développeur.
-Fiche, confidentialité, images et réglages de la console : `store/STORE.md`.
+mise à jour : augmenter `version` dans `package.json`, puis `pnpm publish-store` (zip
+`release/tricobot-gmail-<version>.zip`, envoi et soumission à la review de Google par l'API du
+store ; `--status` pour voir l'état). Les identifiants sont ceux de Vector
+(`MFPROD/secrets.env`), rien à configurer si Vector publie déjà depuis ce poste. Configuration
+initiale (`pnpm store-auth`), envoi manuel, fiche, confidentialité, images et réglages de la
+console : `store/STORE.md`.
 Seul Chrome desktop est pris en charge.

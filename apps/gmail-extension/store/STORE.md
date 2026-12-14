@@ -9,9 +9,34 @@ Item ID: **`lbnbhccnpolklobhddgpmnipjhgdgkpj`**
 ## Publishing an update
 
 1. Bump `"version"` in `package.json` (the manifest takes it from there).
-2. `pnpm package` → `release/tricobot-gmail-<version>.zip` (store build: no localhost permission).
-3. Developer dashboard → Tricobot → Package → **Upload new package** → Submit for review.
-4. Once approved, Chrome updates installed copies by itself within a few hours.
+2. `pnpm publish-store`: packages `release/tricobot-gmail-<version>.zip` if it isn't there yet
+   (store build: no localhost permission), uploads it through the Chrome Web Store API v2 and
+   submits it for review. It refuses a version not higher than the store's, and refuses while
+   another version is still in review (`--replace` cancels that submission first).
+   `pnpm publish-store --status` only shows the published / submitted versions.
+3. Google reviews every version (hours to a couple of days). Once approved, Chrome updates
+   installed copies by itself within a few hours.
+
+Manual fallback: `pnpm package`, then developer dashboard → Tricobot → Package → **Upload new
+package** → Submit for review.
+
+## Command-line publication, one-time setup
+
+Same scripts as Vector (`publish.mjs`, `store-auth.mjs`, `store-api.mjs`), and the **same
+credentials**: one developer account publishes both extensions, so Tricobot reads MFProd's
+gitignored `secrets.env` (`MFPROD/secrets.env`, the MFPROD checkout next to the ETM main
+checkout, found from any worktree). Nothing secret lives in this repo.
+
+- Vector already publishes from this machine: nothing to do. Check with
+  `pnpm publish-store --status`.
+- Otherwise follow Vector's setup (`MFPROD/apps/gmail-extension/store/STORE.md`, « Publication
+  automatique »): it fills `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET`, `CWS_PUBLISHER_ID`, then
+  `pnpm store-auth` (from either extension) writes `CWS_REFRESH_TOKEN`.
+- MFPROD not checked out there: set the environment variable `CWS_SECRETS_FILE` to a file
+  holding those four keys (outside the repo, or gitignored).
+
+If the token is revoked or the client deleted, the script says so: rerun `pnpm store-auth`.
+Changing the visibility in the dashboard requires one manual publish before the API can publish.
 
 ## Listing (Store listing tab)
 

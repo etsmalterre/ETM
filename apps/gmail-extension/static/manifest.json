@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Tricobot — ETM",
   "short_name": "Tricobot",
-  "description": "Ce que Tricobot (Triage, BL, Factures) a fait du mail ouvert dans Gmail, et vos corrections.",
+  "description": "Ce que Tricobot (Triage, BL, Factures, Achats) a fait du mail ouvert dans Gmail, ses questions et vos corrections.",
   "version": "0.0.0",
   "icons": {
     "16": "icons/tricobot-16.png",
@@ -34,7 +34,7 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["icons/tricobot-32.png"],
+      "resources": ["icons/tricobot-32.png", "icons/tricobot-mascot.png"],
       "matches": ["https://mail.google.com/*"]
     }
   ],

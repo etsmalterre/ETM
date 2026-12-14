@@ -1,7 +1,7 @@
 // Pure wording / formatting helpers (French UI, same vocabulary as ETM's
 // Agents IA screens: apps/web/src/pages/AgentsIa.tsx, components/agents-ia/Triage.tsx).
 
-import type { Categorie, Conversation, LigneFacture, Message, RunStatut } from './types'
+import type { Categorie, Conversation, LigneFacture, Message, PointAchat, RunStatut, GmailContext } from './types'
 
 export const STATUT_LABEL: Partial<Record<RunStatut, string>> = {
   ecrit: 'Enregistré',
@@ -90,22 +90,73 @@ export function aVerifier(m: Message): boolean {
   return m.factures.some(f => f.statut === 'erreur' || (f.statut === 'a_verifier' && !f.traitement))
 }
 
+/** An agent handled this mail (a BL, an invoice, a purchase), as opposed to
+ *  the Triage that only sorted it. */
+export function traiteParUnAgent(m: Message): boolean {
+  return m.bl.length > 0 || m.factures.length > 0 || (m.achats?.length ?? 0) > 0
+}
+
+/** The purchase mail of the conversation Tricobot waits for an answer on
+ *  (« Est-ce correct ? », or his question when he has a doubt): the oldest. */
+export function achatEnAttente(conv: Conversation): PointAchat | null {
+  for (const m of conv.messages) {
+    const p = m.achats?.find(a => a.question === 'saisie' || a.question === 'aide')
+    if (p) return p
+  }
+  return null
+}
+
+const ACHAT_DIT: Record<PointAchat['etat'], string> = {
+  attente: 'attend ta réponse',
+  enregistre: 'achat enregistré',
+  refuse: 'achat non enregistré',
+  laisse: 'mail laissé tel quel',
+  corrige: 'achat corrigé',
+}
+
 export interface BadgeSummary {
   text: string
-  /** A BL or an invoice waits for a person. An uncorrected triage counts as right. */
+  /** A BL, an invoice or a purchase mail waits for a person. An uncorrected triage counts as right. */
   attention: boolean
 }
 
-/** Chip shown next to the Gmail subject. Null when Tricobot never saw the thread. */
+/** Chip shown next to the Gmail subject, only where Tricobot handled a mail AS
+ *  AN AGENT (Vincent 2026-12-14): a BL, an invoice, a purchase. A mail the
+ *  Triage only sorted gets no chip: its category is in the side panel and in
+ *  its Gmail label. Null = no chip. */
 export function badgeSummary(conv: Conversation): BadgeSummary | null {
-  if (conv.messages.length === 0) return null
-  const last = conv.messages[conv.messages.length - 1]
+  const traites = conv.messages.filter(traiteParUnAgent)
+  if (traites.length === 0) return null
+  const last = traites[traites.length - 1]
   const parts: string[] = []
-  if (last.triage) parts.push(last.triage.categories.map(c => libelleCategorie(c, conv.categories)).join(', '))
   const bl = last.bl.find(b => b.bordereau)
   if (bl) parts.push(`BL ${bl.bordereau}`)
   const facture = last.factures.find(f => f.numero)
   if (facture) parts.push(`facture ${facture.numero}`)
+  const attente = achatEnAttente(conv)
+  const achat = attente ?? last.achats?.[last.achats.length - 1]
+  if (achat) parts.push(ACHAT_DIT[achat.etat])
   if (parts.length === 0) parts.push('traité')
-  return { text: parts.join(' · '), attention: conv.messages.some(aVerifier) }
+  return { text: parts.join(' · '), attention: attente !== null || conv.messages.some(aVerifier) }
+}
+
+/** The conversation a Gmail tab shows (mailbox + thread), '' in a list view: what a badge
+ *  answers about, so that a late answer never lands on another mail. */
+export const filDe = (c: Pick<GmailContext, 'mailbox' | 'threadId'> | null): string => (c?.threadId ? `${c.mailbox ?? ''}|${c.threadId}` : '')
+
+/** '2026-12-13' → '13/12/2026'. */
+export function jourFr(iso: string | null): string {
+  return iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : ''
+}
+
+/** What he read besides the sentence: the merchant, the order, the parcel. One short line each. */
+export function detailsAchat(p: PointAchat): string[] {
+  const l = p.lecture
+  const out: string[] = []
+  const qui = [l.marchand, l.numeroCommande && `commande ${l.numeroCommande}`].filter(Boolean).join(' · ')
+  if (qui) out.push(qui)
+  const colis = [l.transporteur, l.suivi && `suivi ${l.suivi}`].filter(Boolean).join(' · ')
+  if (colis) out.push(colis)
+  if (l.montant !== null) out.push(`Total ${formatEuro(l.montant)}`)
+  return out
 }

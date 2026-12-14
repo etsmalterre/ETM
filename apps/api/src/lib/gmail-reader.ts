@@ -246,6 +246,20 @@ export async function retirerLibelle(mailbox: string, messageId: string, labelId
   await client(mailbox).users.messages.modify({ userId: 'me', id: messageId, requestBody: { removeLabelIds: [labelId] } })
 }
 
+/** Archive one mail: it leaves the inbox and stays in « Tous les messages »
+ *  with its labels (what Gmail's own « Archiver » does). Its conversation
+ *  leaves the inbox once none of its mails is in it. First user: the agent
+ *  « Achats divers » (lib/agents/achats/), which calls it in production
+ *  only. */
+export async function archiverMessage(mailbox: string, messageId: string): Promise<void> {
+  await retirerLibelle(mailbox, messageId, 'INBOX')
+}
+
+/** Put an archived mail back in the inbox (a person corrected what Tricobot did with it). */
+export async function desarchiverMessage(mailbox: string, messageId: string): Promise<void> {
+  await ajouterLibelle(mailbox, messageId, 'INBOX')
+}
+
 // ── Label administration (scripts/renommer-libelles-tricobot.ts) ──
 
 /** The mailbox's user labels (system ones left out). */
