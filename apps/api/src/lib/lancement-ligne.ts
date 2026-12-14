@@ -15,6 +15,10 @@
 // The wait ends when the step goes: an order of that step created from the line removes the date
 // (leverAuLancement, Vincent same day), journaled as « lancée » so the history tells a launch from a
 // date removed by hand — and a deleted order never brings an old date back.
+// So does a LATER step (order 3959, 2026-12-14): a line knitted has no yarn left to order, and « Commander
+// le fil le 30/11 » came back as its red reason once the pieces were in. And the « fil » step itself goes
+// when the line's yarn is all reserved (routes/commandes-client.ts leverFilSiCouvert): yarn is ordered in
+// Fils › Commandes, never from the line, so no order « of that step » ever ended it.
 //
 // The date is typed by hand for now; the doctrine's own computation (jalonnement, plafonds per
 // partner) will write the same columns later. Every change is kept in lancement_ligne_client
@@ -156,16 +160,23 @@ export async function fixerUrgenceSansDate(p: { ligneId: number; active: boolean
   })
 }
 
-/** An order of `etape` was just created from the line: the wait for that step is over, its date goes
- *  (journaled « lancée »), and so does an urgency planned without a date. A date held by another step
- *  stays; a date without a step (before 0040) goes. */
+/** Does launching `lancee` end a plan held by `tenue`? Its own step, and every step before it (a line
+ *  knitted has no yarn left to order); a later step keeps its date. A date without a step (before 0040) goes. */
+export function leveeParLancement(tenue: EtapeLancement | null, lancee: EtapeLancement): boolean {
+  return tenue === null || ETAPES_LANCEMENT.indexOf(tenue) <= ETAPES_LANCEMENT.indexOf(lancee)
+}
+
+/** An order of `etape` was just created from the line (or, for « fil », its yarn is all reserved): the
+ *  wait for that step is over, its date goes (journaled « lancée »), and so does an urgency planned
+ *  without a date. A date held by an earlier step goes too, one held by a later step stays
+ *  (leveeParLancement). */
 export async function leverAuLancement(p: { ligneId: number; etape: EtapeLancement; parId: number; par: string | null }): Promise<void> {
   await mpsPg().begin(async (t) => {
     const tx = t as unknown as Sql
     const [row] = await tx<{ etape: string | null }[]>`
       SELECT etape_lancement AS etape FROM ligne_commande_client
        WHERE idligne_commande_client = ${p.ligneId} AND (date_lancement IS NOT NULL OR urgence_prevue = 1) FOR UPDATE`
-    if (!row || (row.etape !== null && row.etape !== p.etape)) return
+    if (!row || !leveeParLancement(etapeDe(row.etape), p.etape)) return
     await tx`UPDATE ligne_commande_client SET date_lancement = NULL, etape_lancement = NULL, urgence_prevue = 0
               WHERE idligne_commande_client = ${p.ligneId}`
     await tx`

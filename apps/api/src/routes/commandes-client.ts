@@ -6373,6 +6373,16 @@ async function effetsLisibles(effets: readonly EffetArbitrage[], cibles: readonl
   return out
 }
 
+/** The line's yarn is all reserved (lots, supplier orders): a launch date that held « commander le
+ *  fil » is over (lib/lancement-ligne.ts; order 3959, 2026-12-14 — the date stayed, and came back as the
+ *  line's red reason once it was knitted). While a yarn of the recipe still lacks, the plan stands. */
+async function leverFilSiCouvert(ctx: ClientLineContext, qui: { parId: number; par: string | null }): Promise<void> {
+  if ((await datesLancement([ctx.ligneId])).get(ctx.ligneId)?.etape !== 'fil') return
+  const besoins = await besoinsFilDeLigne(ctx)
+  if (!besoins || besoins.fils.some((f) => f.manque > 0.05)) return
+  await leverAuLancement({ ligneId: ctx.ligneId, etape: 'fil', ...qui })
+}
+
 commandesClientRouter.put('/:id/lignes/:ligneId/fil/reservations/source', async (req: Request, res: Response) => {
   try {
     const commandeId = parseInt(req.params.id, 10)
@@ -6420,6 +6430,7 @@ commandesClientRouter.put('/:id/lignes/:ligneId/fil/reservations/source', async 
         })
         return
       }
+      await leverFilSiCouvert(ctx, { parId: req.userId ?? 0, par })
       res.json({ ok: true })
       return
     }
@@ -6509,6 +6520,7 @@ commandesClientRouter.put('/:id/lignes/:ligneId/fil/reservations/source', async 
           await fixerReservation({ ligneClient: ligneId, source: { kind: 'lot', id: lot }, kg: round2c(etat.actuel + duLot + autreEcru), max: besoin.encorePossible, ...qui })
         }
       }
+      await leverFilSiCouvert(ctx, qui)
       res.json({ ok: true })
       return
     }
@@ -6520,6 +6532,7 @@ commandesClientRouter.put('/:id/lignes/:ligneId/fil/reservations/source', async 
       parId: req.userId ?? 0,
       par,
     })
+    await leverFilSiCouvert(ctx, { parId: req.userId ?? 0, par })
     res.json({ ok: true })
   } catch (err) {
     if (err instanceof RefusArbitrage) { res.status(409).json({ error: err.code, message: err.message }); return }
