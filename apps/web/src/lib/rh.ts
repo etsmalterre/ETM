@@ -207,6 +207,9 @@ export interface Evenement {
   creePar: string
   hash: string
   pieces: PieceJointe[]
+  /** A signed interview read without the fiche's Entretiens tab: the API gives
+   *  the card (title, date, seal), neither the text nor the attachments. */
+  reserve?: boolean
 }
 
 export function pieceUrl(idemploye: number, e: Pick<Evenement, 'id'>, p: Pick<PieceJointe, 'id'>): string {

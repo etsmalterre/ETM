@@ -39,12 +39,28 @@ vi.mock('../lib/rh-store.js', async (importActual) => {
     }),
     lireDocument: vi.fn(async () => ({ nomFichier: 'd.pdf', typeMime: 'application/pdf', contenu: Buffer.from('%PDF') })),
     journaliser: vi.fn(async () => {}),
-    listerEvenements: vi.fn(async () => []),
+    // N° 1 a note of the Suivi, N° 2 a signed interview (rh-entretiens-store below).
+    listerEvenements: vi.fn(async () => [
+      { id: 2, titre: 'Entretien : partie personnelle', presents: '', contenu: '1. Le cadre', rectifie: null, rectifiePar: [], pieces: [{ id: 5, nom: 'signe.pdf' }] },
+      { id: 1, titre: 'Note', presents: 'Vincent', contenu: 'Une note.', rectifie: null, rectifiePar: [], pieces: [{ id: 4, nom: 'mail.pdf' }] },
+    ]),
+    ajouterEvenement: vi.fn(async () => ({ id: 3 })),
+    lirePiece: vi.fn(async () => ({ nom: 'p.pdf', typeMime: 'application/pdf', contenu: Buffer.from('%PDF') })),
     listerArrets: vi.fn(async () => []),
   }
 })
 
+vi.mock('../lib/rh-entretiens-store.js', async (importActual) => {
+  const actual = await importActual<typeof import('../lib/rh-entretiens-store.js')>()
+  return {
+    ...actual,
+    idsEvenementsEntretien: vi.fn(async () => new Set([2])),
+    listerEntretiensEmploye: vi.fn(async () => []),
+  }
+})
+
 const { rhRouter } = await import('./rh.js')
+const { ajouterEvenement } = await import('../lib/rh-store.js')
 const app = express()
 app.use(express.json())
 app.use('/rh', rhRouter)
@@ -67,6 +83,38 @@ describe('les routes derrière un onglet masqué', () => {
   it('answers 404 for the fiche’s Entretiens when its tab is hidden', async () => {
     masquer('entretiens')
     expect((await request(app).get('/rh/employes/7/entretiens')).status).toBe(404)
+  })
+
+  it('keeps an interview’s text and scan for the Entretiens tab', async () => {
+    const cartes = async () => (await request(app).get('/rh/employes/7/evenements')).body as Array<{ id: number; contenu: string; pieces: unknown[]; reserve: boolean }>
+
+    // Both tabs: the Suivi says everything.
+    expect((await cartes()).map((e) => [e.id, e.contenu, e.pieces.length, e.reserve])).toEqual([
+      [2, '1. Le cadre', 1, false],
+      [1, 'Une note.', 1, false],
+    ])
+    expect((await request(app).get('/rh/employes/7/evenements/2/pieces/5')).status).toBe(200)
+
+    // Suivi without Entretiens: the interview's card, neither its text nor its scan.
+    masquer('entretiens')
+    expect((await cartes()).map((e) => [e.id, e.contenu, e.pieces.length, e.reserve])).toEqual([
+      [2, '', 0, true],
+      [1, 'Une note.', 1, false],
+    ])
+    expect((await request(app).get('/rh/employes/7/evenements/2/pieces/5')).status).toBe(404)
+    expect((await request(app).get('/rh/employes/7/evenements/1/pieces/4')).status).toBe(200)
+    expect((await request(app).get('/rh/employes/7/entretiens/signatures/2/5')).status).toBe(404)
+    // Nor rectified: refused before anything is written.
+    const rectificatif = { dateEvenement: '2026-01-05', type: 'rectificatif', titre: 'Rectificatif', presents: '', contenu: 'x', rectifie: 2 }
+    const refus = await request(app).post('/rh/employes/7/evenements').field('donnees', JSON.stringify(rectificatif))
+    expect([refus.status, refus.body.error]).toEqual([400, 'rectifie_invalide'])
+    expect(ajouterEvenement).not.toHaveBeenCalled()
+
+    // Entretiens without Suivi: the scan through the tab's own route, and nothing else of the Suivi.
+    masquer('suivi')
+    expect((await request(app).get('/rh/employes/7/entretiens/signatures/2/5')).status).toBe(200)
+    expect((await request(app).get('/rh/employes/7/entretiens/signatures/1/4')).status).toBe(404)
+    expect((await request(app).get('/rh/employes/7/evenements/2/pieces/5')).status).toBe(404)
   })
 
   it('lists and serves the documents of the tabs open only', async () => {

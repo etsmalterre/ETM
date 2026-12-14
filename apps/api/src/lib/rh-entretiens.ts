@@ -108,6 +108,46 @@ export function evenementDeRemplacement(titre: string, periode: string, partie: 
   }
 }
 
+// ── The interviews' events in the Suivi ───────────────────
+// A signed part is an event of the Suivi, so two tabs of the fiche show it:
+// Suivi lists it (one card, its title), Entretiens holds what it says. Someone
+// with Suivi and without Entretiens reads the card, never the text nor the
+// scan (routes/rh.ts); someone with Entretiens and without Suivi opens the
+// scan through a route of the Entretiens tab (routes/rh-entretiens.ts).
+
+/** The events of one employee that belong to signed interviews: each event a
+ *  part points at (`pointes`), the events it replaced, and every rectificatif
+ *  of one of them, typed in the Suivi included. `evenements` = that employee's. */
+export function evenementsDEntretien(
+  evenements: Array<{ id: number; rectifie: number | null }>,
+  pointes: number[],
+): Set<number> {
+  const parId = new Map(evenements.map((e) => [e.id, e]))
+  const racine = (id: number): number => {
+    const vus = new Set<number>()
+    let courant = id
+    while (!vus.has(courant)) {
+      vus.add(courant)
+      const r = parId.get(courant)?.rectifie
+      if (r == null || !parId.has(r)) break
+      courant = r
+    }
+    return courant
+  }
+  const racines = new Set(pointes.filter((id) => parId.has(id)).map(racine))
+  return new Set(evenements.filter((e) => racines.has(racine(e.id))).map((e) => e.id))
+}
+
+/** What the Suivi's export prints in place of an interview's text for a reader
+ *  without the Entretiens tab. */
+export const CONTENU_RESERVE = 'Contenu réservé : il se lit dans l’onglet Entretiens de la fiche.'
+
+/** An interview's event as shown to a reader without the Entretiens tab: its
+ *  card (title, date, type, seal), nothing of what was said nor signed. */
+export function reserverEvenement<E extends { presents: string; contenu: string; pieces: unknown[] }>(e: E): E & { reserve: true } {
+  return { ...e, presents: '', contenu: '', pieces: [], reserve: true }
+}
+
 const SCANS_ACCEPTES = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp'])
 
 export type RefusSignature = 'partie_vide' | 'date_invalide' | 'date_future' | 'fichier_manquant' | 'fichier_refuse'

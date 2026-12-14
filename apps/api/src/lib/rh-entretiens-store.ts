@@ -13,6 +13,7 @@ import { estArchive } from './rh-depart.js'
 import {
   annexesFigees,
   evenementDeRemplacement,
+  evenementsDEntretien,
   nettoyerPoints,
   participantSigne,
   refusAnnexe,
@@ -184,6 +185,21 @@ async function lireSignatures(s: Sql, ids: Array<number | null>): Promise<Map<nu
     })
   }
   return signatures
+}
+
+/** The ids of ONE employee's Suivi events that belong to signed interviews
+ *  (`evenementsDEntretien`): what the Suivi reserves to the Entretiens tab, and
+ *  the only attachments that tab may open. */
+export async function idsEvenementsEntretien(idemploye: number): Promise<Set<number>> {
+  const s = await conn()
+  const parts = await s<Array<{ general: number | null; personnel: number | null }>>`
+    SELECT idevenement_general AS general, idevenement_personnel AS personnel
+    FROM entretien_participant WHERE idemploye = ${idemploye}`
+  const pointes = parts.flatMap((p) => [p.general, p.personnel]).filter((x): x is number => x !== null)
+  if (pointes.length === 0) return new Set()
+  const evenements = await s<Array<{ id: number; rectifie: number | null }>>`
+    SELECT id, rectifie FROM evenement WHERE idemploye = ${idemploye}`
+  return evenementsDEntretien(evenements, pointes)
 }
 
 /** The campaigns ONE employee takes part in, newest first, with where their

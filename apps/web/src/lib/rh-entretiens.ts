@@ -135,6 +135,12 @@ export function documentPartieUrl(identretien: number, idparticipant: number, pa
   return `${API_URL}/rh/entretiens/${identretien}/participants/${idparticipant}/${partie}.pdf`
 }
 
+/** A signed scan, through the Entretiens tab's own route (the Suivi's answers
+ *  404 to someone without the Suivi tab). */
+export function signatureUrl(idemploye: number, idevenement: number, idpiece: number): string {
+  return `${API_URL}/rh/employes/${idemploye}/entretiens/signatures/${idevenement}/${idpiece}`
+}
+
 /** Every participant's documents in one file. */
 export function documentsEntretienUrl(identretien: number): string {
   return `${API_URL}/rh/entretiens/${identretien}/documents.pdf`

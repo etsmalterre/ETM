@@ -10,6 +10,8 @@
 // (/evenements*), Arrêts (/arrets*), Entretiens (/entretiens*) answer 404 when
 // theirs is, and the documents are filtered and refused by their own tab
 // (a contract by Contrat, anything else by Documents, an avis by its arrêt too).
+// A signed interview is an event of the Suivi: without the Entretiens tab the
+// Suivi gives its card (title, date), never its text nor its scan (2026-12-14).
 // The data lives in PostgreSQL `rh` (lib/rh-store.ts).
 //
 //   GET    /api/rh/acces                         — anyone: may I?
@@ -139,6 +141,8 @@ import { renderToBuffer } from '@react-pdf/renderer'
 import React from 'react'
 import { SuiviRhPdf } from '../lib/pdf/SuiviRhPdf.js'
 import { monterEntretiens } from './rh-entretiens.js'
+import { idsEvenementsEntretien } from '../lib/rh-entretiens-store.js'
+import { CONTENU_RESERVE, reserverEvenement } from '../lib/rh-entretiens.js'
 import type { OngletEmploye } from '../lib/console-droits.js'
 import { normaliserTache, estMesuree, heuresSemaine, totauxSimples, evolutionMensuelle, moisListe, volumeLisse, lundiDe } from '../lib/rh-charge.js'
 import { INDICATEURS, volumesPour } from '../lib/rh-indicateurs.js'
@@ -981,13 +985,23 @@ const EvenementSchema = z.object({
   rectifie: z.number().int().positive().nullable().default(null),
 })
 
+/** The interviews' events of a fiche this reader may not open: all of them
+ *  without the fiche's Entretiens tab (the screen and the tab, as its own
+ *  routes ask), none with it. */
+async function evenementsReserves(req: Request, res: Response, idemploye: number): Promise<Set<number>> {
+  const societe = res.locals.societeRh as SocieteRh | undefined
+  const ouvert = !!societe && !!req.rhOuvre?.(societe, 'entretiens') && !!req.rhOnglet?.(societe, 'entretiens')
+  return ouvert ? new Set() : idsEvenementsEntretien(idemploye)
+}
+
 rhRouter.get('/employes/:id/evenements', h(async (req, res) => {
   const id = idParam(req)
   if (!id || !(await lireEmploye(id))) {
     res.status(404).json({ error: 'Not found' })
     return
   }
-  res.json(await listerEvenements(id))
+  const [evenements, reserves] = await Promise.all([listerEvenements(id), evenementsReserves(req, res, id)])
+  res.json(evenements.map((e) => (reserves.has(e.id) ? reserverEvenement(e) : { ...e, reserve: false })))
 }))
 
 rhRouter.post('/employes/:id/evenements', (req, res, next) => {
@@ -1025,6 +1039,12 @@ rhRouter.post('/employes/:id/evenements', (req, res, next) => {
     res.status(404).json({ error: 'Not found' })
     return
   }
+  // An interview's event one may not read is not rectified either: the same
+  // answer as an event of another fiche.
+  if (parsed.data.rectifie !== null && (await evenementsReserves(req, res, id)).has(parsed.data.rectifie)) {
+    res.status(400).json({ error: 'rectifie_invalide', message: 'L’événement à rectifier n’appartient pas à ce dossier.' })
+    return
+  }
   const files = (req.files as Express.Multer.File[] | undefined) ?? []
   const pieces = files
     .filter((f) => f.buffer.length > 0)
@@ -1049,7 +1069,13 @@ rhRouter.get('/employes/:id/evenements/export.pdf', h(async (req, res) => {
     res.status(404).json({ error: 'Not found' })
     return
   }
-  const [evenements, chaine] = await Promise.all([listerEvenements(employe.id), chaineComplete()])
+  const [tous, chaine, reserves] = await Promise.all([
+    listerEvenements(employe.id),
+    chaineComplete(),
+    evenementsReserves(req, res, employe.id),
+  ])
+  // The chain is checked whole; an interview's text is printed to its readers only.
+  const evenements = tous.map((e) => (reserves.has(e.id) ? { ...reserverEvenement(e), contenu: CONTENU_RESERVE } : e))
   const v = verifierChaine(chaine.maillons)
   const ok = v.ok && chaine.piecesAlterees.length === 0
   const detail = !v.ok
@@ -1084,7 +1110,8 @@ rhRouter.get('/employes/:id/evenements/:eid/pieces/:pid', h(async (req, res) => 
   const id = idParam(req)
   const eid = Number(req.params.eid)
   const pid = Number(req.params.pid)
-  const piece = id && Number.isInteger(eid) && Number.isInteger(pid) ? await lirePiece(id, eid, pid) : null
+  const lisible = id && Number.isInteger(eid) && Number.isInteger(pid) && !(await evenementsReserves(req, res, id)).has(eid)
+  const piece = lisible ? await lirePiece(id, eid, pid) : null
   if (!piece) {
     res.status(404).json({ error: 'Not found' })
     return

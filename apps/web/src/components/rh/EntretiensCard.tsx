@@ -5,6 +5,8 @@
 // Suivi. Storage unchanged: the scan is an « Entretien » event of the Suivi,
 // written by the signing transaction (hash chain); a wrong scan is replaced
 // the Suivi's way, by a rectificatif, in edit mode like any correction.
+// « Ouvrir » reads it through this tab's own route (`signatureUrl`), so the tab
+// works for someone who does not have the Suivi's.
 // The API computes every status; nothing is derived here.
 //
 // ⚠️ No red, no amber: a status names where a part stands, nothing is due
@@ -20,13 +22,14 @@ import { FichierViewer } from '@/components/rh/DocumentsTab'
 import { apiFetch, API_URL } from '@/lib/api'
 import { formatFileSize } from '@/lib/email'
 import { cn } from '@/lib/utils'
-import { documentAffichable, formatDateFr, pieceUrl, todayIso } from '@/lib/rh'
+import { documentAffichable, formatDateFr, todayIso } from '@/lib/rh'
 import {
   LIBELLES_STATUT,
   MAX_SCAN_BYTES,
   PARTIES,
   documentPartieUrl,
   libelleTypeEntretien,
+  signatureUrl,
   type EntretienEmploye,
   type PartieEntretien,
   type PartieParticipant,
@@ -77,7 +80,7 @@ export function EntretiensCard({ employeId, nom, isEditing }: { employeId: numbe
   const ouvrir = (e: EntretienEmploye, partie: PartieEntretien) => {
     const s = e[partie].signature
     if (!s?.piece) return
-    const url = pieceUrl(employeId, { id: s.idevenement }, { id: s.piece.id })
+    const url = signatureUrl(employeId, s.idevenement, s.piece.id)
     if (documentAffichable(s.piece.typeMime)) setVu({ url, typeMime: s.piece.typeMime, titre: s.piece.nom })
     else window.open(url, '_blank', 'noopener')
   }

@@ -26,15 +26,20 @@
 // /entretiens/:id (never the bytes), appended to the part's printed PDF and to
 // documents.pdf, frozen with the part (409 partie_signee).
 //
-// The signed scan is an attachment of a Suivi event: it is read through the
-// Suivi's own route (/api/rh/employes/:id/evenements/:eid/pieces/:pid).
+//   GET    /api/rh/employes/:id/entretiens                  the campaigns one employee takes part in
+//   GET    /api/rh/employes/:id/entretiens/signatures/:eid/:pid   a signed scan
+//
+// The signed scan is an attachment of a Suivi event. The fiche's Entretiens tab
+// reads it through its own route (2026-12-14: the Suivi's route answered 404 to
+// someone with Entretiens and without Suivi), which serves the attachments of
+// the interviews' events only, never another event of the Suivi.
 
 import type { NextFunction, Request, RequestHandler, Response, Router } from 'express'
 import React from 'react'
 import { renderToBuffer } from '@react-pdf/renderer'
 import { PDFDocument } from 'pdf-lib'
 import { z } from 'zod'
-import { journaliser, SOCIETES_RH } from '../lib/rh-store.js'
+import { journaliser, lirePiece, SOCIETES_RH } from '../lib/rh-store.js'
 import { refuseRh } from '../lib/rh-acces.js'
 import { afficheEnLigne } from '../lib/rh-documents.js'
 import { annexeIllisible, joindreAnnexe } from '../lib/rh-entretiens-pdf.js'
@@ -59,6 +64,7 @@ import {
   ajouterParticipant,
   contenusAnnexes,
   creerEntretien,
+  idsEvenementsEntretien,
   ecrirePoints,
   lireAnnexe,
   lireEntretien,
@@ -150,6 +156,19 @@ async function rendre(e: EntretienDetail, p: ParticipantEntretien, partie: Parti
   )
 }
 
+/** A stored file as it was loaded: shown inline when a browser renders its type safely, downloaded otherwise. */
+function envoyerFichier(res: Response, f: { nom: string; typeMime: string; contenu: Buffer }): void {
+  const inline = afficheEnLigne(f.typeMime)
+  res.setHeader('Content-Type', inline ? f.typeMime : 'application/octet-stream')
+  res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.nom)}`)
+  res.setHeader('Cache-Control', 'private, no-store')
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.removeHeader('X-Frame-Options')
+  res.removeHeader('Content-Security-Policy')
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin')
+  res.end(f.contenu)
+}
+
 function envoyerPdf(res: Response, buf: Buffer | Uint8Array, nom: string): void {
   const slug = nom.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '')
   res.setHeader('Content-Type', 'application/pdf')
@@ -191,6 +210,22 @@ export function monterEntretiens(router: Router, { h, recevoirFichier, nomFichie
       return
     }
     res.json(await listerEntretiensEmploye(id))
+  }))
+
+  // A signed scan, read from the fiche's Entretiens tab (the guard of
+  // /employes/:id in routes/rh.ts asks for that tab on this path).
+  router.get('/employes/:id/entretiens/signatures/:eid/:pid', h(async (req, res) => {
+    const id = entier(req.params.id)
+    const eid = entier(req.params.eid)
+    const pid = entier(req.params.pid)
+    const sienne = id && eid && pid ? (await idsEvenementsEntretien(id)).has(eid) : false
+    const piece = sienne ? await lirePiece(id!, eid!, pid!) : null
+    if (!piece) {
+      res.status(404).json({ error: 'Not found' })
+      return
+    }
+    await journaliser(req.personneRh!.cle, 'consultation_piece', `${id}:${eid}:${pid}`)
+    envoyerFichier(res, piece)
   }))
 
   router.post('/entretiens', h(async (req, res) => {
@@ -467,15 +502,7 @@ export function monterEntretiens(router: Router, { h, recevoirFichier, nomFichie
       return
     }
     await journaliser(req.personneRh!.cle, 'consultation_annexe_entretien', `${id}:${aid}`)
-    const inline = afficheEnLigne(a.typeMime)
-    res.setHeader('Content-Type', inline ? a.typeMime : 'application/octet-stream')
-    res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(a.nomFichier)}`)
-    res.setHeader('Cache-Control', 'private, no-store')
-    res.setHeader('X-Content-Type-Options', 'nosniff')
-    res.removeHeader('X-Frame-Options')
-    res.removeHeader('Content-Security-Policy')
-    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin')
-    res.end(a.contenu)
+    envoyerFichier(res, { nom: a.nomFichier, typeMime: a.typeMime, contenu: a.contenu })
   }))
 
   const LibelleSchema = z.object({ libelle: z.string().trim().min(1).max(MAX_LIBELLE_ANNEXE) })

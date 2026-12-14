@@ -7,6 +7,7 @@ import {
   annexesFigees,
   estConflit,
   evenementDeRemplacement,
+  evenementsDEntretien,
   intituleEntretien,
   libelleAnnexe,
   nettoyerPoints,
@@ -14,6 +15,7 @@ import {
   refusAnnexe,
   refusPoints,
   refusSignature,
+  reserverEvenement,
   statutPartie,
   texteDesPoints,
   texteSigne,
@@ -86,6 +88,35 @@ describe('ce qui va au Suivi', () => {
       titre: 'Rectificatif : Entretien individuel, Décembre 2026 : partie générale',
       contenu: 'Remplace le document signé joint à l’événement N° 12.',
     })
+  })
+})
+
+describe('les événements des entretiens dans le Suivi', () => {
+  // 1 a note, 2 a signed part, 3 the scan that replaced it (the part points at 3),
+  // 4 a rectificatif typed in the Suivi on 2, 5 a rectificatif of the note, 6 another signed part.
+  const evenements = [
+    { id: 1, rectifie: null },
+    { id: 2, rectifie: null },
+    { id: 3, rectifie: 2 },
+    { id: 4, rectifie: 2 },
+    { id: 5, rectifie: 1 },
+    { id: 6, rectifie: null },
+  ]
+
+  it('takes the event a part points at, the ones it replaced and their rectificatifs', () => {
+    expect([...evenementsDEntretien(evenements, [3, 6])].sort()).toEqual([2, 3, 4, 6])
+  })
+
+  it('leaves every other event of the Suivi out', () => {
+    expect(evenementsDEntretien(evenements, []).size).toBe(0)
+    expect(evenementsDEntretien(evenements, [6]).has(1)).toBe(false)
+    // A pointer to an event of someone else's Suivi names nothing here.
+    expect(evenementsDEntretien(evenements, [99]).size).toBe(0)
+  })
+
+  it('reserves the text and the scan, keeps the card', () => {
+    const e = { id: 2, titre: 'Entretien : partie personnelle', presents: 'x', contenu: '1. Le cadre', pieces: [{ id: 1 }] }
+    expect(reserverEvenement(e)).toEqual({ id: 2, titre: 'Entretien : partie personnelle', presents: '', contenu: '', pieces: [], reserve: true })
   })
 })
 
