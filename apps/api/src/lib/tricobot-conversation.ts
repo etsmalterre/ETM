@@ -21,6 +21,8 @@ import { masquerRunTriage } from './agents/triage/acces.js'
 import { vuesDuFil, type VuePointAchat } from './agents/achats/agent.js'
 import { CATEGORIES } from './agents/triage/categories.js'
 import { BL_ENNOBLISSEUR_BOITE, BL_ENNOBLISSEUR_SLUG, type ResultatBl } from './agents/bl-ennoblisseur.js'
+import { presenceBl, type PresenceMail } from './agents/flux-ennoblisseur/presence-mail.js'
+import { saisiesDesMails, type Saisie } from './agents/flux-ennoblisseur/saisies.js'
 import { FACTURES_SST_BOITE, FACTURES_SST_SLUG, type ResultatFacture } from './agents/factures-sst/agent.js'
 import { mpsPg } from './mps-pg.js'
 import { lireFil, sansCitation, type MessageComplet } from './gmail-reader.js'
@@ -136,6 +138,10 @@ export interface MessageVue {
    *  (lib/agents/achats/). Only for the readers of the mailbox; never a point
    *  read in observation. */
   achats: VuePointAchat[]
+  /** Tricobot ON this mail (Vincent 2026-12-15): what he did with it, and whether a
+   *  person has something to do in ETM. Its words are made here, never in the
+   *  extension (flux-ennoblisseur/presence-mail.ts). Null: he has nothing to say. */
+  presence: PresenceMail | null
 }
 
 export interface ConversationVue {
@@ -308,6 +314,9 @@ export interface EntreeConversation {
   factures: readonly FacturePg[]
   /** The points of « Achats divers » on these mails, already as the caller may see them. */
   achats?: readonly VuePointAchat[]
+  /** The BL points of these mails (`saisiesDesMails`), and whether the caller validates a réception. */
+  saisies?: readonly Saisie[]
+  peutReceptionner?: boolean
 }
 
 /** Every message of the conversation some agent handled, oldest first. Pure. */
@@ -321,7 +330,7 @@ export function construireConversation(e: EntreeConversation): ConversationVue {
     const m = r.message!
     let v = messages.get(m.id)
     if (!v) {
-      v = { id: m.id, threadId: m.threadId, de: m.de, sujet: m.sujet, date: m.date, triage: null, bl: [], factures: [], achats: [] }
+      v = { id: m.id, threadId: m.threadId, de: m.de, sujet: m.sujet, date: m.date, triage: null, bl: [], factures: [], achats: [], presence: null }
       messages.set(m.id, v)
     }
     return v
@@ -337,14 +346,18 @@ export function construireConversation(e: EntreeConversation): ConversationVue {
       triageLe.set(v.id, r.createdAt)
     }
   }
-  for (const r of runsDe(BL_ENNOBLISSEUR_SLUG)) message(r).bl.push(blVue(r))
+  const runsBl = runsDe(BL_ENNOBLISSEUR_SLUG)
+  for (const r of runsBl) message(r).bl.push(blVue(r))
+  for (const v of messages.values()) {
+    if (v.bl.length) v.presence = presenceBl(runsBl.filter((r) => r.message!.id === v.id), (e.saisies ?? []).filter((s) => s.messageId === v.id), !!e.peutReceptionner)
+  }
   for (const r of runsDe(FACTURES_SST_SLUG)) message(r).factures.push(factureVue(r, e.factures))
   // A purchase mail normally has its Triage run (the agent reads the Triage's runs); when it
   // has none here, the point brings its own mail, signed by the merchant he read.
   for (const p of e.achats ?? []) {
     let v = messages.get(p.messageId)
     if (!v) {
-      v = { id: p.messageId, threadId: p.threadId, de: p.lecture.marchand, sujet: p.sujet, date: p.mailLe, triage: null, bl: [], factures: [], achats: [] }
+      v = { id: p.messageId, threadId: p.threadId, de: p.lecture.marchand, sujet: p.sujet, date: p.mailLe, triage: null, bl: [], factures: [], achats: [], presence: null }
       messages.set(v.id, v)
     }
     v.achats.push(p)
@@ -415,6 +428,8 @@ export async function chargerConversation(
   boite: string | null, threadId: string | null, messageIds: readonly string[], masques: ReadonlySet<string> = new Set(),
   /** Whether the caller may read what « Achats divers » read in this mailbox. */
   lireAchats = false,
+  /** Whether the caller validates a réception (Sous-traitants › Ennoblissement). */
+  peutReceptionner = false,
 ): Promise<ConversationVue> {
   const agents = agentsDeLaBoite(boite)
   const runs: Record<string, AgentRun[]> = {}
@@ -426,9 +441,16 @@ export async function chargerConversation(
   const achats = lireAchats ? await vuesDuFil(boite, threadId, messageIds) : []
   const vide = construireConversation({ boite, threadId, messageIds, runs, factures: [], achats })
   const ids = new Set(vide.messages.flatMap((m) => m.factures.map((f) => f.runId)))
-  if (!ids.size) return vide
+  // The BL points of these mails: what Tricobot says ON each (a database down leaves him
+  // with what his runs alone say).
+  const mailsBl = vide.messages.filter((m) => m.bl.length).map((m) => m.id)
+  const saisies = await saisiesDesMails(mailsBl).catch((err) => {
+    console.error('[tricobot] BL points not read for the conversation:', err instanceof Error ? err.message : err)
+    return []
+  })
+  if (!ids.size && !mailsBl.length) return vide
   const runsFactures = (runs[FACTURES_SST_SLUG] ?? []).filter((r) => ids.has(r.id))
-  return construireConversation({ boite, threadId, messageIds, runs, factures: await facturesPg(runsFactures), achats })
+  return construireConversation({ boite, threadId, messageIds, runs, factures: ids.size ? await facturesPg(runsFactures) : [], achats, saisies, peutReceptionner })
 }
 
 // ── The thread itself (the panel's « Conversation » tab) ──

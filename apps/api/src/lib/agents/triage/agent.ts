@@ -62,6 +62,8 @@ import { adresseDe, annuaire, identifier, type Organisation } from './annuaire.j
 import { entreeTriage, remplacer, TRIAGE_PROMPT_V1, TRIAGE_PROMPT_V3, TRIAGE_PROMPT_V4, TRIAGE_SCHEMA, type ReponseTriage } from './prompt.js'
 import { DESTINATAIRES, sousCategorie, transmettre, type Destinataire, type Transmission } from './transmission.js'
 import { noterReleveTriage } from './relais.js'
+import { BL_ENNOBLISSEUR_SLUG } from '../bl-ennoblisseur.js'
+import { archiverMailRegle } from '../flux-ennoblisseur/archivage-mail.js'
 
 export { TRIAGE_SLUG, TRIAGE_BOITE, TRIAGE_CONTACT }
 export type { BoiteTriage }
@@ -283,7 +285,12 @@ export async function trierMessage(messageId: string, threadId: string, ctx: Con
     coutUsd: r.usd,
     dureeMs: Date.now() - t0,
   }
-  if (!ctx.simulation && !ctx.differe) await ajouterRun(run)
+  if (!ctx.simulation && !ctx.differe) {
+    await ajouterRun(run)
+    // A BL Tricobot received alone: its mail leaves the inbox now that this run says the
+    // mail was nothing but a BL (flux-ennoblisseur/archivage-mail.ts reads it).
+    if (res.transmissions.some((x) => x.agent === BL_ENNOBLISSEUR_SLUG && x.statut === 'transmis')) await archiverMailRegle(m.id)
+  }
   return run
 }
 

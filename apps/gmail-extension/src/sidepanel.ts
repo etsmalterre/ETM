@@ -13,10 +13,10 @@ import { ApiError, essayerAchat, fetchConversation, fetchFil, login, logout, ouv
 import { contextKey, DEFAULT_API_URL, getSession, getSettings, saveSettings, type Session, type Settings } from './config'
 import {
   detailsAchat, formatDate, formatEuro, formatNombre, libelleCategorie, nomExpediteur, ORGANISATION_LABEL, STATUT_LABEL, statutTone,
-  TRAITEMENT_LABEL, TRANSMISSION_LABEL, verdictLigne,
+  TRAITEMENT_LABEL, TRANSMISSION_LABEL, verdictLigne, lienErp,
 } from './format'
 import type { RescanMessage, WorkerMessage } from './background'
-import type { Avis, Bl, Conversation, Facture, GmailContext, LigneFacture, Message, MessageFil, PointAchat, RunStatut, Triage } from './types'
+import type { Avis, Bl, Conversation, Facture, GmailContext, LigneFacture, Message, MessageFil, PointAchat, Presence, RunStatut, Triage } from './types'
 
 const COMMENT_MAX = 2000
 
@@ -969,11 +969,25 @@ function renderAchat(a: PointAchat): HTMLElement {
   )
 }
 
+/** What Tricobot says ON this mail in Gmail (presence.ts), kept in the panel too. */
+function renderPresence(p: Presence): HTMLElement {
+  const lien = lienErp(state.settings!.erpUrl, p.lien?.chemin)
+  return h(
+    'div',
+    { class: `section presence${p.etat === 'attend' ? ' attend' : ''}` },
+    h('div', { class: 'headline' }, p.titre),
+    ...p.lignes.map(l => h('div', { class: 'small' }, l)),
+    p.consigne ? h('div', { class: 'small' }, p.consigne) : null,
+    lien && p.lien ? h('div', { class: 'small' }, h('a', { href: lien, target: '_blank', rel: 'noopener' }, p.lien.libelle)) : null,
+  )
+}
+
 function renderMessage(m: Message): HTMLElement {
   return h(
     'div',
     { class: 'card' },
     h('div', { class: 'card-head' }, h('strong', {}, nomExpediteur(m.de)), ` · ${formatDate(m.date)}`),
+    m.presence ? renderPresence(m.presence) : null,
     m.triage ? renderTriage(m.triage) : null,
     ...m.bl.map(renderBl),
     ...m.factures.map(renderFacture),

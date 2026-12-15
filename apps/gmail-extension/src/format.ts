@@ -1,7 +1,7 @@
 // Pure wording / formatting helpers (French UI, same vocabulary as ETM's
 // Agents IA screens: apps/web/src/pages/AgentsIa.tsx, components/agents-ia/Triage.tsx).
 
-import type { Categorie, Conversation, LigneFacture, Message, PointAchat, RunStatut, GmailContext } from './types'
+import type { Categorie, Conversation, LigneFacture, Message, PointAchat, Presence, RunStatut, GmailContext } from './types'
 
 export const STATUT_LABEL: Partial<Record<RunStatut, string>> = {
   ecrit: 'Enregistré',
@@ -106,6 +106,19 @@ export function achatEnAttente(conv: Conversation): PointAchat | null {
   return null
 }
 
+/** Tricobot on the conversation (Vincent 2026-12-15): the oldest mail where a person has
+ *  something to do, else the last one he handled. Null: he has nothing to say here. */
+export function presenceDuFil(conv: Conversation): (Presence & { messageId: string }) | null {
+  const avec = conv.messages.filter((m): m is Message & { presence: Presence } => !!m.presence)
+  const m = avec.find(x => x.presence.etat === 'attend') ?? avec[avec.length - 1]
+  return m ? { ...m.presence, messageId: m.id } : null
+}
+
+/** An ERP path the API gave, as a link of this ETM; null for anything that is not a plain path. */
+export function lienErp(erpUrl: string, chemin: string | undefined): string | null {
+  return chemin && /^\/[^/\\]/.test(chemin) ? `${erpUrl.replace(/\/+$/, '')}${chemin}` : null
+}
+
 const ACHAT_DIT: Record<PointAchat['etat'], string> = {
   attente: 'attend ta réponse',
   enregistre: 'achat enregistré',
@@ -137,7 +150,7 @@ export function badgeSummary(conv: Conversation): BadgeSummary | null {
   const achat = attente ?? last.achats?.[last.achats.length - 1]
   if (achat) parts.push(ACHAT_DIT[achat.etat])
   if (parts.length === 0) parts.push('traité')
-  return { text: parts.join(' · '), attention: attente !== null || conv.messages.some(aVerifier) }
+  return { text: parts.join(' · '), attention: attente !== null || conv.messages.some(m => aVerifier(m) || m.presence?.etat === 'attend') }
 }
 
 /** The conversation a Gmail tab shows (mailbox + thread), '' in a list view: what a badge

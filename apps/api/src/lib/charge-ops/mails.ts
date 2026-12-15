@@ -192,8 +192,8 @@ export async function marquerPrepares(): Promise<number> {
 
 /** ⚠️ THE CONTRACT WITH TRICOBOT. An autonomous skill that handled a mail AND
  *  archived it itself says so here: Gmail does not know who archives, so the
- *  « Tricobot seul » band exists only through this call. Nothing calls it yet
- *  (the BL skill will, when it goes autonomous).
+ *  « Tricobot seul » band exists only through this call. Called by the BL skill
+ *  when it archives a mail it received alone (flux-ennoblisseur/archivage-mail.ts).
  *
  *  The mail may not be collected yet (he archives within minutes, the
  *  collector passes hourly): the row is then created, and the collector fills

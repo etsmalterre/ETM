@@ -171,6 +171,15 @@ a {
 .headline {
   font-weight: 600;
 }
+/* What Tricobot says on the mail in Gmail: navy when handled, red while a person must act. */
+.presence {
+  border-left: 3px solid var(--navy);
+  background: var(--navy-soft);
+}
+.presence.attend {
+  border-left-color: var(--red);
+  background: var(--red-soft);
+}
 .reasoning summary {
   cursor: pointer;
   width: fit-content;

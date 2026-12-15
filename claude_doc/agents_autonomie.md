@@ -346,6 +346,34 @@ runs, libellés Gmail, notification `notif_agent_bl`) ; seul le nom change.
     celle qui se juge ; l'Autonomie est un fait, jamais une note.
   - Jeux d'essai en dev : `scripts/seed-bl-tricobot-dev.ts` (un BL à valider,
     un BL à trancher).
+  - **Le mail du BL dans Gmail** (Vincent, 2026-12-15 : « à chaque fois que
+    Tricobot fait une action, il faut que ce soit clair et net et qu'on voie
+    Tricobot apparaître sur l'email »). Deux choses, toutes deux dans l'API.
+    - **Tricobot est sur le mail** (extension Gmail, `presence-mail.ts`) : tant
+      que la réception attend, il vient par-dessus le mail pour qui peut la
+      valider (« J'ai préparé la réception du BL … sur la commande … », un seul
+      bouton « Ouvrir la commande … ») ; une fois jugée, ou faite seul, il reste
+      à côté du mail, calme (« C'est bon, j'ai géré ce mail », qui a validé et
+      quand). Il dit « préparé », jamais « enregistré » : en supervisé rien
+      n'est réceptionné avant la validation. Les phrases sont faites par l'API
+      (une mise à jour de l'extension attend la review du store).
+    - **Le mail s'archive tout seul quand tout y est réglé**
+      (`archivage-mail.ts`, `mailRegle`) : au geste qui juge le dernier point du
+      mail dans ETM (valider, corriger à la réception, « pas à réceptionner »,
+      trancher une aide), ou dès qu'il a réceptionné seul (appelé par le Triage,
+      une fois son exécution enregistrée). **Jamais par un « Compris » dans
+      Gmail** : il archiverait un mail dont la réception attend, or un mail
+      archivé est un mail traité (Superviseur, Charge opérationnelle). La règle
+      est stricte, et un doute laisse le mail en boîte : le Triage a classé ce
+      mail en BL **et rien d'autre**, aucun autre agent ne l'a traité, chaque BL
+      du mail a son point et aucun n'attend, Tricobot ne l'a pas déjà archivé
+      (un mail remis en boîte par une personne y reste). Seul CE message sort :
+      une réponse de l'ennoblisseur dans le même fil garde le fil en boîte. Le
+      libellé passe à « BL traité » ; un mail traité seul est dit à la Charge
+      opérationnelle (`marquerTraiteParTricobot`). Production seulement. Rejoué
+      le 2026-12-15 sur les 63 mails de prod ayant un point : 60 seraient
+      archivés, 3 attendent une personne, aucun retenu par les garde-fous. Rien
+      n'est archivé rétroactivement.
   - **La v5 (2026-11-27, retours de la v4, prompt inchangé)** : sur les 55 BL
     écrits par la v4, aucune erreur de lecture. Trois choses changent, toutes
     dans le code.

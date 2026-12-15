@@ -5,6 +5,8 @@
 //   - a chip next to the subject; clicking it opens the side panel;
 //   - Tricobot OVER the mail when he waits for the person's answer on it
 //     (overlay.ts: « Est-ce correct ? »).
+//   - Tricobot ON the mail of a BL (presence.ts, Vincent 2026-12-15): over it while a
+//     réception waits for this person in ETM, calm beside it once it is handled.
 // The panel itself is a Chrome side panel, not injected markup, so a Gmail
 // redesign can only break the chip, the overlay's zone and the id detection,
 // never the panel.
@@ -13,6 +15,7 @@ import { readConversation, readMailbox } from './gmail-ids'
 import type { BadgeMessage, ReponseAchatResultat, RescanMessage, WorkerMessage } from './background'
 import { filDe } from './format'
 import { TricobotParDessus } from './overlay'
+import { TricobotSurLeMail } from './presence'
 import type { GmailContext } from './types'
 
 const CHIP_CLASS = 'tricobot-chip'
@@ -21,6 +24,8 @@ let lastKey = ''
 /** The conversation on screen (mailbox + thread), '' in a list view. */
 let lastFil = ''
 let lastBadge: BadgeMessage | null = null
+/** What was last reported to the worker (null in a list view). */
+let lastContext: GmailContext | null = null
 let timer: number | undefined
 
 /** Gmail keeps changing its DOM for a second or more while a mail loads. Waiting for it to
@@ -66,8 +71,11 @@ function stop(): void {
   window.clearTimeout(timer)
   timer = undefined
   window.removeEventListener('hashchange', onHashChange)
+  window.removeEventListener('focus', revenir)
+  document.removeEventListener('visibilitychange', revenir)
   removeChip()
   parDessus?.fermer()
+  surLeMail?.fermer()
 }
 
 /** Tricobot over the mail. The answer goes through the worker (this script cannot call the API). */
@@ -84,6 +92,19 @@ const parDessus: TricobotParDessus | null = connected()
     })
   : null
 
+/** Tricobot on the mail of a BL he handled. */
+const surLeMail: TricobotSurLeMail | null = connected() ? new TricobotSurLeMail(chrome.runtime.getURL('icons/tricobot-mascot.png')) : null
+
+/** Gmail comes back to the front while he waits for a validation on the open mail: it may
+ *  have been given in ETM meanwhile (he sent the person there). Ask again, at most every 3 s. */
+let dernierRetour = 0
+function revenir(): void {
+  if (document.visibilityState !== 'visible' || !surLeMail?.attend || !lastContext) return
+  if (performance.now() - dernierRetour < 3000) return
+  dernierRetour = performance.now()
+  send({ type: 'context', context: lastContext })
+}
+
 function scan(): void {
   const conv = readConversation(document)
   const context: GmailContext | null = conv ? { ...conv, mailbox: readMailbox(document) } : null
@@ -97,8 +118,10 @@ function scan(): void {
       lastBadge = null
       removeChip()
       parDessus?.fermer()
+      surLeMail?.fermer()
     }
     lastFil = fil
+    lastContext = context
     send({ type: 'context', context })
   } else if (lastBadge && !document.querySelector(`.${CHIP_CLASS}`)) {
     // Gmail re-rendered the header: put the chip back. (Only when missing —
@@ -173,7 +196,10 @@ chrome.runtime.onMessage.addListener((msg: BadgeMessage | RescanMessage, _sender
   if (msg.fil !== undefined && msg.fil !== lastFil) return
   lastBadge = msg
   renderChip(msg)
-  parDessus?.proposer(msg.state === 'ok' ? msg.achat : null)
+  const achat = msg.state === 'ok' ? msg.achat : null
+  parDessus?.proposer(achat)
+  // One Tricobot at a time: a question he asks on the mail comes first.
+  surLeMail?.montrer(msg.state === 'ok' && !achat ? (msg.presence ?? null) : null)
 })
 
 const observer = new MutationObserver(planifier)
@@ -183,4 +209,6 @@ function onHashChange(): void {
   planifier()
 }
 window.addEventListener('hashchange', onHashChange)
+window.addEventListener('focus', revenir)
+document.addEventListener('visibilitychange', revenir)
 scan()

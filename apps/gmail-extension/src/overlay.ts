@@ -35,16 +35,16 @@ type Etape =
 const RACINE = 'tricobot-pardessus'
 const PASTILLE = 'tricobot-pastille'
 
-type Child = Node | string | null | false | undefined
+export type Child = Node | string | null | false | undefined
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, ...children: Child[]): HTMLElementTagNameMap[K] {
+export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, ...children: Child[]): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag)
   if (cls) e.className = cls
   for (const c of children) if (c) e.append(c)
   return e
 }
 
-function bouton(texte: string, cls: string, onclick: () => void, disabled = false): HTMLButtonElement {
+export function bouton(texte: string, cls: string, onclick: () => void, disabled = false): HTMLButtonElement {
   const b = el('button', `tricobot-btn ${cls}`, texte)
   b.type = 'button'
   b.disabled = disabled
@@ -81,7 +81,7 @@ function defilant(): Element {
 /** The zone he covers: what is VISIBLE of Gmail's main pane (the mail), so that he always
  *  stands in view whatever the mail's length and however far it is scrolled; else the whole
  *  window. */
-function zone(): DOMRect {
+export function zone(): DOMRect {
   const fenetre = new DOMRect(0, 0, window.innerWidth, window.innerHeight)
   const main = document.querySelector('[role="main"]')
   if (!main) return fenetre
@@ -98,6 +98,18 @@ function zone(): DOMRect {
     bas = Math.min(bas, c.top + e.clientTop + e.clientHeight)
   }
   return droite - gauche > 300 && bas - haut > 200 ? new DOMRect(gauche, haut, droite - gauche, bas - haut) : fenetre
+}
+
+/** He stands over the mail, fixed: the wheel turned over him still scrolls the mail
+ *  (except inside a field that scrolls its own text). */
+export function laisserDefiler(racine: HTMLElement): void {
+  racine.addEventListener('wheel', e => {
+    const champ = (e.target as Element | null)?.closest?.('textarea')
+    if (champ && champ.scrollHeight > champ.clientHeight) return
+    const d = defilant()
+    const pas = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? d.clientHeight : 1
+    d.scrollBy({ left: e.deltaX * pas, top: e.deltaY * pas })
+  }, { passive: true })
 }
 
 export class TricobotParDessus {
@@ -214,15 +226,7 @@ export class TricobotParDessus {
     // Gmail's keyboard shortcuts (« e » archives, « # » deletes) must never fire while typing to him.
     for (const type of ['keydown', 'keypress', 'keyup'] as const) racine.addEventListener(type, e => { if (e.key !== 'Escape') e.stopPropagation() })
 
-    // He stands over the mail, fixed: the wheel turned over him still scrolls the mail
-    // (except inside a field that scrolls its own text).
-    racine.addEventListener('wheel', e => {
-      const champ = (e.target as Element | null)?.closest?.('textarea')
-      if (champ && champ.scrollHeight > champ.clientHeight) return
-      const d = defilant()
-      const pas = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? d.clientHeight : 1
-      d.scrollBy({ left: e.deltaX * pas, top: e.deltaY * pas })
-    }, { passive: true })
+    laisserDefiler(racine)
 
     const voile = el('div', `${RACINE}-voile`)
     voile.title = 'Clique pour lire le mail'

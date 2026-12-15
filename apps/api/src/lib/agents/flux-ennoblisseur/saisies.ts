@@ -12,6 +12,10 @@
 // (`receptionFaite`); a roll corrected after Tricobot received it alone too
 // (`rouleauCorrige`).
 //
+// A gesture that judges a BL point closes the loop in Gmail too: once nothing
+// of its mail waits for a person, the mail is archived (archivage-mail.ts,
+// Vincent 2026-12-15). Never a « Compris » in Gmail.
+//
 // The points of the skills Délais and Contrôles (removed 2026-11-27) stay in
 // the table (`competence` 'delais' / 'controles', all read in observation):
 // every read here names the BL, so they are ignored.
@@ -31,6 +35,7 @@ import { noterReponseUrgence } from '../../urgence-sst.js'
 import type { Decision, PointMesure, StatutPoint } from '../competences.js'
 import { enregistrerRetour } from '../retours.js'
 import { CHAMP_RECEPTION, lireReception, lotNormalise, receptionnerProposition, retirerPreRemplissage, texteReception } from './reception-bl.js'
+import { archiverMailRegle } from './archivage-mail.js'
 
 export interface Auteur { id: number; nom: string }
 
@@ -124,6 +129,14 @@ export async function saisiesDeCompetence(agent: string, competence: string, ver
 /** Every saisie on one sst order, newest first (the order's revue). */
 export async function saisiesDeCommande(idcommande: number, sql: Sql = mpsPg()): Promise<Saisie[]> {
   const rows = await sql`SELECT * FROM saisie_agent WHERE idcommande_sous_traitant = ${idcommande} AND competence = ${BL} ORDER BY cree_le DESC, id`
+  return rows.map(versSaisie)
+}
+
+/** The BL points of a set of mails (Gmail message ids), for Tricobot's presence
+ *  on those mails in Gmail (presence-mail.ts). */
+export async function saisiesDesMails(messageIds: readonly string[], sql: Sql = mpsPg()): Promise<Saisie[]> {
+  if (messageIds.length === 0) return []
+  const rows = await sql`SELECT * FROM saisie_agent WHERE message_id = ANY(${[...messageIds]}) AND competence = ${BL} ORDER BY cree_le, id`
   return rows.map(versSaisie)
 }
 
@@ -316,6 +329,7 @@ export async function valider(id: number, par: Auteur, sql: Sql = mpsPg()): Prom
   }
   await marquer(id, 'validee', par, s.proposition, null, sql)
   await retourBl(s, true, '', par)
+  await archiverMailRegle(s.messageId)
 }
 
 /** A BL point judged: the same verdict on its run, so Agents IA › Exécutions
@@ -345,6 +359,7 @@ export async function supprimer(id: number, commentaire: string, par: Auteur): P
   if (p) await retirerPreRemplissage(s.idligne, p.lot)
   await marquer(id, 'supprimee', par, null, why)
   await retourBl(s, false, why, par)
+  await archiverMailRegle(s.messageId)
 }
 
 /** A person received rolls of a lot from the réception dialog (PUT
@@ -365,6 +380,8 @@ export async function receptionFaite(idligne: number, lot: string, corrections: 
       if (corrections.length === 0) await marquer(s.id, 'validee', par, s.proposition, null, sql)
       else await marquer(s.id, 'corrigee', par, corrections.join(' ; ').slice(0, 4000), commentaire.trim() || 'Corrigé à la réception des rouleaux.', sql)
       await sql`UPDATE saisie_agent SET ecrit = true WHERE id = ${s.id}`
+      // Never for a point he had received alone: its mail left the inbox then.
+      if (s.statut === 'a_revoir') await archiverMailRegle(s.messageId)
       n++
     }
     return n
@@ -424,4 +441,5 @@ export async function trancher(
   // vérifier » run IS « was it right to ask? » (competences-flux.ts pointsBl).
   // The why rides along on a « oui » too (optional there): the console reads it on the run.
   await retourBl(s, avis.justifie, pq, par)
+  await archiverMailRegle(s.messageId)
 }

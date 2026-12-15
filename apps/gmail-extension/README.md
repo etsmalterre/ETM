@@ -12,6 +12,9 @@ Vector de MFProd (`MFPROD/apps/gmail-extension`), dont elle reprend la structure
 - **BL ennoblisseur** : pièces lues (poids, Ml, observations), contrôles, lien vers la commande.
   « Marquer vérifié… » et « Tricobot s'est trompé ? » (pilote, `edit_agents_ia`). Le score
   habituel du BL reste donné à la réception des rouleaux.
+  **Tricobot est sur le mail d'un BL** (Vincent 2026-12-15 : « à chaque fois que Tricobot fait
+  une action, il faut que ce soit clair et net et qu'on voie Tricobot apparaître sur l'email ») :
+  voir « Tricobot sur le mail » plus bas.
 - **Facture ennoblisseur** : lignes et verdict de Tricobot ; « C'est conforme… », « Signaler un
   écart… », « Mauvaise raison… » tant que la facture n'est pas close — les mêmes gestes que
   Sous-traitants › Factures (`PUT /factures-sst/lignes/:id/avis`, écran Factures).
@@ -55,6 +58,30 @@ La lecture passe par `GET /api/tricobot/conversation` (`apps/api/src/lib/tricobo
   refait en DOM simple ; la réponse passe par le worker (`achat-reponse`), le script de page
   n'appelle jamais l'API. Les raccourcis clavier de Gmail ne reçoivent rien de ce qui est tapé
   dans la bulle.
+- **Tricobot sur le mail** (`presence.ts`, Vincent 2026-12-15) : sur tout mail dont il a traité
+  un BL, dans l'une de deux formes, selon ce que dit l'API (`presence` du message) :
+  - *une réception attend quelqu'un qui peut la valider* (écran Sous-traitants › Ennoblissement) :
+    il vient **par-dessus le mail**, dans le même cadre que pour un achat, dit ce qu'il a préparé
+    (« J'ai préparé la réception du BL 109401A sur la commande 9040 : 12 rouleaux, lot … ») et
+    offre UN bouton, « Ouvrir la commande 9040 », qui mène à la commande dans ETM où il attend avec
+    sa proposition. **Pas de bouton « Compris »** : c'est la validation dans ETM qui ferme la
+    boucle, et l'API archive alors le mail (un « Compris » archiverait un mail dont la réception
+    attend encore, or « archivé = traité »). Clic sur le fond ou Échap : il attend dans sa
+    pastille « Tricobot attend ta validation · Reprendre ». Un BL bloqué : « J'ai lu ce mail,
+    mais j'ai besoin de toi », avec sa raison.
+  - *rien à faire pour cette personne* (réception validée, BL réceptionné seul, ou quelqu'un
+    d'autre doit valider) : il reste **à côté du mail, calme**, sans voile ni rouge : petit
+    Tricobot et sa bulle en bas à gauche (« C'est bon, j'ai géré ce mail. BL … : 12 rouleaux
+    réceptionnés sur la commande 9040, validé par … le 15/12. J'ai archivé ce mail. »), qui se
+    réduit en pastille (×). Il y est aussi sur le mail archivé.
+  - Quand Gmail revient au premier plan pendant qu'il attend, la page redemande l'état (la
+    réception a pu être validée dans ETM entre-temps) et il passe seul à la forme calme.
+  - ⚠️ **Les phrases viennent de l'API**, jamais de l'extension
+    (`apps/api/src/lib/agents/flux-ennoblisseur/presence-mail.ts`) : une mise à jour de
+    l'extension attend la review du Chrome Web Store, l'API non. Un autre agent qui veut
+    Tricobot sur ses mails renvoie la même forme (`Presence`), sans toucher à l'extension. Une
+    API plus ancienne n'envoie rien : il ne paraît pas.
+  - Un achat sur lequel il pose une question passe devant (un seul Tricobot à la fois).
 - Les ID Gmail sont **propres à chaque boîte** : l'API ne cherche que parmi les agents qui
   lisent la boîte ouverte. Une autre boîte (isabelle@…) répond « Tricobot ne lit pas encore
   cette boîte » — l'y brancher = déclarer ses agents dans `agentsDeLaBoite()`.
@@ -113,6 +140,19 @@ Ce que l'essai ne fait pas : il n'archive jamais (une API de dev ne déplace auc
 lit que la boîte de la personne connectée ou la boîte partagée (`boiteEssai` dans
 `lib/agents/achats/constantes.ts`, `POST /tricobot/achats/essai`), jamais la boîte personnelle de
 quelqu'un d'autre (celle d'Isabelle comprise), et ses exécutions sont hors score (`essai_manuel`).
+
+## Essai de dev sur un mail de BL (boîte partagée)
+
+Tricobot sur le mail d'un BL se voit dans le vrai Gmail de contact@ avec l'extension de dev
+(étapes 1 et 2 ci-dessus), à deux conditions : les `runs-bl-ennoblisseur.json` et
+`runs-triage.json` de prod copiés dans `apps/api/data/agents/` (le Triage passé en essai, voir
+« Développement » ; **les exécutions du BL restent « actif »**, sinon il n'a rien à dire), et une
+base de dev qui contient les points de ces mails (`saisie_agent` : un mail plus récent que la
+copie de la base dit seulement « réception préparée »). Ouvrir alors un mail de BL : une
+réception encore à valider dans la base de dev le fait venir par-dessus le mail ; la valider
+dans l'ETM de dev (`http://localhost:300N`), revenir sur Gmail : il passe à « C'est bon, j'ai
+géré ce mail ». **Une API de dev n'archive jamais** : elle écrit dans son journal « le mail …
+serait archivé ».
 
 ## Distribution
 

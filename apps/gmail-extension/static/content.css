@@ -291,6 +291,120 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+/* The pill of a mail he handled: no red, nothing to do. */
+.tricobot-pastille--calme {
+  box-shadow: 0 0 0 1px #b9cce2, 0 12px 28px -8px rgba(15, 23, 42, 0.35);
+}
+.tricobot-pastille--calme .tricobot-pastille-titre {
+  color: #143d6b;
+}
+.tricobot-pastille--calme .tricobot-pastille-action {
+  font-weight: 500;
+  color: #3f3f46;
+  text-decoration: none;
+}
+/* A second BL of the same mail, under the first sentence. */
+.tricobot-pardessus-suite {
+  display: block;
+  margin: 6px 0 0 !important;
+  font-size: 14px;
+  color: #3f3f46;
+}
+/* « Ouvrir la commande » is a link drawn as his primary button. */
+.tricobot-pardessus a.tricobot-btn-lien {
+  display: inline-flex;
+  align-items: center;
+  color: #fff;
+  text-decoration: none;
+}
+.tricobot-pardessus a.tricobot-btn-lien:hover {
+  background: #0f2f54;
+  color: #fff;
+}
+/* Tricobot BESIDE the mail he handled (src/presence.ts): calm, no veil, no red
+   ring. The frame lets every click through to the mail; only he and his bubble
+   take them. */
+.tricobot-surmail {
+  position: fixed;
+  z-index: 2147483000;
+  pointer-events: none;
+  font: 400 13px/1.45 'Google Sans', Roboto, Arial, sans-serif;
+  color: #18181b;
+}
+.tricobot-surmail * {
+  box-sizing: border-box;
+}
+.tricobot-surmail-parole {
+  position: absolute;
+  left: 12px;
+  bottom: 16px;
+  display: flex;
+  align-items: flex-end;
+  max-width: min(560px, calc(100% - 24px));
+  pointer-events: auto;
+  animation: tricobot-montee 0.3s ease-out;
+}
+.tricobot-surmail-mascotte {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  width: 88px;
+  height: 88px;
+  margin-bottom: -8px;
+  object-fit: contain;
+  filter: drop-shadow(0 8px 10px rgba(15, 23, 42, 0.3));
+}
+.tricobot-surmail-bulle {
+  position: relative;
+  min-width: 0;
+  margin-left: -6px;
+  padding: 12px 36px 12px 14px;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 0 0 1px #b9cce2, 0 12px 28px -8px rgba(15, 23, 42, 0.35);
+}
+.tricobot-surmail-bulle p {
+  margin: 0;
+}
+.tricobot-surmail-titre {
+  font-size: 14px;
+  font-weight: 700;
+  color: #143d6b;
+}
+.tricobot-surmail-ligne {
+  margin-top: 4px !important;
+  color: #3f3f46;
+}
+/* Two classes and the tag: Gmail's own « a:link » must not recolour it. */
+.tricobot-surmail a.tricobot-surmail-lien {
+  display: inline-block;
+  margin-top: 8px;
+  font-weight: 600;
+  color: #143d6b;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.tricobot-surmail a.tricobot-surmail-lien:hover {
+  color: #3b7dc9;
+}
+.tricobot-surmail-replier {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #71717a;
+  font: 400 18px/1 Arial, sans-serif;
+  cursor: pointer;
+}
+.tricobot-surmail-replier:hover {
+  background: #f4f4f5;
+  color: #18181b;
+}
 @keyframes tricobot-fondu {
   from { opacity: 0; }
 }
@@ -303,6 +417,7 @@
 @media (prefers-reduced-motion: reduce) {
   .tricobot-pardessus,
   .tricobot-pardessus-mascotte,
+  .tricobot-surmail-parole,
   .tricobot-pastille {
     animation: none;
   }

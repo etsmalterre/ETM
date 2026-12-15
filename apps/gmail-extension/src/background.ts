@@ -4,14 +4,16 @@
 // of a mail to the API, and opens the side panel on demand.
 
 import { ApiError, fetchConversation, repondreAchat } from './api'
-import { contextKey, getSession } from './config'
-import { achatEnAttente, badgeSummary, filDe, type BadgeSummary } from './format'
-import type { GmailContext, PointAchat, ReponseAchat } from './types'
+import { contextKey, getSession, getSettings } from './config'
+import { achatEnAttente, badgeSummary, filDe, lienErp, presenceDuFil, type BadgeSummary } from './format'
+import type { GmailContext, PointAchat, PresenceAffichee, ReponseAchat } from './types'
 
 export type BadgeMessage =
   /** `achat`: the purchase mail Tricobot waits for an answer on, when the caller
-   *  may answer: the content script puts him on top of the mail. */
-  | { type: 'badge'; state: 'ok'; summary: BadgeSummary | null; achat: PointAchat | null; fil?: string }
+   *  may answer: the content script puts him on top of the mail.
+   *  `presence`: Tricobot on a mail he handled (a BL): over it while a person he can count
+   *  on has something to do in ETM, calm beside it otherwise. Absent from an older worker. */
+  | { type: 'badge'; state: 'ok'; summary: BadgeSummary | null; achat: PointAchat | null; presence?: PresenceAffichee | null; fil?: string }
   | { type: 'badge'; state: 'login' | 'error' | 'hidden'; fil?: string }
 
 /** Content script → worker: the answer given to Tricobot on top of the mail.
@@ -79,8 +81,12 @@ async function refreshBadge(tabId: number, context: GmailContext | null): Promis
     message = { type: 'badge', state: 'login' }
   } else {
     try {
-      const conv = await fetchConversation(context)
-      message = { type: 'badge', state: 'ok', summary: badgeSummary(conv), achat: conv.droits.achats ? achatEnAttente(conv) : null }
+      const [conv, { erpUrl }] = await Promise.all([fetchConversation(context), getSettings()])
+      const p = presenceDuFil(conv)
+      message = {
+        type: 'badge', state: 'ok', summary: badgeSummary(conv), achat: conv.droits.achats ? achatEnAttente(conv) : null,
+        presence: p ? { ...p, url: lienErp(erpUrl, p.lien?.chemin) } : null,
+      }
     } catch (e) {
       message = { type: 'badge', state: e instanceof ApiError && e.status === 401 ? 'login' : 'error' }
     }

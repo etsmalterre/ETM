@@ -191,8 +191,10 @@ tricobotRouter.get('/conversation', async (req, res) => {
     // « Achats divers »: what he read in a followed mailbox is its readers' only.
     const suivie = boiteDesAchats(boite)
     const achats = !!suivie && (await lecteurTriage(req, suivie))
+    // Validating a réception: the screen where it is done (routes/tricobot-saisies.ts `garde`).
+    const reception = await userCanOpenScreen(uid, admin, '/sous-traitants', '/sous-traitants/ennoblissement')
     const [conversation, piloter, correcteur, factures] = await Promise.all([
-      chargerConversation(boite, thread, messages, masques, achats),
+      chargerConversation(boite, thread, messages, masques, achats, reception),
       userHasPermission(uid, admin, 'edit_agents_ia'),
       userHasPermission(uid, admin, 'corriger_triage'),
       userCanOpenScreen(uid, admin, '/sous-traitants', ECRAN_FACTURES_SST),
@@ -212,6 +214,8 @@ tricobotRouter.get('/conversation', async (req, res) => {
         factures,
         // Answering Tricobot on a purchase mail: the readers of the mailbox (Isabelle on hers).
         achats,
+        // Validating the réception of a BL he prepared: he comes over the mail for them.
+        reception,
       },
     })
   } catch (err) {

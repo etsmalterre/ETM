@@ -147,6 +147,30 @@ export type ReponseAchat =
   | { type: 'discernement'; justifie: boolean; commentaire?: string }
   | { type: 'corriger'; pourquoi: string }
 
+/** Tricobot ON a mail he handled (Vincent 2026-12-15), as the API words it
+ *  (apps/api lib/agents/flux-ennoblisseur/presence-mail.ts): the extension only draws it.
+ *  `attend`: a person has something to do in ETM; `fait`: handled, nothing to do. */
+export interface Presence {
+  etat: 'attend' | 'fait'
+  /** `attend` only: this person can do it, so Tricobot comes over the mail. */
+  pourToi: boolean
+  titre: string
+  /** What he did with the mail. */
+  lignes: string[]
+  /** What he asks, null when nothing. */
+  consigne: string | null
+  /** Where the work is done in ETM (a path of the ERP). */
+  lien: { libelle: string; chemin: string } | null
+  /** He archived the mail himself. */
+  archive: boolean
+}
+
+/** The presence the page shows: the mail it stands on, and its link made absolute by the worker. */
+export interface PresenceAffichee extends Presence {
+  messageId: string
+  url: string | null
+}
+
 export interface Message {
   id: string
   threadId: string
@@ -158,6 +182,8 @@ export interface Message {
   factures: Facture[]
   /** Absent from an API older than the agent « Achats divers » (2026-12-14). */
   achats?: PointAchat[]
+  /** Absent from an API older than 2026-12-15. */
+  presence?: Presence | null
 }
 
 export interface Categorie {
@@ -173,7 +199,7 @@ export interface Conversation {
   messages: Message[]
   categories: Categorie[]
   /** `achats`: the caller may answer Tricobot on this mailbox's purchase mails (its readers). */
-  droits: { corrigerTriage: boolean; piloter: boolean; factures: boolean; achats?: boolean }
+  droits: { corrigerTriage: boolean; piloter: boolean; factures: boolean; achats?: boolean; reception?: boolean }
   /** Dev API only: this is the caller's own mailbox, where « Essai de dev » has the agent
    *  « Achats divers » read the open mail. Never sent by production. */
   essai?: boolean
