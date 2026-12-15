@@ -22,6 +22,9 @@
 //   GET    /envois/:id/fichiers, POST (multipart `fichier`), GET|DELETE /fichiers/:idf
 //                                          files dropped on it (signed CMR, photo)
 //   GET    /envois/:id/proposition         the carrier and the pickup day to offer
+//   GET    /lien-suivi?idtransporteur=&numero_suivi=&recepisse=
+//                                          the tracking link a carrier and its
+//                                          numbers give, before they are saved
 //   GET    /envois/:id/documents/pdf       every document of the transport, one PDF
 //   GET    /envois/:id/demande/pdf | /demande/email-defaults, POST /demande/email
 //                                          the pickup request to the carrier; its
@@ -52,6 +55,7 @@ import {
   type DocumentTransporte, type Transport,
 } from '../lib/expe-transport.js'
 import { creerColis, lireSaisieColis } from '../lib/expe-colis.js'
+import { modelesSuivi, numeroPublic, suiviTransport } from '../lib/expe-lien-suivi.js'
 import { detailEchantillons } from '../lib/expe-echantillons.js'
 import { ajouterJoursOuvres } from '../lib/jours-ouvres.js'
 import { destinatairesDemande, lireFiche } from '../lib/expe-transporteurs.js'
@@ -377,6 +381,22 @@ expeTransportRouter.get('/envois/:id/proposition', async (req: Request, res: Res
     })
   } catch (err) {
     repondreErreur(res, err, 'reading Expe transport proposition')
+  }
+})
+
+// The row « Lien de suivi » while the transport is being corrected (Vincent
+// 2026-12-15): what the carrier chosen and the numbers typed will give, by the
+// one rule (lib/expe-lien-suivi.ts), so « Modifier » shows the link the save
+// will show. Reads the carrier's fiche only, writes nothing.
+expeTransportRouter.get('/lien-suivi', async (req: Request, res: Response) => {
+  try {
+    const texte = (v: unknown) => (typeof v === 'string' ? v.slice(0, 200) : '')
+    const idtransporteur = Number.parseInt(texte(req.query.idtransporteur), 10)
+    const id = Number.isInteger(idtransporteur) && idtransporteur > 0 ? idtransporteur : 0
+    const modele = (await modelesSuivi(mpsPg(), [id])).get(id)
+    res.json(suiviTransport({ modele, numero: numeroPublic(texte(req.query.numero_suivi), texte(req.query.recepisse)) }))
+  } catch (err) {
+    repondreErreur(res, err, 'reading Expe tracking link')
   }
 })
 

@@ -66,6 +66,16 @@ export function lienSuivi(s: { lien?: string | null; modele?: string | null; num
   return numero === '' ? '' : modele.split(JOKER_NUMERO).join(encodeURIComponent(numero))
 }
 
+/** What the row « Lien de suivi » of a transport says, in Expe: the link that
+ *  opens (as `lienSuivi`), and whether its carrier has a tracking page at all.
+ *  Without one (Cognard, Lachal: a customer space behind a login) the row says
+ *  « Pas de suivi en ligne » instead of waiting for a number. Asked by Expe's
+ *  « Modifier » for the carrier and the numbers being typed (Vincent
+ *  2026-12-15: the link showed only once saved, over a field left empty). */
+export function suiviTransport(s: { lien?: string | null; modele?: string | null; numero: string }): { lien: string; en_ligne: boolean } {
+  return { lien: lienSuivi(s), en_ligne: !!lireLien(s.modele ?? '') }
+}
+
 /** The tracking link of each of these carriers (those that have one). */
 export async function modelesSuivi(sql: Sql, idsTransporteur: readonly number[]): Promise<Map<number, string>> {
   const ids = Array.from(new Set(idsTransporteur.filter((id) => id > 0)))

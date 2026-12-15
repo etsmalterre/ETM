@@ -53,7 +53,7 @@ import { destinationDe, lieuDe, lireDeparts, type Depart, type Destination, type
 import type { AdresseEnlevement } from './expe-transports.js'
 import type { Auteur } from './expe-envoi.js'
 import { lieuxQuiCommandent } from './expe-sous-traitants.js'
-import { lienSuivi, lireLien, modelesSuivi, numeroPublic } from './expe-lien-suivi.js'
+import { lienSuivi, lireLien, modelesSuivi, numeroPublic, suiviTransport } from './expe-lien-suivi.js'
 import { blocageProspect, lireEchantillonsDocs, reporterSurProspects } from './expe-echantillons.js'
 import { colisDe, lireColis, modifierColis, type ColisBrut, type SaisieColis } from './expe-colis.js'
 import { loadEnlevementAdresse } from '../routes/expeditions.js'
@@ -181,6 +181,9 @@ export interface Transport {
   /** The link that opens the carrier's tracking of this transport: the one
    *  pasted, else the carrier's with the number in it; '' when none. Computed. */
   lien_suivi_ouvert: string
+  /** Its carrier has a public tracking page (typed on its fiche). False for a
+   *  carrier with none: the row says so instead of « - ». Computed. */
+  suivi_en_ligne: boolean
   /** Free text typed by a person in « Modifier » ('' when none). */
   commentaire: string
   nb_racks: number | null
@@ -852,6 +855,7 @@ export function transportDe(
     lien_suivi: txt(e.lien_suivi),
     // The carrier's own link is added by the reader (lireTransports).
     lien_suivi_ouvert: lienSuivi({ lien: txt(e.lien_suivi), numero: numeroPublic(e.numero_suivi, e.recepisse) }),
+    suivi_en_ligne: false,
     commentaire: txt(e.commentaire),
     nb_racks: nbRacks,
     places_sol: nbRacks != null ? placesAuSol(nbRacks) : null,
@@ -939,7 +943,9 @@ async function lireTransports(sql: Sql, envois: EnvoiBrut[], maintenant: string)
   ])
   for (const t of transports) {
     t.consigne_livraison = consignes.get(t.idadresse) ?? ''
-    t.lien_suivi_ouvert = lienSuivi({ lien: t.lien_suivi, modele: modeles.get(t.idtransporteur), numero: numeroPublic(t.numero_suivi, t.recepisse) })
+    const suivi = suiviTransport({ lien: t.lien_suivi, modele: modeles.get(t.idtransporteur), numero: numeroPublic(t.numero_suivi, t.recepisse) })
+    t.lien_suivi_ouvert = suivi.lien
+    t.suivi_en_ligne = suivi.en_ligne
   }
   return transports
 }

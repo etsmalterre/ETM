@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { lienSuivi, lireLien, numeroPublic, premierNumero } from './expe-lien-suivi.js'
+import { lienSuivi, lireLien, numeroPublic, premierNumero, suiviTransport } from './expe-lien-suivi.js'
 
 describe('lireLien', () => {
   it('keeps a web address, with its « {numero} »', () => {
@@ -65,5 +65,20 @@ describe('lienSuivi', () => {
   it('never a link that is not a web address', () => {
     expect(lienSuivi({ lien: 'javascript:alert(1)', numero: '1' })).toBe('')
     expect(lienSuivi({ modele: 'javascript:alert({numero})', numero: '1972066' })).toBe('')
+  })
+})
+
+describe('suiviTransport', () => {
+  const DPD = 'https://www.dpd.fr/trace/{numero}'
+  it('a carrier with a tracking page: its link once a number is typed', () => {
+    expect(suiviTransport({ modele: DPD, numero: '10714001249159' })).toEqual({ lien: 'https://www.dpd.fr/trace/10714001249159', en_ligne: true })
+    expect(suiviTransport({ modele: DPD, numero: '' })).toEqual({ lien: '', en_ligne: true })
+  })
+  it('a carrier without one (or no carrier) has no tracking on line', () => {
+    expect(suiviTransport({ modele: undefined, numero: '1973042' })).toEqual({ lien: '', en_ligne: false })
+    expect(suiviTransport({ modele: '', numero: '' })).toEqual({ lien: '', en_ligne: false })
+  })
+  it('a link pasted on the transport still opens, whatever the carrier', () => {
+    expect(suiviTransport({ lien: 'https://suivi.autre.fr/abc', modele: undefined, numero: '' })).toEqual({ lien: 'https://suivi.autre.fr/abc', en_ligne: false })
   })
 })
