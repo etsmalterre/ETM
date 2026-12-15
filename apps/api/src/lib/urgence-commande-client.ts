@@ -192,6 +192,22 @@ function joursAvant(date: string, today: Date): number {
   return Math.round((t.getTime() - d.getTime()) / 86_400_000)
 }
 
+/** The day a ready line « sur appel » is chased, YYYYMMDD: the first day past its délai + the client's
+ *  relance delay. Null when the line does not wait for the client's call (not ready, another départ, held
+ *  by « ensemble », no délai). urgenceLigne turns the line red on that day and the line's card prints it
+ *  (« Relance le », Vincent 2026-12-15: nobody could tell when the reminder would come): one rule. */
+export function relanceAppelLe(
+  l: Pick<LigneUrgence, 'etat' | 'typeKind' | 'dateLivraison' | 'modeLivraison' | 'groupee' | 'commandeIncomplete' | 'relanceAppel'>,
+): string | null {
+  if (!(l.etat === 'pae' || l.etat === 'attente_stock' || (l.etat === 'a_lancer' && l.typeKind === 3))) return null
+  if ((l.modeLivraison ?? 'des_que_prete') !== 'sur_appel') return null
+  if (l.groupee && l.commandeIncomplete) return null
+  const date = ymd(l.dateLivraison)
+  if (!date) return null
+  const d = new Date(+date.slice(0, 4), +date.slice(4, 6) - 1, +date.slice(6, 8) + relanceAppelDe(l.relanceAppel) + 1)
+  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
+}
+
 /** The état SHOWN (pill, order scale, list tags): a line « à lancer » held by a launch date still to
  *  come is « planifiée » — a decision taken, nothing to do before the date (Vincent 2026-10-28). From
  *  the date on it is « à lancer » again, red. Divers lines have no launch. urgenceLigne keeps reading
@@ -238,7 +254,8 @@ export function urgenceLigne(l: LigneUrgence, today: Date): Verdict | null {
     const mode = l.modeLivraison ?? 'des_que_prete'
     if ((mode === 'commande_complete' || l.groupee) && l.commandeIncomplete) return null
     if (mode === 'sur_appel') {
-      return j < -relanceAppelDe(l.relanceAppel) ? { niveau: 'rouge', action: 'relancer', jours: j, date } : null
+      const relance = relanceAppelLe(l)
+      return relance && joursAvant(relance, today) <= 0 ? { niveau: 'rouge', action: 'relancer', jours: j, date } : null
     }
     if (j < -S.soldeApres) return { niveau: 'rouge', action: 'solder', jours: j, date }
     // A divers line whose stock does not cover what is left cannot ship (Vincent 2026-11-27): it waits

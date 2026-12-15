@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { avancementCommande, etatAffiche, modeLivraisonDe, urgenceCommande, urgenceLigne, type LigneUrgence } from './urgence-commande-client.js'
+import { avancementCommande, etatAffiche, modeLivraisonDe, relanceAppelLe, urgenceCommande, urgenceLigne, type LigneUrgence } from './urgence-commande-client.js'
 
 const today = new Date(2026, 9, 8) // 08/10/2026
 const dans = (j: number) => {
@@ -227,6 +227,23 @@ describe('urgenceLigne: mode de livraison of a ready line', () => {
     expect(niveau(pae(-30, 'sur_appel'))).toBe(null)
     expect(niveau(pae(-120, 'sur_appel'))).toBe(null)
     expect(urgenceLigne(pae(-121, 'sur_appel'), today)).toMatchObject({ niveau: 'rouge', action: 'relancer' })
+  })
+  it('« sur appel » prints the day it will be chased, the day the line turns red', () => {
+    const le = (l: LigneUrgence) => relanceAppelLe(l)
+    const ligne: LigneUrgence = { etat: 'pae', typeKind: 2, dateLivraison: '20261113', modeLivraison: 'sur_appel' }
+    expect(le(ligne)).toBe('20270314')
+    expect(le({ ...ligne, relanceAppel: 30 })).toBe('20261214')
+    expect(le({ ...ligne, relanceAppel: 0 })).toBe('20270314')
+    // red from that day, neutral the day before
+    expect(urgenceLigne(ligne, new Date(2027, 2, 13))).toBe(null)
+    expect(urgenceLigne(ligne, new Date(2027, 2, 14))).toMatchObject({ niveau: 'rouge', action: 'relancer' })
+    // no date to print when the line does not wait for the client's call
+    expect(le({ ...ligne, modeLivraison: 'des_que_prete' })).toBe(null)
+    expect(le({ ...ligne, etat: 'tricotage' })).toBe(null)
+    expect(le({ ...ligne, etat: 'expediee' })).toBe(null)
+    expect(le({ ...ligne, dateLivraison: null })).toBe(null)
+    expect(le({ ...ligne, groupee: true, commandeIncomplete: true })).toBe(null)
+    expect(le({ ...ligne, groupee: true, commandeIncomplete: false })).toBe('20270314')
   })
   it('« sur appel » follows the client’s own relance delay, 0 = the default', () => {
     expect(niveau({ ...pae(-121, 'sur_appel'), relanceAppel: 180 })).toBe(null)

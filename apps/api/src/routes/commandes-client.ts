@@ -42,7 +42,7 @@ import { ciblesDuLot, planArbitrage, appliquerArbitrage, RefusArbitrage, sources
 import { partsTricotage, filEngageSansPart } from '../lib/parts-tricotage.js'
 import { noterCommandeSst } from '../lib/journal-commande-sst.js'
 import { freinteTricotage, freintesTricotage, origineFreinte, filPourEcru, ecruPourFil, besoinFil, MARGE_SECURITE_FIL, ARRONDI_FIL_KG } from '../lib/freinte-tricotage.js'
-import { avancementCommande, commandeIncomplete, etatAffiche, modeLivraisonDe, relanceAppelDe, urgenceCommande, urgenceLigne, type LigneUrgence, type UrgenceCommande } from '../lib/urgence-commande-client.js'
+import { avancementCommande, commandeIncomplete, etatAffiche, modeLivraisonDe, relanceAppelDe, relanceAppelLe, urgenceCommande, urgenceLigne, type LigneUrgence, type UrgenceCommande } from '../lib/urgence-commande-client.js'
 import { Router, type Request, type Response, type Router as RouterType } from 'express'
 import { z } from 'zod'
 import { refusEcruEnMl, rendementVenteEcru, loadRendementsVenteEcru, loadRendementVenteEcru } from '../lib/unite-ecru.js'
@@ -2092,6 +2092,18 @@ commandesClientRouter.get('/:id', async (req: Request, res: Response) => {
         statut: statut && !soldee
           ? { ...statut, etat: etatAffiche(statut.etat, typeKind, lancements.get(Number(l.IDligne_commande_client))?.date, new Date(), etudeUrgence(etudeId, colId, etudes), sansStock(l)) }
           : statut,
+        // A ready line « sur appel »: the day the client is to be chased (the day it turns red), printed
+        // on its card. Internal: never in the espace client (lib/espace-commandes.ts « stays out »).
+        relance_appel_le: statut && !soldee
+          ? relanceAppelLe({
+            etat: statut.etat,
+            typeKind,
+            dateLivraison: typeof l.date_livraison === 'string' ? l.date_livraison : null,
+            ...urgenceExpedition(expedition, l.mode_livraison),
+            commandeIncomplete: incomplete,
+            relanceAppel: relanceAppelDe(ficheRows[0]?.relance_sur_appel),
+          })
+          : null,
         // The line's own colour on the list's rule (closed order: neutral), drives the délai's tint.
         urgence: statut && !soldee
           ? urgenceLigne({

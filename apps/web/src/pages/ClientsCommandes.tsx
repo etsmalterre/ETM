@@ -182,6 +182,8 @@ interface LigneCommande {
   au_plus_tot_planifie?: AuPlusTot | null
   /** the line's own colour on the order list's rule */
   urgence: 'rouge' | 'ambre' | null
+  /** a ready line « sur appel »: the day the client is to be chased, YYYYMMDD (API relanceAppelLe) */
+  relance_appel_le?: string | null
   commentaire: string | null
   ref_label: string | null
   ref_kind: 'ecru' | 'fini' | 'divers' | null
@@ -2614,7 +2616,7 @@ function LineCard({
                     // A divers line has no earliest date: its date is ours to choose (#1362), not to obtain.
                     value={line.date_livraison ? formatHfsqlDate(line.date_livraison) : partie ? '—' : line.type === 3 ? 'Date à choisir' : 'À obtenir'}
                     title={!line.date_livraison && !partie && line.type === 3 ? 'Modifier la ligne pour choisir sa date « Prête le »' : undefined}
-                    valueClass={!line.date_livraison ? (partie ? 'text-muted-foreground' : 'text-red-600') : cn(SOULIGNE_INFO, !(parLancement || enPreparation) && tint)}
+                    valueClass={!line.date_livraison ? (partie ? 'text-muted-foreground' : 'text-red-600') : cn(SOULIGNE_INFO, !(parLancement || enPreparation || !!line.relance_appel_le) && tint)}
                   />
                 )
                 if (!line.date_livraison) return stat
@@ -2638,6 +2640,16 @@ function LineCard({
                     const d = DEPARTS_LIGNE.find((x) => x.mode === line.mode_livraison) ?? DEPARTS_LIGNE[0]
                     return <LineStat label="Départ" value={d.court} title={d.aide} />
                   })()}
+                  {/* Ready and waiting for the client's call: the day we chase him (API relanceAppelLe), the
+                      day the line turns red. The colour is about THAT date, so it sits here, not on D. */}
+                  {!partie && !!line.relance_appel_le && (
+                    <LineStat
+                      label="Relance le"
+                      value={formatHfsqlDate(line.relance_appel_le)}
+                      valueClass={!enPreparation ? tint : undefined}
+                      title="Le jour où relancer le client s’il n’a pas appelé (délai « Relance sur appel » de sa fiche, compté après « Prête le »)"
+                    />
+                  )}
                   </>
                 )
               })()}
