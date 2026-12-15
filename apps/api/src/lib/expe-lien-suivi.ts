@@ -69,9 +69,9 @@ export function lienSuivi(s: { lien?: string | null; modele?: string | null; num
 /** What the row « Lien de suivi » of a transport says, in Expe: the link that
  *  opens (as `lienSuivi`), and whether its carrier has a tracking page at all.
  *  Without one (Cognard, Lachal: a customer space behind a login) the row says
- *  « Pas de suivi en ligne » instead of waiting for a number. Asked by Expe's
- *  « Modifier » for the carrier and the numbers being typed (Vincent
- *  2026-12-15: the link showed only once saved, over a field left empty). */
+ *  « Pas de suivi en ligne » instead of « - ». Shown in view mode only
+ *  (Vincent 2026-12-15): « Modifier » has no row for it, the link comes by
+ *  itself from the carrier and the number once saved. */
 export function suiviTransport(s: { lien?: string | null; modele?: string | null; numero: string }): { lien: string; en_ligne: boolean } {
   return { lien: lienSuivi(s), en_ligne: !!lireLien(s.modele ?? '') }
 }
