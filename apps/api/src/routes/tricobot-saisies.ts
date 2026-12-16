@@ -24,6 +24,7 @@ import { auteur } from './agents-ia.js'
 import { lireFichier, lireRun } from '../lib/agents/store.js'
 import { BL_ENNOBLISSEUR_SLUG } from '../lib/agents/bl-ennoblisseur.js'
 import { compteursParCommande, GesteRefuse, saisie, saisiesDeCommande, supprimer, trancher, valider } from '../lib/agents/flux-ennoblisseur/saisies.js'
+import { valeurReception } from '../lib/agents/flux-ennoblisseur/reception-bl.js'
 import { MpsPgIndisponible } from '../lib/mps-pg.js'
 
 export const tricobotSaisiesRouter: RouterType = Router()
@@ -113,8 +114,8 @@ tricobotSaisiesRouter.get('/', async (req, res) => {
 })
 
 const idParam = (req: Request) => Number(req.params.id)
-/** The rolls to receive, as JSON (checked by the gesture). */
-const valeur = z.string().min(1).max(500)
+/** A body the web should never send: said in words, the bubble shows `message` (never a bare « API 400 », LIVA #1470). */
+const corpsInvalide = (res: Response) => { res.status(400).json({ error: 'corps invalide', message: 'Je n’ai pas compris ta réponse (format inattendu). Recharge la page, puis réessaie.' }) }
 
 /** The gate of a gesture: the screen, on a saisie that exists. */
 async function gardeGeste(req: Request, res: Response): Promise<number | null> {
@@ -133,7 +134,7 @@ tricobotSaisiesRouter.post('/:id/supprimer', async (req, res) => {
   const uid = await gardeGeste(req, res)
   if (uid === null) return
   const p = z.object({ commentaire: z.string().max(2000) }).safeParse(req.body)
-  if (!p.success) { res.status(400).json({ error: 'corps invalide' }); return }
+  if (!p.success) { corpsInvalide(res); return }
   try { await supprimer(idParam(req), p.data.commentaire, await auteur(uid)); res.json({ ok: true }) } catch (err) { echec(res, err, 'supprimer') }
 })
 
@@ -141,13 +142,14 @@ tricobotSaisiesRouter.post('/:id/trancher', async (req, res) => {
   const uid = await gardeGeste(req, res)
   if (uid === null) return
   const p = z.object({
-    valeur: valeur.nullable(),
+    /** The rolls to receive, as JSON (checked by the gesture), or none. */
+    valeur: valeurReception.nullable(),
     commentaire: z.string().max(2000).default(''),
     /** « Tu as bien fait de me demander ? » */
     justifie: z.boolean(),
     pourquoiAvis: z.string().max(2000).default(''),
   }).safeParse(req.body)
-  if (!p.success) { res.status(400).json({ error: 'corps invalide' }); return }
+  if (!p.success) { corpsInvalide(res); return }
   try {
     await trancher(idParam(req), p.data.valeur, p.data.commentaire, await auteur(uid), { justifie: p.data.justifie, pourquoi: p.data.pourquoiAvis })
     res.json({ ok: true })

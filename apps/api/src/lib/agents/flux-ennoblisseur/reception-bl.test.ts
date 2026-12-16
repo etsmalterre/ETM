@@ -6,7 +6,7 @@ vi.mock('../../hfsql-auto.js', () => ({ query: async () => { throw new Error('no
 
 import type { AgentRun } from '../store.js'
 import type { BlExtraction } from '../bl-extraction.js'
-import { CHAMP_RECEPTION, correctionsRouleau, lireReception, piecesProposees, pointDuRunBl, seulPossible, texteReception } from './reception-bl.js'
+import { CHAMP_RECEPTION, correctionsRouleau, lireReception, piecesProposees, pointDuRunBl, seulPossible, texteReception, valeurReception } from './reception-bl.js'
 
 const piece = (numero: string, poids: number | null, metrage: number | null, observations = '') =>
   ({ numero_piece: numero, composants: numero.split('+'), poids, metrage, observations })
@@ -156,6 +156,18 @@ describe('the proposal as text', () => {
     const defauts = { ponctuels: 11, longs: [{ nombre: 1, longueurM: 5 }] }
     const t = texteReception({ bordereau: '346472', lot: 'TA532111', ennoblisseur: 'TAD', pieces: [{ numero: '3578/49', poids: null, metrage: 52, observations: '2J 4V 5R', defauts }] })
     expect(lireReception(t)?.pieces[0].defauts).toEqual(defauts)
+  })
+
+  it('goes back whole with « Appliquer ma proposition », whatever the number of rolls (LIVA #1470)', () => {
+    // The BL of the ticket: five rolls with their defects were 647 characters, over the 500 the gesture took.
+    const piece = (numero: string, observations = '') => ({ numero, poids: 19.6, metrage: 58, observations, defauts: { ponctuels: 0, longs: observations ? [{ nombre: 1, longueurM: 12 }] : [] } })
+    const cinq = texteReception({ bordereau: '109985A', lot: 'MA109985', ennoblisseur: 'MATEL', pieces: [piece('6844143', '-12m (aiguille)'), piece('6844185'), piece('6844186'), piece('6844187'), piece('6844188')] })
+    expect(cinq.length).toBeGreaterThan(500)
+    expect(valeurReception.safeParse(cinq).success).toBe(true)
+    // A truck of a hundred rolls, each with a long remark.
+    const cent = texteReception({ bordereau: '109985A', lot: 'MA109985', ennoblisseur: 'MATEL', pieces: Array.from({ length: 100 }, (_, i) => piece(`3618/${i + 1}`, '3 taches, 1 coupe, cassures 2*2m, fausse couture, tirelles')) })
+    expect(valeurReception.safeParse(cent).success).toBe(true)
+    expect(valeurReception.safeParse('').success).toBe(false)
   })
 
   it('reads nothing from a délai or a broken text', () => {

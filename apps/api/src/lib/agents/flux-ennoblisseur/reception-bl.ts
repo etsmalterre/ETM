@@ -18,6 +18,7 @@
 // lot in Suivi lots, its Journal — signed by whoever validates.
 
 import type { Sql } from 'postgres'
+import { z } from 'zod'
 import { mpsPg } from '../../mps-pg.js'
 import { query } from '../../hfsql-auto.js'
 import { esc } from '../../sst-shared.js'
@@ -64,6 +65,12 @@ export const texteReception = (p: PropositionReception): string =>
       ...(x.defauts ? { defauts_ponctuels: x.defauts.ponctuels, defauts_longs: x.defauts.longs.map((l) => ({ nombre: l.nombre, longueur_m: l.longueurM, ...(l.zone ? { zone: true } : {}) })) } : {}),
     })),
   })
+
+/** A proposal as a gesture sends it back (« Appliquer ma proposition », POST
+ *  /tricobot/saisies/:id/trancher). The bound is a guard against garbage, far
+ *  above any BL: a roll is ~110 characters with its defects (#1449), and the
+ *  500 it used to be refused every BL of five rolls (LIVA #1470). */
+export const valeurReception = z.string().min(1).max(200_000)
 
 export function lireReception(v: string | null): PropositionReception | null {
   if (!v) return null
