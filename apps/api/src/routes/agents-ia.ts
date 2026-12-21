@@ -940,8 +940,8 @@ async function correcteurTriage(req: Request, res: Response, t: BoiteTriage): Pr
   return id
 }
 
-/** Correct a run's categories (pilot or `corriger_triage`). The labels
- *  move, a new category's agent gets the mail unless the mail is old
+/** Correct a run's categories (pilot or `corriger_triage`). A new
+ *  category's agent gets the mail unless the mail is old
  *  (`correctionTransmet`); the answer lists what an agent already did for a
  *  category now removed (never undone). */
 routes.put('/:slug/runs/:id/categories', async (req, res) => {
@@ -1166,7 +1166,7 @@ routes.post('/:slug/sonder', async (req, res) => {
 })
 
 /** A Triage sorts the mails its mailbox received in the `jours` days before
- *  it started (triage/reprise.ts): labels set, runs stored as « reprise »,
+ *  it started (triage/reprise.ts): runs stored as « reprise »,
  *  out of the score, nothing handed over. Answers at once (two hours for
  *  three months); progress in GET /:slug, `triage.reprise`. */
 routes.post('/:slug/reprise', async (req, res) => {

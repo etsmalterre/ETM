@@ -95,7 +95,7 @@ export type RunStatut =
 /** « triage »: a mail the Triage agent handed over (lib/agents/triage/).
  *  « reprise »: a Triage run on a mail received BEFORE the agent started,
  *  sorted afterwards by a pilot's reprise (triage/reprise.ts). A real run
- *  (labels set, correctable, counted in Charge opérationnelle) that stays out
+ *  (correctable, counted in Charge opérationnelle) that stays out
  *  of the score: nobody looked at those mails when they came (`horsScore`). */
 export type RunSource = 'gmail' | 'essai_manuel' | 'retraitement' | 'planifie' | 'manuel' | 'triage' | 'reprise'
 

@@ -357,11 +357,13 @@ runs, libellés Gmail, notification `notif_agent_bl`) ; seul le nom change.
       quand). Il dit « préparé », jamais « enregistré » : en supervisé rien
       n'est réceptionné avant la validation. Les phrases sont faites par l'API
       (une mise à jour de l'extension attend la review du store).
-    - **Dans Gmail, seuls les libellés des mails où un agent a agi se voient** (Vincent
-      2026-12-21, `libelles-tricobot.ts` `libelleVisible`) : « BL traité », « BL à
-      vérifier », et « Achat » dans une boîte dont les achats sont suivis. Ceux du
-      Triage restent posés mais **masqués** (la recherche les trouve ; le tri se lit
-      dans la console). Réglage des boîtes : `scripts/masquer-libelles-tricobot.ts`.
+    - **Dans Gmail, un mail ne porte un libellé « Tricobot/… » que si un agent l'a
+      réellement traité** (Vincent 2026-12-21), et c'est cet agent qui le pose : « BL
+      traité », « BL à vérifier », « Achat » (une fois l'achat enregistré dans ETM). Le
+      Triage n'en pose **aucun** : le tri se lit dans la console, la recherche par
+      catégorie dans Gmail est abandonnée. Les masquer (essayé le même jour) ne suffisait
+      pas : un mail ouvert les montrait encore à côté du titre. Les anciens se retirent par
+      `scripts/retirer-libelles-tri.ts` (à blanc par défaut).
     - **Le mail s'archive tout seul quand tout y est réglé**
       (`archivage-mail.ts`, `mailRegle`) : au geste qui juge le dernier point du
       mail dans ETM (valider, corriger à la réception, « pas à réceptionner »,
@@ -667,6 +669,9 @@ le mail. Le widget « Suivi des achats » du tableau de bord montre les achats e
   `achats/presence-mail.ts`) : « C'est bon, j'ai géré ce mail », ce qu'il y a pris, qui l'a
   validé. Grand, voilé et rouge = à traiter ; petit et calme = pour information. La bulle
   calme se replie seule en une petite pastille ronde.
+- **Le libellé « Tricobot/Achat »** est posé par l'agent quand l'achat est enregistré dans
+  ETM (« Oui » de la personne, ou seul), retiré si l'information est reprise ; jamais sur
+  un « Non » ni un mail laissé. En production seulement (Vincent 2026-12-21).
 - **L'archivage** retire le mail de la boîte de réception (`archiverMessage`,
   `gmail-reader.ts`), **en production seulement** : une API de dev ne déplace jamais un
   vrai mail. Un mail qu'il n'a pas pu archiver reste en boîte, et il le dit.

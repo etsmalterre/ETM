@@ -42,8 +42,9 @@
 
 import type { BilanObservation } from '../flux-ennoblisseur/observation.js'
 import { chatJson } from '../../mistral.js'
-import { archiverMessage, desarchiverMessage, lireFil } from '../../gmail-reader.js'
+import { ajouterLibelle, archiverMessage, assurerLibelle, desarchiverMessage, lireFil, retirerLibelle } from '../../gmail-reader.js'
 import type { PointMesure, StatutPoint } from '../competences.js'
+import { LIBELLE_ACHAT } from '../libelles-tricobot.js'
 import { enregistrerRetour } from '../retours.js'
 import {
   ajouterRun, etatCompetence, lireEtat, modePlafonne, modifierRun, noteBinaire, nouvelIdRun, tirerCompetence, versionActive,
@@ -201,6 +202,19 @@ async function desarchiver(boite: string, messageId: string): Promise<void> {
   }
 }
 
+/** « Tricobot/Achat » on a mail whose purchase is written in ETM, and on no other (Vincent
+ *  2026-12-21: a label = an agent really handled the mail); taken off when a person takes the
+ *  information back. Production only, best effort: a label never blocks the answer. */
+async function etiqueter(boite: string, messageId: string, pose: boolean): Promise<void> {
+  if (!enProduction()) return
+  try {
+    const id = await assurerLibelle(boite, LIBELLE_ACHAT)
+    await (pose ? ajouterLibelle : retirerLibelle)(boite, messageId, id)
+  } catch (err) {
+    console.error(`[agents] ${ACHATS_SLUG}: label of ${messageId} failed:`, err instanceof Error ? err.message : err)
+  }
+}
+
 // ── Reading one mail ─────────────────────────────────────
 
 export interface ContexteAchat {
@@ -249,6 +263,7 @@ export async function lireMailAchat(messageId: string, threadId: string, ctx: Co
     if (seul) {
       try {
         const a = await ecrire(idpoint)
+        await etiqueter(boite, m.id, true)
         await noterSeul(idpoint, await archiver(boite, m.id))
         res.idachat = a.id
         res.point = { ...res.point, statut: 'autonome', autonome: true }
@@ -363,6 +378,7 @@ export async function repondre(idpoint: number, rep: ReponseAchat, par: Auteur):
         if (err instanceof EcritureImpossible) throw new ReponseRefusee(err.message, 422)
         throw err
       }
+      await etiqueter(p.boite, p.messageId, true)
       const archive = await archiver(p.boite, p.messageId)
       await noterReponse(idpoint, { statut: p.decision === 'saisie' ? 'validee' : 'resolue', archive, ...(doute ?? {}), par })
       if (p.decision === 'saisie') await retour(true, '')
@@ -400,6 +416,7 @@ export async function repondre(idpoint: number, rep: ReponseAchat, par: Auteur):
       const pourquoi = rep.pourquoi.trim()
       if (!pourquoi) throw new ReponseRefusee('Dis-moi ce qui n’allait pas, c’est ce qui me fera progresser.', 400)
       await retirer(idpoint)
+      await etiqueter(p.boite, p.messageId, false)
       if (p.archive) await desarchiver(p.boite, p.messageId)
       await noterReponse(idpoint, { statut: 'corrigee', commentaire: pourquoi, archive: false, par })
       await retour(false, pourquoi)

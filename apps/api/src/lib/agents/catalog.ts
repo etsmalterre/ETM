@@ -208,7 +208,7 @@ function lecteursTexte(t: BoiteTriage): string {
 /** One Triage per mailbox (constantes.ts `TRIAGES`): the same agent, its texts
  *  saying what this mailbox's does. contact@ is the head (`tete`): it feeds the
  *  dyers' agents and Transport, who wait for it. Another mailbox hands to the
- *  agents of its own `cibles` (isabelle@: Achats › Divers), or only labels. */
+ *  agents of its own `cibles` (isabelle@: Achats › Divers), or only sorts. */
 function agentTriage(t: BoiteTriage): AgentDef {
   const tete = t.slug === TRIAGE_SLUG
   /** « Achat → Achats › Divers »: what this mailbox hands, and to whom. */
@@ -220,24 +220,24 @@ function agentTriage(t: BoiteTriage): AgentDef {
     nom: t.boite,
     groupe: DOSSIER_TRIAGE,
     description: tete
-      ? `L’agent de tête de la boîte ${t.boite} : chaque mail reçu prend une ou plusieurs catégories (BL ennoblisseur, facture sous-traitant, commande client, qualité, transport…), un libellé Gmail sous « Tricobot/ », et part vers l’agent qui le traite — les BL, les échanges et les factures des ennoblisseurs vers Flux Ennoblisseur (les factures à son agent Factures). Son tri est tenu pour juste tant que personne ne le corrige.`
-      : `Trie les mails reçus dans la boîte ${t.boite} : chaque mail prend une ou plusieurs catégories (les mêmes que le Triage de ${TRIAGES[0].boite}) et un libellé Gmail sous « Tricobot/ ». ${transmet(t) ? `Il transmet à leur agent les mails de ${transmis.length > 1 ? 'ces catégories' : 'cette catégorie'} : ${transmis.join(', ')}. Rien d’autre ne part vers un agent : un BL ou une facture reçus ici sont seulement libellés.` : 'Il ne transmet rien aux autres agents.'} Son tri est tenu pour juste tant que personne ne le corrige.${lecteursTexte(t)}`,
+      ? `L’agent de tête de la boîte ${t.boite} : chaque mail reçu prend une ou plusieurs catégories (BL ennoblisseur, facture sous-traitant, commande client, qualité, transport…) et part vers l’agent qui le traite — les BL, les échanges et les factures des ennoblisseurs vers Flux Ennoblisseur (les factures à son agent Factures). Son tri est tenu pour juste tant que personne ne le corrige.`
+      : `Trie les mails reçus dans la boîte ${t.boite} : chaque mail prend une ou plusieurs catégories (les mêmes que le Triage de ${TRIAGES[0].boite}). ${transmet(t) ? `Il transmet à leur agent les mails de ${transmis.length > 1 ? 'ces catégories' : 'cette catégorie'} : ${transmis.join(', ')}. Rien d’autre ne part vers un agent : un BL ou une facture reçus ici sont seulement triés.` : 'Il ne transmet rien aux autres agents.'} Son tri est tenu pour juste tant que personne ne le corrige.${lecteursTexte(t)}`,
     declenchement: { type: 'releve', intervalleMs: 60_000 },
     declencheur: `Relève chaque minute la boîte ${t.boite} : tous les mails reçus (jamais ceux qu’elle envoie), depuis sa mise en route et au plus les 7 derniers jours, du plus ancien au plus récent. L’expéditeur est reconnu dans les contacts d’ETM (clients, sous-traitants, fournisseurs, transporteurs, prospects) ; le modèle lit l’objet, le corps, les noms des pièces jointes et les deux messages précédents du fil.`,
     ecritures: tete ? [
-      `Un libellé Gmail par catégorie sur le mail, masqué dans Gmail sauf là où un agent agit (la recherche le trouve) : « Tricobot/Transport », « Tricobot/Qualité »… ; pour un BL ou une facture d’ennoblisseur, un niveau de plus avec l’ennoblisseur (« Tricobot/BL ennoblisseur/MATEL » — reconnu dans le PDF par l’agent qui le lit, sinon par l’expéditeur, « Inconnu » à défaut). Mode actif seulement.`,
+      `Les catégories du mail (et l’ennoblisseur, le client ou le transporteur reconnu), gardées dans l’exécution. Rien dans Gmail : seul un agent qui a réellement traité un mail y pose un libellé « Tricobot/… ».`,
       `Le mail transmis à l’agent de sa catégorie (${transmis.join(', ')}), quand cet agent est en service. Cet agent lit et enregistre selon son propre mode. Tant que le Triage est en service, ces agents ne relèvent plus la boîte eux-mêmes ; ils la relèvent de nouveau s’il est à l’arrêt, en essai ou en panne (aucun relevé réussi depuis 15 min, ou ses 3 derniers tris en échec). Sauf ${FACTURES_TRANSPORT_NOM} (Expe), qui ne relève jamais de boîte : sans le Triage, les factures des transporteurs restent dans contact@. Il ne reçoit que les mails d’un transporteur d’Expe.`,
     ] : [
-      `Un libellé Gmail par catégorie sur le mail, masqué dans Gmail sauf là où un agent agit (la recherche le trouve) : « Tricobot/Transport », « Tricobot/Qualité »… ; pour un BL ou une facture d’ennoblisseur, un niveau de plus avec l’ennoblisseur reconnu par l’expéditeur (« Inconnu » à défaut). Mode actif seulement.`,
+      `Les catégories du mail (et l’ennoblisseur, le client ou le transporteur reconnu), gardées dans l’exécution. Rien dans Gmail : seul un agent qui a réellement traité un mail y pose un libellé « Tricobot/… ».`,
       transmet(t)
         ? `Le mail transmis à l’agent de sa catégorie (${transmis.join(', ')}), aussitôt trié, quand cet agent est en service : il le lit selon son propre mode${boiteSuivie(t.boite) ? ' (la catégorie Achat existe à partir de la v4 du prompt)' : ''}. Les autres catégories ne partent vers aucun agent (BL, factures, transport : ces agents lisent ${TRIAGES[0].boite}). Le Triage n’archive aucun mail.`
         : `Rien d’autre : aucun mail n’est transmis aux agents (BL, factures, transport), aucun n’est archivé.`,
     ],
     abstention: !transmet(t)
-      ? `En essai, il trie et garde l’exécution, sans libellé. Un mail dont le tri échoue (Gmail ou Mistral indisponible) est retenté aux relevés suivants, 3 fois au plus. Corriger les catégories d’un mail déplace ses libellés, rien d’autre.`
+      ? `En essai, il trie et garde l’exécution. Un mail dont le tri échoue (Gmail ou Mistral indisponible) est retenté aux relevés suivants, 3 fois au plus. Corriger les catégories d’un mail ne change que son tri.`
       : !tete
-      ? `En essai, il trie et garde l’exécution, sans libellé ni transmission. Un mail dont le tri échoue (Gmail ou Mistral indisponible) est retenté aux relevés suivants, 3 fois au plus ; une transmission en erreur aussi, pendant 3 jours. Corriger les catégories d’un mail déplace ses libellés et transmet le mail à l’agent d’une nouvelle catégorie parmi celles qu’il transmet (${transmis.join(', ')}), sauf un mail de plus de 7 jours. Ce que l’agent a déjà fait pour une catégorie retirée n’est pas défait.`
-      : 'En essai, il trie et garde l’exécution, sans libellé ni transmission. Un mail dont le tri échoue (Gmail ou Mistral indisponible) est retenté aux relevés suivants, 3 fois au plus ; une transmission en erreur aussi, pendant 3 jours. Corriger les catégories d’un mail (Exécutions) déplace ses libellés et transmet le mail à l’agent d’une nouvelle catégorie (un mail de plus de 7 jours n’est plus transmis : seuls ses catégories et ses libellés changent) — ce qu’un agent a déjà fait pour une catégorie retirée n’est pas défait.',
+      ? `En essai, il trie et garde l’exécution, sans transmission. Un mail dont le tri échoue (Gmail ou Mistral indisponible) est retenté aux relevés suivants, 3 fois au plus ; une transmission en erreur aussi, pendant 3 jours. Corriger les catégories d’un mail le transmet à l’agent d’une nouvelle catégorie parmi celles qu’il transmet (${transmis.join(', ')}), sauf un mail de plus de 7 jours. Ce que l’agent a déjà fait pour une catégorie retirée n’est pas défait.`
+      : 'En essai, il trie et garde l’exécution, sans transmission. Un mail dont le tri échoue (Gmail ou Mistral indisponible) est retenté aux relevés suivants, 3 fois au plus ; une transmission en erreur aussi, pendant 3 jours. Corriger les catégories d’un mail (Exécutions) le transmet à l’agent d’une nouvelle catégorie (un mail de plus de 7 jours n’est plus transmis : seules ses catégories changent) — ce qu’un agent a déjà fait pour une catégorie retirée n’est pas défait.',
     evaluation: {
       reussite: 'Juste par défaut : personne n’a corrigé ses catégories.',
       echec: 'Corrigé : une personne a changé les catégories du mail dans Exécutions, en disant pourquoi.',
@@ -258,8 +258,8 @@ function agentTriage(t: BoiteTriage): AgentDef {
     confianceParDefaut: true,
     modes: {
       off: 'Ne lit pas la boîte mail.',
-      essai: 'Trie les mails, sans libellé ni transmission.',
-      actif: tete ? 'Trie, pose les libellés Gmail et transmet aux agents.' : transmet(t) ? `Trie, pose les libellés Gmail et transmet à ${versAgents}.` : 'Trie et pose les libellés Gmail, sans rien transmettre.',
+      essai: 'Trie les mails, sans rien transmettre.',
+      actif: tete ? 'Trie et transmet aux agents.' : transmet(t) ? `Trie et transmet à ${versAgents}.` : 'Trie, sans rien transmettre.',
     },
     // contact@ keeps its history; another mailbox starts from contact@'s v3.
     versionInitiale: tete ? TRIAGE_VERSION_INITIALE : versionInitialeBoite(t.boite),
@@ -540,7 +540,7 @@ export const AGENTS: readonly AgentDef[] = [
       `Le Triage de la boîte suivie (${ACHATS_TRIAGES.map((t) => t.boite).join(', ')}) lui transmet chaque mail qu’il classe « Achat », aussitôt trié (le Triage relève la boîte chaque minute) : il le lit dans la foulée. Il ne relève aucune boîte lui-même et ne lit jamais la boîte entière. Le Triage de cette boîte doit être en service, avec un prompt qui décrit la catégorie Achat (sa v4). Un mail classé « Achat » pendant que l’agent est à l’arrêt ne lui est pas transmis. Le modèle lit l’objet et le texte du mail ; le code vérifie que la phrase et les numéros cités sont bien dans le mail, que les dates tiennent, et retrouve l’achat par le numéro de commande.`,
     ecritures: [
       'L’achat dans ETM (marchand, numéro de commande, ce qui a été acheté, montant) et son avancement, recalculé à chaque mail : commandé, expédié, en cours de livraison, livré, annulé, avec la livraison prévue, le transporteur et le numéro de suivi. Supervisé : seulement après le « Oui » ; autonome : seul.',
-      'Le mail archivé dans Gmail (il quitte la boîte de réception, garde son libellé « Tricobot/Achat »), une fois l’information prise. Jamais en observation, jamais après un « Non ».',
+      'Le mail archivé dans Gmail (il quitte la boîte de réception, avec le libellé « Tricobot/Achat »), une fois l’information prise. Jamais en observation, jamais après un « Non ».',
       'La réponse de la personne sur chaque mail : Oui, ou Non avec son pourquoi, lu ici dans Retours.',
     ],
     abstention:

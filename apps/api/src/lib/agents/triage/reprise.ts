@@ -3,7 +3,7 @@
 // months: « fais-le »). Live, a Triage reads from `startedAt` only (agent.ts
 // `sonderBoite`); the reprise reads the N days before it, up to that instant.
 //
-// Each mail is sorted as in « actif »: its Gmail labels are set, a real run is
+// Each mail is sorted as in « actif »: a real run is
 // stored, correctable like any other. Three differences:
 //   - the run's source is « reprise »: it stays OUT of the score (store.ts
 //     `horsScore`) — nobody looked at those mails, so silence proves nothing;
@@ -65,7 +65,7 @@ export class RepriseRefusee extends Error {}
 
 /** The period a reprise reads: `jours` back from now, up to the agent's start
  *  (+ overlap). Throws RepriseRefusee when the agent is not « actif » (its
- *  start would not exist, and an « essai » sets no label) or `jours` is out of
+ *  start would not exist) or `jours` is out of
  *  range. Pure (tests). */
 export function periodeReprise(state: Pick<AgentState, 'mode' | 'startedAt'>, jours: number, maintenant: number = Date.now()): { du: number; au: number } {
   if (state.mode !== 'actif' || !state.startedAt) throw new RepriseRefusee('La reprise se lance sur un Triage en service (actif).')

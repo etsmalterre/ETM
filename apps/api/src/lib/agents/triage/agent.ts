@@ -1,15 +1,19 @@
 // Agent « Triage » — the top agent of contact@etsmalterre.com (decision
 // Vincent 2026-10-05, inspired by MFProd's email-classifier). Every mail the
 // mailbox receives is given one or more categories (categories.ts) by
-// Mistral, labelled in Gmail under Tricobot/, and handed to the agent behind its
+// Mistral, and handed to the agent behind its
 // category (transmission.ts: BL Ennoblisseur, Factures Ennoblisseur, Transport;
 // Achats › Divers from isabelle@).
 //
 // Pipeline per mail: the whole thread (lireFil — the two messages before give
 // context) → the sender's company from ETM's contacts (annuaire.ts) → one
 // chatJson call with the categories as a strict enum (prompt.ts) → in
-// « actif »: hand-off, then the Gmail labels (the sub-category of a BL or an
-// invoice is the dyer the agent behind recognised).
+// « actif »: hand-off (the sub-category of a BL or an invoice is the dyer the
+// agent behind recognised).
+//
+// ⚠️ The Triage writes NOTHING in Gmail (Vincent 2026-12-21): a mail carries a
+// « Tricobot/… » label only when an agent really handled it, set by that agent
+// (libelles-tricobot.ts). The sorting is read in the console.
 //
 // ⚠️ Scored « correct by default »: nobody confirms a triage. A person
 // corrects the categories in Agents IA › Exécutions (correction.ts — the
@@ -23,25 +27,17 @@
 // never pushes a mail out of reach (MFProd looked at the latest 50). A mail
 // whose triage fails is retried on the next polls, 3 times at most.
 //
-// Mode « essai » classifies and stores the run, and writes nothing: no
-// label, no hand-off.
+// Mode « essai » classifies and stores the run, and hands nothing over.
 //
 // ONE Triage per mailbox (Vincent 2026-12-11, constantes.ts `TRIAGES`): every
 // function takes the `BoiteTriage` it works for (contact@'s by default). A
 // mailbox hands a mail only to the agents of its own `cibles` (isabelle@: the
 // purchases to « Achats › Divers », 2026-12-14; a BL landing there is only
-// labelled), and only contact@'s Triage tells the dyers' agents it read the
+// sorted), and only contact@'s Triage tells the dyers' agents it read the
 // mailbox (relais.ts).
 
 import { chatJson } from '../../mistral.js'
-import {
-  ajouterLibelle,
-  assurerLibelle,
-  lireFil,
-  listerTousMessages,
-  retirerLibelle,
-  type MessageComplet,
-} from '../../gmail-reader.js'
+import { lireFil, listerTousMessages, type MessageComplet } from '../../gmail-reader.js'
 import {
   ajouterRun,
   lireRuns,
@@ -57,14 +53,12 @@ import {
 } from '../store.js'
 import { noteCourteDe } from '../notes-courtes.js'
 import { TRIAGE_BOITE, TRIAGE_CONTACT, TRIAGE_SLUG, transmet, transmetA, triageDe, type BoiteTriage } from './constantes.js'
-import { categorie, libelleActuel, libelleGmail, normaliserCategories, type Categorie } from './categories.js'
+import { categorie, normaliserCategories, type Categorie } from './categories.js'
 import { adresseDe, annuaire, identifier, type Organisation } from './annuaire.js'
 import { entreeTriage, remplacer, TRIAGE_PROMPT_V1, TRIAGE_PROMPT_V3, TRIAGE_PROMPT_V4, TRIAGE_SCHEMA, type ReponseTriage } from './prompt.js'
 import { DESTINATAIRES, sousCategorie, transmettre, type Destinataire, type Transmission } from './transmission.js'
 import { noterReleveTriage } from './relais.js'
 import { BL_ENNOBLISSEUR_SLUG } from '../bl-ennoblisseur.js'
-import { ACHATS_SLUG } from '../achats/constantes.js'
-import { libelleVisible } from '../libelles-tricobot.js'
 import { archiverMailRegle } from '../flux-ennoblisseur/archivage-mail.js'
 
 export { TRIAGE_SLUG, TRIAGE_BOITE, TRIAGE_CONTACT }
@@ -139,9 +133,9 @@ export interface ResultatTriage {
   categories: string[]
   sousCategories: Record<string, string | null>
   transmissions: Transmission[]
-  /** Gmail label names applied (actif only). */
-  libelles: string[]
-  erreurLibelles: string | null
+  /** Runs until 2026-12-21 only: the Gmail labels the Triage set then (history, read by nothing). */
+  libelles?: string[]
+  erreurLibelles?: string | null
   corrections: CorrectionTriage[]
 }
 
@@ -157,28 +151,7 @@ export function resumeTriage(res: Pick<ResultatTriage, 'categories' | 'sousCateg
   return `${cats.join(' + ')} — ${sujet || '(sans objet)'}`
 }
 
-// ── Gmail labels ─────────────────────────────────────────
-
-/** Set the mail's Tricobot/ labels to `voulus`: add the missing ones, remove
- *  those of the previous triage that no longer stand. `avant` may come from a
- *  run stored before the rename (« ETM/… »): read as today's name, never
- *  looked up as is (that would create an empty « ETM/X »). Best effort:
- *  returns the labels now on the mail and the error, if any. */
-async function poserLibelles(t: BoiteTriage, messageId: string, voulus: readonly string[], avantStocke: readonly string[]): Promise<{ libelles: string[]; erreur: string | null }> {
-  const avant = [...new Set(avantStocke.map(libelleActuel))]
-  const visible = (nom: string) => libelleVisible(nom, t.cibles.includes(ACHATS_SLUG))
-  try {
-    for (const nom of avant.filter((x) => !voulus.includes(x))) await retirerLibelle(t.boite, messageId, await assurerLibelle(t.boite, nom, visible))
-    for (const nom of voulus.filter((x) => !avant.includes(x))) await ajouterLibelle(t.boite, messageId, await assurerLibelle(t.boite, nom, visible))
-    return { libelles: [...voulus], erreur: null }
-  } catch (err) {
-    const erreur = err instanceof Error ? err.message : String(err)
-    console.error(`[agents] ${t.slug}: labels failed for ${messageId}:`, erreur)
-    return { libelles: [...avant], erreur }
-  }
-}
-
-/** Labels, sub-categories and hand-offs of a set of categories on one mail.
+/** Sub-categories and hand-offs of a set of categories on one mail.
  *  Hands over only the categories not handed yet (`deja`), and only to the
  *  agents this mailbox hands to (`cibles`; elsewhere the sub-category comes
  *  from the sender). `triageRun`: the run that sorted the mail. */
@@ -215,8 +188,8 @@ export interface ContexteTriage {
   lancePar: Auteur | null
   /** Replay: the run is returned, never stored, nothing written (mode must be essai). */
   simulation?: boolean
-  /** Reprise: the labels are set as in « actif », the run is returned and the
-   *  caller stores it (by batch, ajouterRuns). */
+  /** Reprise: sorted as in « actif », the run is returned and the caller
+   *  stores it (by batch, ajouterRuns). */
   differe?: boolean
   destinataires?: Record<string, Destinataire>
   /** The mailbox triaged; contact@'s by default. */
@@ -254,8 +227,6 @@ export async function trierMessage(messageId: string, threadId: string, ctx: Con
     categories,
     sousCategories: {},
     transmissions: [],
-    libelles: [],
-    erreurLibelles: null,
     corrections: [],
   }
   const id = nouvelIdRun()
@@ -264,9 +235,6 @@ export async function trierMessage(messageId: string, threadId: string, ctx: Con
     const a = await appliquer(t, categories, m.id, org, [], ctx.lancePar, m, destinataires, id)
     res.transmissions = a.transmissions
     res.sousCategories = a.sousCategories
-    const l = await poserLibelles(t, m.id, categories.map((c) => libelleGmail(categorie(c)!, a.sousCategories[c])), [])
-    res.libelles = l.libelles
-    res.erreurLibelles = l.erreur
   } else {
     // essai: the sub-category from the sender only (no agent read the PDF).
     for (const c of categories) res.sousCategories[c] = await sousCategorie(categorie(c)!, org, [], destinataires)
@@ -359,13 +327,10 @@ async function relancer(t: BoiteTriage, par: Auteur | null, destinataires: Recor
     }
     const sousCategories: Record<string, string | null> = {}
     for (const cle of res.categories) sousCategories[cle] = await sousCategorie(categorie(cle)!, res.expediteur.organisation, nouvelles, destinataires)
-    const l = await poserLibelles(t, r.message!.id, res.categories.map((c) => libelleGmail(categorie(c)!, sousCategories[c])), res.libelles)
     await modifierRun(t.slug, r.id, (x) => {
       const y = resultatTriage(x)
       y.transmissions = nouvelles
       y.sousCategories = sousCategories
-      y.libelles = l.libelles
-      y.erreurLibelles = l.erreur
       x.resume = resumeTriage(y, x.message?.sujet ?? '')
     })
   }
@@ -403,8 +368,7 @@ const RAISON_TROP_ANCIEN = `mail de plus de ${CORRECTION_TRANSMET_JOURS} jours :
 const memes = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x) => b.includes(x))
 
 /** A person changes a run's categories (Agents IA › Exécutions, the Gmail
- *  extension, the console's mail list). The new categories stand, the Gmail
- *  labels follow, and a new category's agent gets the mail (an « actif » run
+ *  extension, the console's mail list). The new categories stand, and a new category's agent gets the mail (an « actif » run
  *  on a recent mail only, `correctionTransmet`: on an older mail everything
  *  else happens the same, and the hand-over that did not happen is kept on the
  *  run as « non transmis » with its reason). The score: échec with why — back to
@@ -416,8 +380,8 @@ const memes = (a: readonly string[], b: readonly string[]) => a.length === b.len
  *  the author of the run's LATEST correction amends it in place instead of
  *  stacking a second one. The entry keeps its `avant` (what stood before that
  *  correction) and takes the new categories, why, author and date. The same
- *  categories are allowed then (the why alone changes: no label nor hand-over
- *  work); new ones move the labels and the hand-overs from what stands now,
+ *  categories are allowed then (the why alone changes: no hand-over work);
+ *  new ones move the hand-overs from what stands now,
  *  exactly as a correction does. Back to the model's categories = no score,
  *  the entry stays (as a plain return keeps its own). */
 export async function corrigerTriage(
@@ -450,10 +414,8 @@ export async function corrigerTriage(
 
   let transmissions: Transmission[] = []
   let sousCategories: Record<string, string | null> = res.sousCategories
-  let libelles = res.libelles
-  let erreurLibelles = res.erreurLibelles
   if (inchangees) {
-    // A why-only amendment: labels and hand-overs stand as they are.
+    // A why-only amendment: the hand-overs stand as they are.
   } else if (correctionTransmet(avant, maintenant)) {
     const a = await appliquer(t, apres, messageId, org, res.transmissions, par, undefined, destinataires, runId)
     transmissions = a.transmissions
@@ -474,11 +436,6 @@ export async function corrigerTriage(
     sousCategories = {}
     for (const c of apres) sousCategories[c] = await sousCategorie(categorie(c)!, org, res.transmissions, destinataires)
   }
-  if (avant.mode === 'actif' && !inchangees) {
-    const l = await poserLibelles(t, messageId, apres.map((c) => libelleGmail(categorie(c)!, sousCategories[c])), res.libelles)
-    libelles = l.libelles
-    erreurLibelles = l.erreur
-  }
   const dejaTraites = inchangees ? [] : res.transmissions.filter((x) => x.statut === 'transmis' && !apres.includes(x.categorie))
   const le = new Date().toISOString()
   const run = await modifierRun(t.slug, runId, (x) => {
@@ -490,8 +447,6 @@ export async function corrigerTriage(
     y.categories = apres
     y.sousCategories = sousCategories
     y.transmissions = [...y.transmissions, ...transmissions]
-    y.libelles = libelles
-    y.erreurLibelles = erreurLibelles
     x.resume = resumeTriage(y, x.message?.sujet ?? '')
     // The score lives on the run (lib/agents/retours.ts shape): binary, the
     // why is what the next prompt version is written from.

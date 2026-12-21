@@ -29,9 +29,8 @@ export interface BoiteTriage {
    *  their attachments from contact@ and wait for THIS Triage (relais.ts).
    *  isabelle@: « Achats › Divers » only (Vincent 2026-12-14: « c'est lui qui
    *  pourrait envoyer directement les emails de cette catégorie à l'agent ») —
-   *  a BL or an invoice that lands there is labelled, never handed to an agent
-   *  of contact@. Empty: « actif » = the Gmail labels only (Vincent 2026-12-11:
-   *  a mistake costs a wrong label, nothing more). */
+   *  a BL or an invoice that lands there is sorted, never handed to an agent
+   *  of contact@. Empty: « actif » = the sorting only. */
   cibles: readonly string[]
   /** The accounts (by their `utilisateur.email`) who may open a mail's content
    *  (thread, attachments, the extract and the model's reason) and correct its
@@ -42,7 +41,7 @@ export interface BoiteTriage {
 
 export const TRIAGES: readonly BoiteTriage[] = [
   { slug: TRIAGE_SLUG, boite: TRIAGE_BOITE, cibles: ['bl-ennoblisseur', 'factures-ennoblisseur', 'factures-transport'], lecteurs: null },
-  // Isabelle's own mailbox (Vincent 2026-12-11): « actif » from day one. Labels, and since
+  // Isabelle's own mailbox (Vincent 2026-12-11): « actif » from day one. Since
   // 2026-12-14 its purchase mails handed to « Achats › Divers » (slug `suivi-achats`).
   { slug: TRIAGE_ISABELLE_SLUG, boite: TRIAGE_ISABELLE_BOITE, cibles: ['suivi-achats'], lecteurs: [TRIAGE_ISABELLE_BOITE, LECTEUR_DIRECTION] },
 ]

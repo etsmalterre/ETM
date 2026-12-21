@@ -91,7 +91,7 @@ function runFactice(reel: AgentRun, m: MessageComplet, triees: string[], r: () =
       a: m.a, cc: m.cc, piecesJointes: m.piecesJointes.map((p) => p.nom), extrait: m.texte.slice(0, 200),
       raison: 'Run factice (seed dev).', categoriesAgent: categories, categories,
       sousCategories: Object.fromEntries(categories.map((c) => [c, null])),
-      transmissions: [], libelles: [], erreurLibelles: null, corrections: [],
+      transmissions: [], corrections: [],
     },
     resume: `${categories.join(', ')} : ${m.sujet}`, coutUsd: 0, dureeMs: 0,
   }

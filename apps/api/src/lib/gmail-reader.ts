@@ -216,24 +216,20 @@ export async function lirePieceJointe(mailbox: string, messageId: string, attach
 
 const libelles = new Map<string, string>()
 
-/** Gmail's two settings of a label: in the left column, and on the mails of a list. */
-const visibilite = (visible: boolean) => ({ labelListVisibility: visible ? 'labelShow' : 'labelHide', messageListVisibility: visible ? 'show' : 'hide' })
-
 /** Id of a user label, created on first use. A nested name (« Tricobot/Transport »)
- *  creates its parents first, so Gmail shows it under them. `visible`: whether a label
- *  created here shows in Gmail (an existing one keeps its setting). */
-export async function assurerLibelle(mailbox: string, nom: string, visible: (nom: string) => boolean = () => true): Promise<string> {
+ *  creates its parents first, so Gmail shows it under them. */
+export async function assurerLibelle(mailbox: string, nom: string): Promise<string> {
   const k = `${mailbox}|${nom}`
   const cached = libelles.get(k)
   if (cached) return cached
-  if (nom.includes('/')) await assurerLibelle(mailbox, nom.slice(0, nom.lastIndexOf('/')), visible)
+  if (nom.includes('/')) await assurerLibelle(mailbox, nom.slice(0, nom.lastIndexOf('/')))
   const g = client(mailbox)
   const list = await g.users.labels.list({ userId: 'me' })
   let id = list.data.labels?.find((l) => l.name === nom)?.id ?? null
   if (!id) {
     const created = await g.users.labels.create({
       userId: 'me',
-      requestBody: { name: nom, ...visibilite(visible(nom)) },
+      requestBody: { name: nom, labelListVisibility: 'labelShow', messageListVisibility: 'show' },
     })
     id = created.data.id ?? null
   }
@@ -264,21 +260,12 @@ export async function desarchiverMessage(mailbox: string, messageId: string): Pr
   await ajouterLibelle(mailbox, messageId, 'INBOX')
 }
 
-// ── Label administration (scripts/renommer-libelles-tricobot.ts) ──
+// ── Label administration (scripts/renommer-libelles-tricobot.ts, retirer-libelles-tri.ts) ──
 
 /** The mailbox's user labels (system ones left out). */
-export async function listerLibellesUtilisateur(mailbox: string): Promise<Array<{ id: string; nom: string; visible: boolean }>> {
+export async function listerLibellesUtilisateur(mailbox: string): Promise<Array<{ id: string; nom: string }>> {
   const r = await client(mailbox).users.labels.list({ userId: 'me' })
-  return (r.data.labels ?? []).filter((l) => l.type === 'user' && l.id && l.name).map((l) => ({
-    id: l.id!, nom: l.name!,
-    // Gmail leaves the settings out when they are the default (shown).
-    visible: l.labelListVisibility !== 'labelHide' && l.messageListVisibility !== 'hide',
-  }))
-}
-
-/** Shows or hides a label; the mails keep it and a search still finds them. */
-export async function reglerVisibiliteLibelle(mailbox: string, id: string, visible: boolean): Promise<void> {
-  await client(mailbox).users.labels.patch({ userId: 'me', id, requestBody: visibilite(visible) })
+  return (r.data.labels ?? []).filter((l) => l.type === 'user' && l.id && l.name).map((l) => ({ id: l.id!, nom: l.name! }))
 }
 
 /** Renames a label in place: same id, every mail keeps it. */
@@ -287,22 +274,35 @@ export async function renommerLibelle(mailbox: string, id: string, nom: string):
   for (const [k, v] of libelles) if (v === id) libelles.delete(k)
 }
 
-/** Moves every message (spam and trash included) from one label to another;
- *  returns how many. Batches of 1000, batchModify's limit. */
-export async function deplacerMessagesLibelle(mailbox: string, deId: string, versId: string): Promise<number> {
+/** Every message that carries a label, spam and trash included. */
+export async function messagesDuLibelle(mailbox: string, labelId: string): Promise<string[]> {
   const g = client(mailbox)
   const ids: string[] = []
   let pageToken: string | undefined
   do {
-    const r = await g.users.messages.list({ userId: 'me', labelIds: [deId], includeSpamTrash: true, maxResults: 500, pageToken })
+    const r = await g.users.messages.list({ userId: 'me', labelIds: [labelId], includeSpamTrash: true, maxResults: 500, pageToken })
     for (const m of r.data.messages ?? []) if (m.id) ids.push(m.id)
     pageToken = r.data.nextPageToken ?? undefined
   } while (pageToken)
+  return ids
+}
+
+/** Takes a label off some messages, `versId` put on them instead when given.
+ *  Batches of 1000, batchModify's limit. */
+export async function retirerLibelleDe(mailbox: string, ids: readonly string[], labelId: string, versId?: string): Promise<void> {
   for (let i = 0; i < ids.length; i += 1000) {
-    await g.users.messages.batchModify({ userId: 'me', requestBody: { ids: ids.slice(i, i + 1000), addLabelIds: [versId], removeLabelIds: [deId] } })
+    await client(mailbox).users.messages.batchModify({ userId: 'me', requestBody: { ids: ids.slice(i, i + 1000), ...(versId ? { addLabelIds: [versId] } : {}), removeLabelIds: [labelId] } })
   }
+}
+
+/** Moves every message from one label to another; returns how many. */
+export async function deplacerMessagesLibelle(mailbox: string, deId: string, versId: string): Promise<number> {
+  const ids = await messagesDuLibelle(mailbox, deId)
+  await retirerLibelleDe(mailbox, ids, deId, versId)
   return ids.length
 }
+
+/** Deletes a label: its messages stay where they are, without it. */
 
 export async function supprimerLibelle(mailbox: string, id: string): Promise<void> {
   await client(mailbox).users.labels.delete({ userId: 'me', id })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { estAncienLibelle, libelleVisible, planifierLibelles } from './libelles-tricobot.js'
+import { estAncienLibelle, estLibelleDeTri, planifierLibelles, planifierRetrait } from './libelles-tricobot.js'
 import { libelleActuel } from './triage/categories.js'
 
 describe('libelleActuel', () => {
@@ -58,16 +58,27 @@ describe('planifierLibelles', () => {
   })
 })
 
-describe('libelleVisible (Gmail shows only the mails an agent acted on)', () => {
-  it('shows the root, the BL agent\'s labels, and « Achat » where purchases are followed', () => {
-    for (const n of ['Tricobot', 'Tricobot/BL traité', 'Tricobot/BL à vérifier']) expect(libelleVisible(n, false)).toBe(true)
-    expect(libelleVisible('Tricobot/Achat', true)).toBe(true)
-    expect(libelleVisible('Tricobot/Achat', false)).toBe(false)
+describe('planifierRetrait (a label = an agent really handled the mail)', () => {
+  const l = (nom: string) => ({ id: `id:${nom}`, nom })
+  const ops = (noms: string[], achats: boolean) => planifierRetrait(noms.map(l), achats).map((x) => [x.op, x.nom])
+
+  it('takes the sorting out, nested labels first, and keeps the agents\' own', () => {
+    expect(ops(['Tricobot', 'Tricobot/BL ennoblisseur', 'Tricobot/BL ennoblisseur/MATEL', 'Tricobot/Administratif', 'Tricobot/BL traité', 'Tricobot/BL à vérifier'], false)).toEqual([
+      ['supprimer', 'Tricobot/BL ennoblisseur/MATEL'],
+      ['supprimer', 'Tricobot/Administratif'],
+      ['garder', 'Tricobot/BL à vérifier'],
+      ['supprimer', 'Tricobot/BL ennoblisseur'],
+      ['garder', 'Tricobot/BL traité'],
+      ['garder', 'Tricobot'],
+    ])
   })
-  it('hides the sorting, sub-categories included', () => {
-    for (const n of ['Tricobot/Indésirable', 'Tricobot/Suivi client', 'Tricobot/BL ennoblisseur', 'Tricobot/BL ennoblisseur/MATEL']) expect(libelleVisible(n, true)).toBe(false)
+  it('« Achat » is filtered where purchases are followed, removed elsewhere', () => {
+    expect(ops(['Tricobot/Achat'], true)).toEqual([['filtrer', 'Tricobot/Achat']])
+    expect(ops(['Tricobot/Achat'], false)).toEqual([['supprimer', 'Tricobot/Achat']])
   })
-  it('never hides a label that is not Tricobot\'s', () => {
-    for (const n of ['ADV', 'Commande TRM', 'Tricobots']) expect(libelleVisible(n, false)).toBe(true)
+  it('never plans a label outside Tricobot, never removes one it does not know', () => {
+    expect(ops(['ADV', 'Transport', 'Tricobots', 'Tricobots/Transport', 'ETM/Transport'], false)).toEqual([])
+    expect(ops(['Tricobot/À moi', 'Tricobot/Transport/DSV'], false).map(([op]) => op)).toEqual(['garder', 'garder'])
+    expect(estLibelleDeTri('Transport')).toBe(false)
   })
 })

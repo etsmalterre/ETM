@@ -8,7 +8,7 @@ Vector de MFProd (`MFPROD/apps/gmail-extension`), dont elle reprend la structure
   agent le mail a été transmis et ce qu'il en a fait. Une pastille de catégorie se clique pour
   corriger (bonnes catégories + pourquoi) : même route qu'Agents IA › Exécutions
   (`PUT /agents-ia/triage/runs/:id/categories`, droit « Corriger le Triage » `corriger_triage` — Isabelle pour l’instant — ou `edit_agents_ia`). En mode actif, la
-  correction remplace les libellés Tricobot/… et transmet le mail au nouvel agent.
+  correction transmet le mail au nouvel agent.
 - **BL ennoblisseur** : pièces lues (poids, Ml, observations), contrôles, lien vers la commande.
   « Marquer vérifié… » et « Tricobot s'est trompé ? » (pilote, `edit_agents_ia`). Le score
   habituel du BL reste donné à la réception des rouleaux.
@@ -40,7 +40,7 @@ La lecture passe par `GET /api/tricobot/conversation` (`apps/api/src/lib/tricobo
   Un clic ouvre le panneau.
 - **La pastille ne paraît que là où Tricobot a traité le mail en tant qu'agent** (Vincent
   2026-12-14) : un BL, une facture, un achat. Un mail seulement trié n'en a pas (sa catégorie est
-  dans le panneau et dans son libellé Gmail), et il n'y a plus de pastille « connexion requise »
+  dans le panneau), et il n'y a plus de pastille « connexion requise »
   ni « ETM injoignable » sur chaque mail : un « ! » sur l'icône de l'extension dit qu'il faut se
   connecter (`badgeSummary` dans `format.ts`, `refreshBadge` dans `background.ts`).
 - **Tricobot par-dessus le mail** (`overlay.ts`, styles dans `static/content.css`) : quand il

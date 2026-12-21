@@ -383,7 +383,7 @@ function renderTriageForm(t: Triage, form: Extract<Form, { kind: 'triage' }>): H
     required: !revert,
     submitLabel: 'Enregistrer',
     before: [h('label', {}, 'Bonnes catégories (une ou plusieurs)'), chips],
-    hint: 'Les libellés Tricobot/… du mail sont remplacés. Une catégorie traitée par un agent (BL, facture) lui transmet le mail.',
+    hint: 'Une catégorie traitée par un agent (BL, facture) lui transmet le mail.',
     // Nothing to save while the categories are the current ones (or none).
     canSubmit: () => form.categories.length > 0 && !sameSet(form.categories, t.categories),
     onSubmit: () => saveTriage(t, form),

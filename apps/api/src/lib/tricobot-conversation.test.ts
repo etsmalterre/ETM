@@ -18,7 +18,7 @@ const triage = (id: string, createdAt: string, categories: string[]) => run('tri
   a: '', cc: '', piecesJointes: ['bl.pdf'], extrait: '', raison: 'Un ennoblisseur envoie un BL.',
   categoriesAgent: ['bl_ennoblisseur'], categories, sousCategories: { bl_ennoblisseur: 'MATEL' },
   transmissions: [{ categorie: 'bl_ennoblisseur', agent: 'bl-ennoblisseur', nom: 'BL Ennoblisseur', le: '', statut: 'transmis', raison: null, runs: [{ id: 'bl-1', statut: 'ecrit', resume: 'ok' }], tentatives: 1 }],
-  libelles: [], erreurLibelles: null, corrections: [],
+  corrections: [],
 }, { createdAt })
 
 const bl = run('bl-ennoblisseur', 'bl-1', {

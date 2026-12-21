@@ -116,6 +116,10 @@ const mail = (id: string, extra: Partial<MessageComplet> = {}): MessageComplet =
   piecesJointes: [{ nom: 'BL 109235.pdf', mimeType: 'application/pdf', attachmentId: 'a1', taille: 1000 }], ...extra,
 })
 
+// Vincent 2026-12-21: the Triage writes nothing in Gmail, whatever it sorts, hands over or
+// corrects. A label is set by the agent that really handled the mail.
+afterEach(() => { expect(labels).toEqual([]) })
+
 beforeEach(() => {
   runs.clear(); etats.clear(); labels.length = 0; boites.clear(); recusBl.length = 0; recusFactures.length = 0; recusTransport.length = 0; recusAchats.length = 0; achatEchoue = false
   fil = [mail('m1')]
@@ -133,7 +137,7 @@ describe('aTrier (which mails a poll triages)', () => {
 })
 
 describe('trierMessage', () => {
-  it('essai: categories stored, no label, no hand-off; the dyer from the sender', async () => {
+  it('essai: categories stored, no hand-off; the dyer from the sender', async () => {
     etats.set('bl-ennoblisseur', { mode: 'actif', options: {} })
     const r = await trierMessage('m1', 't1', { mode: 'essai', version, source: 'gmail', lancePar: null })
     const res = resultatTriage(r)
@@ -141,18 +145,16 @@ describe('trierMessage', () => {
     expect(res.categories).toEqual(['bl_ennoblisseur'])
     expect(res.sousCategories.bl_ennoblisseur).toBe('MATEL')
     expect(res.expediteur.organisation).toMatchObject({ type: 'sous_traitant', id: 9 })
-    expect(labels).toEqual([])
     expect(recusBl).toEqual([])
     expect(r.resume).toBe('BL ennoblisseur (MATEL) — BL métrages 109235')
   })
 
-  it('actif: handed to BL Ennoblisseur (its own mode), labelled with the dyer it read', async () => {
+  it('actif: handed to BL Ennoblisseur (its own mode), the dyer it read as sub-category', async () => {
     etats.set('bl-ennoblisseur', { mode: 'essai', options: {} })
     const r = await trierMessage('m1', 't1', { mode: 'actif', version, source: 'gmail', lancePar: null })
     const res = resultatTriage(r)
     expect(recusBl).toEqual(['m1'])
     expect(res.transmissions).toMatchObject([{ agent: 'bl-ennoblisseur', statut: 'transmis', runs: [{ id: 'bl-m1', statut: 'simule' }] }])
-    expect(labels).toEqual([{ op: 'add', nom: 'Tricobot/BL ennoblisseur/MATEL' }])
     expect(runs.get('bl-ennoblisseur')![0].source).toBe('triage')
   })
 
@@ -183,7 +185,6 @@ describe('trierMessage', () => {
     const r = await trierMessage('m1', 't1', { mode: 'actif', version, source: 'gmail', lancePar: null })
     expect(recusBl).toEqual(['m1'])
     expect(recusFactures).toEqual(['m1'])
-    expect(labels.map((l) => l.nom)).toEqual(['Tricobot/BL ennoblisseur/MATEL', 'Tricobot/Facture sous-traitant/MATEL'])
     expect(r.resume).toBe('BL ennoblisseur (MATEL) + Facture sous-traitant (MATEL) — BL métrages 109235')
   })
 
@@ -199,7 +200,6 @@ describe('trierMessage', () => {
       expect(recusTransport).toEqual([{ id: 'm1', expediteur: { type: 'transporteur', id: 12, nom: 'MAZET', par: 'adresse' }, lancePar: null }])
       expect(res.transmissions).toMatchObject([{ categorie: 'facture_transport', agent: 'factures-transport', nom: 'Transport', statut: 'transmis', runs: [{ id: 'tr-m1' }] }])
       expect(res.sousCategories.facture_transport).toBe('MAZET')
-      expect(labels).toEqual([{ op: 'add', nom: 'Tricobot/Facture transport' }])
     })
 
     it('from anyone else: not handed over, « transporteur inconnu »', async () => {
@@ -248,15 +248,12 @@ describe('corrigerTriage', () => {
   })
   afterEach(() => { vi.useRealTimers() })
 
-  it('a correction re-labels, hands the mail to the new category’s agent and scores an échec with why', async () => {
+  it('a correction hands the mail to the new category’s agent and scores an échec with why', async () => {
     etats.set('factures-ennoblisseur', { mode: 'actif', options: {} })
     reponse = { raison: 'Point du jour.', categories: ['sous_traitant'] }
     const r = await trierMessage('m1', 't1', { mode: 'actif', version, source: 'gmail', lancePar: null })
-    expect(labels).toEqual([{ op: 'add', nom: 'Tricobot/Échange sous-traitant' }])
-    labels.length = 0
     const c = await corrigerTriage(r.id, ['facture_sous_traitant'], 'La facture FA2974 est jointe.', par)
     expect(recusFactures).toEqual(['m1'])
-    expect(labels).toEqual([{ op: 'remove', nom: 'Tricobot/Échange sous-traitant' }, { op: 'add', nom: 'Tricobot/Facture sous-traitant/MATEL' }])
     const res = resultatTriage(c!.run)
     expect(res.categories).toEqual(['facture_sous_traitant'])
     expect(res.categoriesAgent).toEqual(['sous_traitant'])
@@ -264,14 +261,12 @@ describe('corrigerTriage', () => {
     expect(c!.run.evaluation).toMatchObject({ note: 'echec', commentaire: 'La facture FA2974 est jointe.' })
   })
 
-  it('a run stored before the rename (« ETM/… ») is corrected under Tricobot/, never an « ETM/X » looked up', async () => {
+  it('a run stored when the Triage still set labels is corrected without touching Gmail', async () => {
     reponse = { raison: 'Point du jour.', categories: ['sous_traitant'] }
     const r = await trierMessage('m1', 't1', { mode: 'actif', version, source: 'gmail', lancePar: null })
-    resultatTriage(r).libelles = ['ETM/Échange sous-traitant']
-    labels.length = 0
+    resultatTriage(r).libelles = ['Tricobot/Échange sous-traitant']
     const c = await corrigerTriage(r.id, ['autre'], 'Rien à voir.', par)
-    expect(labels).toEqual([{ op: 'remove', nom: 'Tricobot/Échange sous-traitant' }, { op: 'add', nom: 'Tricobot/Autre' }])
-    expect(resultatTriage(c!.run).libelles).toEqual(['Tricobot/Autre'])
+    expect(resultatTriage(c!.run).categories).toEqual(['autre'])
   })
 
   it('removing a category an agent already handled lists it (never undone)', async () => {
@@ -291,11 +286,10 @@ describe('corrigerTriage', () => {
     expect(resultatTriage(back!.run).corrections).toHaveLength(2)
   })
 
-  it('an old mail: the labels, the log and the score as ever, but nothing is handed to an agent', async () => {
+  it('an old mail: the log and the score as ever, but nothing is handed to an agent', async () => {
     etats.set('factures-ennoblisseur', { mode: 'actif', options: {} })
     reponse = { raison: 'Point du jour.', categories: ['sous_traitant'] }
     const r = await trierMessage('m1', 't1', { mode: 'actif', version, source: 'gmail', lancePar: null })
-    labels.length = 0
     // Two months later, from the console's mail list.
     vi.setSystemTime(new Date('2026-12-05T16:00:00.000Z'))
     const c = await corrigerTriage(r.id, ['facture_sous_traitant'], 'La facture FA2974 est jointe.', par)
@@ -305,9 +299,6 @@ describe('corrigerTriage', () => {
     expect(res.categories).toEqual(['facture_sous_traitant'])
     expect(res.corrections).toHaveLength(1)
     expect(c!.run.evaluation).toMatchObject({ note: 'echec', commentaire: 'La facture FA2974 est jointe.' })
-    // The label moves; its sub-category is the sender's company (no agent read the PDF).
-    expect(labels.map((l) => l.op)).toEqual(['remove', 'add'])
-    expect(labels[1].nom.startsWith('Tricobot/Facture sous-traitant')).toBe(true)
     // What did not happen is said on the run, never retried.
     // (The first one is the triage's own: the BL agent, behind « Échange sous-traitant », was off.)
     expect(res.transmissions).toHaveLength(2)
@@ -335,26 +326,21 @@ describe('corrigerTriage', () => {
     reponse = { raison: 'Point du jour.', categories: ['sous_traitant'] }
     const r = await trierMessage('m1', 't1', { mode: 'actif', version, source: 'gmail', lancePar: null })
     await corrigerTriage(r.id, ['qualite'], 'Dans le mauvais sens.', par)
-    labels.length = 0
     const c = await corrigerTriage(r.id, ['facture_sous_traitant'], 'La facture FA2974 est jointe.', par, undefined, undefined, { remplace: true })
     const res = resultatTriage(c!.run)
     expect(res.categories).toEqual(['facture_sous_traitant'])
     expect(res.corrections).toHaveLength(1)
     expect(res.corrections[0]).toMatchObject({ avant: ['sous_traitant'], apres: ['facture_sous_traitant'], commentaire: 'La facture FA2974 est jointe.' })
-    expect(labels.map((l) => l.op)).toEqual(['remove', 'add'])
-    expect(labels[1].nom).toBe('Tricobot/Facture sous-traitant/MATEL')
     expect(recusFactures).toEqual(['m1'])
     expect(c!.run.evaluation).toMatchObject({ note: 'echec', commentaire: 'La facture FA2974 est jointe.' })
   })
 
-  it('remplace: the why alone, no label nor hand-over work; a why is still required', async () => {
+  it('remplace: the why alone, no hand-over work; a why is still required', async () => {
     reponse = { raison: 'Point du jour.', categories: ['sous_traitant'] }
     const r = await trierMessage('m1', 't1', { mode: 'actif', version, source: 'gmail', lancePar: null })
     await corrigerTriage(r.id, ['qualite'], 'Réclamtion.', par)
-    labels.length = 0
     await expect(corrigerTriage(r.id, ['qualite'], ' ', par, undefined, undefined, { remplace: true })).rejects.toThrow(CorrectionInvalide)
     const c = await corrigerTriage(r.id, ['qualite'], 'Réclamation.', par, undefined, undefined, { remplace: true })
-    expect(labels).toEqual([])
     expect(c!.dejaTraites).toEqual([])
     const res = resultatTriage(c!.run)
     expect(res.corrections).toHaveLength(1)
@@ -381,12 +367,11 @@ describe('corrigerTriage', () => {
     await expect(corrigerTriage(r.id, ['sous_traitant'], 'y', autre, undefined, undefined, { remplace: true })).rejects.toThrow('auteur')
   })
 
-  it('an essai run is corrected without label nor hand-off', async () => {
+  it('an essai run is corrected without hand-off', async () => {
     etats.set('factures-ennoblisseur', { mode: 'actif', options: {} })
     const r = await trierMessage('m1', 't1', { mode: 'essai', version, source: 'gmail', lancePar: null })
     await corrigerTriage(r.id, ['facture_sous_traitant'], 'Facture.', par)
     expect(recusFactures).toEqual([])
-    expect(labels).toEqual([])
   })
 })
 
@@ -399,11 +384,11 @@ const { DESTINATAIRES } = await import('./transmission.js')
 const { CATEGORIES } = await import('./categories.js')
 const { masquerRunTriage } = await import('./acces.js')
 
-describe('Triage of isabelle@ (labels, and its purchases to « Achats › Divers »)', () => {
+describe('Triage of isabelle@ (its purchases to « Achats › Divers »)', () => {
   const achat = { de: 'Amazon.fr <confirmation-commande@amazon.fr>', sujet: 'Expédié : "TP-Link Omada Switch PoE..."', piecesJointes: [] }
   const enService = () => etats.set('suivi-achats', { mode: 'actif', competences: { suivi: { mode: 'supervise' } } } as unknown as Partial<AgentState>)
 
-  it('actif: labels in isabelle@; a BL landing there is handed to no agent, the dyer from the sender', async () => {
+  it('actif: sorts in isabelle@; a BL landing there is handed to no agent, the dyer from the sender', async () => {
     etats.set('bl-ennoblisseur', { mode: 'actif', options: {} })
     const r = await trierMessage('m1', 't1', { mode: 'actif', version, source: 'gmail', lancePar: null, triage: isabelle })
     const res = resultatTriage(r)
@@ -411,7 +396,6 @@ describe('Triage of isabelle@ (labels, and its purchases to « Achats › Divers
     expect(res.transmissions).toEqual([])
     expect(recusBl).toEqual([])
     expect(res.sousCategories.bl_ennoblisseur).toBe('MATEL')
-    expect(labels).toEqual([{ op: 'add', nom: 'Tricobot/BL ennoblisseur/MATEL' }])
     expect([...boites]).toEqual(['isabelle@etsmalterre.com'])
     expect(runs.get('triage')).toBeUndefined()
   })
@@ -432,20 +416,18 @@ describe('Triage of isabelle@ (labels, and its purchases to « Achats › Divers
     const res = resultatTriage(r)
     expect(recusAchats).toEqual([{ id: 'm7', boite: 'isabelle@etsmalterre.com', triageRun: r.id, source: 'triage' }])
     expect(res.transmissions).toMatchObject([{ categorie: 'achat', agent: 'suivi-achats', nom: 'Achats › Divers', statut: 'transmis', runs: [{ id: 'ac-m7', statut: 'simule' }] }])
-    // No sub-category from what he read; one plain label.
+    // No sub-category from what he read.
     expect(res.sousCategories.achat).toBeNull()
-    expect(labels).toEqual([{ op: 'add', nom: 'Tricobot/Achat' }])
     expect([...boites]).toEqual(['isabelle@etsmalterre.com'])
   })
 
-  it('his skill off: not handed over, « à l’arrêt », the mail only labelled', async () => {
+  it('his skill off: not handed over, « à l’arrêt »', async () => {
     etats.set('suivi-achats', { mode: 'actif', competences: { suivi: { mode: 'off' } } } as unknown as Partial<AgentState>)
     fil = [mail('m7', achat)]
     reponse = { raison: 'x', categories: ['achat'] }
     const r = await trierMessage('m7', 't1', { mode: 'actif', version, source: 'gmail', lancePar: null, triage: isabelle })
     expect(recusAchats).toEqual([])
     expect(resultatTriage(r).transmissions[0]).toMatchObject({ statut: 'non_transmis', raison: 'Achats › Divers est à l’arrêt' })
-    expect(labels).toEqual([{ op: 'add', nom: 'Tricobot/Achat' }])
   })
 
   it('essai: nothing handed over', async () => {
@@ -457,14 +439,13 @@ describe('Triage of isabelle@ (labels, and its purchases to « Achats › Divers
     expect(resultatTriage(r).transmissions).toEqual([])
   })
 
-  it('contact@ does not feed him: a mail it sorts « Achat » is only labelled', async () => {
+  it('contact@ does not feed him: a mail it sorts « Achat » is only sorted', async () => {
     enService()
     fil = [mail('m7', achat)]
     reponse = { raison: 'x', categories: ['achat'] }
     const r = await trierMessage('m7', 't1', { mode: 'actif', version, source: 'gmail', lancePar: null })
     expect(recusAchats).toEqual([])
     expect(resultatTriage(r).transmissions).toEqual([])
-    expect(labels).toEqual([{ op: 'add', nom: 'Tricobot/Achat' }])
   })
 
   it('a reading that fails is the hand-off « erreur », retried by the next polls of isabelle@ (never by contact@\'s)', async () => {
@@ -500,20 +481,18 @@ describe('Triage of isabelle@ (labels, and its purchases to « Achats › Divers
     expect(runs.get('triage')).toBeUndefined()
   })
 
-  it('a correction moves its labels, and hands the mail over only for a category this mailbox feeds', async () => {
+  it('a correction hands the mail over only for a category this mailbox feeds', async () => {
     enService()
     etats.set('factures-ennoblisseur', { mode: 'actif', options: {} })
     fil = [mail('m1', { date: new Date().toISOString() })]
     reponse = { raison: 'x', categories: ['autre'] }
     const r = await trierMessage('m1', 't1', { mode: 'actif', version, source: 'gmail', lancePar: null, triage: isabelle })
     expect(correctionTransmet(r)).toBe(true)
-    labels.length = 0
     // To an invoice: the agent behind reads contact@, never isabelle@.
     const c = await corrigerTriage(r.id, ['facture_sous_traitant'], 'facture MATEL', par, undefined, undefined, { triage: isabelle })
     expect(c!.run.slug).toBe(TRIAGE_ISABELLE_SLUG)
     expect(resultatTriage(c!.run).transmissions).toEqual([])
     expect(recusFactures).toEqual([])
-    expect(labels).toEqual([{ op: 'remove', nom: 'Tricobot/Autre' }, { op: 'add', nom: 'Tricobot/Facture sous-traitant/MATEL' }])
     expect(c!.run.evaluation?.note).toBe('echec')
     // To a purchase: handed to Achats › Divers.
     const c2 = await corrigerTriage(r.id, ['achat'], 'commande Amazon', par, undefined, undefined, { triage: isabelle })
@@ -583,7 +562,6 @@ describe('reprise (the mails received before the Triage started)', () => {
     expect(stockes.every((r) => r.mode === 'actif' && r.statut === 'trie')).toBe(true)
     expect(recusBl).toEqual([])
     expect(stockes.every((r) => resultatTriage(r).transmissions.length === 0)).toBe(true)
-    expect(labels.filter((l) => l.op === 'add')).toHaveLength(2)
     expect(e).toMatchObject({ total: 3, deja: 1, tries: 2, erreurs: 0 })
     expect(e.coutUsd).toBeCloseTo(0.0008)
   })

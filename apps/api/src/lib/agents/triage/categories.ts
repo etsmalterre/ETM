@@ -1,5 +1,5 @@
-// Agent « Triage » — the categories, ONE list for the prompt's schema, the
-// Gmail labels and the web screen (served by GET /api/agents-ia/triage/categories;
+// Agent « Triage » — the categories, ONE list for the prompt's schema
+// and the web screen (served by GET /api/agents-ia/triage/categories;
 // MFProd kept two copies that drifted apart).
 //
 // A category is « what kind of mail is this, and who should handle it ». The
@@ -9,8 +9,7 @@
 // category recognised in the PDF (decision Vincent 2026-10-05).
 //
 // Adding a category = one entry here + its line in the prompt (prompt.ts, a
-// new version from the Prompt tab). Never rename a `cle`: runs and Gmail
-// labels keep it.
+// new version from the Prompt tab). Never rename a `cle`: runs keep it.
 
 /** A person's correction stands on this Triage run (a withdrawn one leaves the
  *  history, not the score). ONE definition for every screen that marks a
@@ -25,13 +24,11 @@ export interface Categorie {
   /** The agent this category's mails are handed to (slug), if any: by the Triage of a
    *  mailbox that names it in its `cibles` (constantes.ts), never by another. */
   cible?: string
-  /** Gmail label nested by sub-category (« Tricobot/BL ennoblisseur/MATEL »). */
-  detailGmail?: boolean
 }
 
 export const CATEGORIES: readonly Categorie[] = [
-  { cle: 'bl_ennoblisseur', libelle: 'BL ennoblisseur', description: 'Bordereau de livraison ou mise à disposition d’un ennoblisseur (MATEL, Bontemps, TAD…).', cible: 'bl-ennoblisseur', detailGmail: true },
-  { cle: 'facture_sous_traitant', libelle: 'Facture sous-traitant', description: 'Facture ou avoir d’un ennoblisseur / sous-traitant.', cible: 'factures-ennoblisseur', detailGmail: true },
+  { cle: 'bl_ennoblisseur', libelle: 'BL ennoblisseur', description: 'Bordereau de livraison ou mise à disposition d’un ennoblisseur (MATEL, Bontemps, TAD…).', cible: 'bl-ennoblisseur' },
+  { cle: 'facture_sous_traitant', libelle: 'Facture sous-traitant', description: 'Facture ou avoir d’un ennoblisseur / sous-traitant.', cible: 'factures-ennoblisseur' },
   { cle: 'commande_client', libelle: 'Commande client', description: 'Nouvelle commande d’un client, ou modification / annulation d’une commande.' },
   { cle: 'demande_prix', libelle: 'Demande de prix', description: 'Demande de devis, de prix, d’échantillon ou de catalogue — client ou prospect.' },
   { cle: 'suivi_client', libelle: 'Suivi client', description: 'Échange avec un client sur une commande en cours : délai, validation, cahier des charges, rapport ou prévisionnel.' },
@@ -92,19 +89,10 @@ export const LIBELLE_RACINE = 'Tricobot'
 export const ANCIENNE_RACINE = 'ETM'
 
 /** A label name as it stands today: « ETM » / « ETM/… » becomes « Tricobot » /
- *  « Tricobot/… », anything else is returned unchanged. Every name read back
- *  from a stored run goes through it before Gmail is asked for it (assurerLibelle
- *  would CREATE a missing « ETM/X »). Pure. */
+ *  « Tricobot/… », anything else is returned unchanged. Used by
+ *  scripts/renommer-libelles-tricobot.ts. Pure. */
 export function libelleActuel(nom: string): string {
   if (nom === ANCIENNE_RACINE) return LIBELLE_RACINE
   if (nom.startsWith(`${ANCIENNE_RACINE}/`)) return `${LIBELLE_RACINE}${nom.slice(ANCIENNE_RACINE.length)}`
   return nom
-}
-
-/** The Gmail label of a category on one mail. A « / » in a company name would
- *  nest one level deeper: replaced. */
-export function libelleGmail(c: Categorie, sousCategorie: string | null): string {
-  const base = `${LIBELLE_RACINE}/${c.libelle}`
-  if (!c.detailGmail) return base
-  return `${base}/${(sousCategorie || 'Inconnu').replace(/\//g, '-').trim() || 'Inconnu'}`
 }

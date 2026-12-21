@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { categorie, CATEGORIES, libelleGmail, normaliserCategories } from './categories.js'
+import { categorie, CATEGORIES, normaliserCategories } from './categories.js'
 import { CHANGEMENTS_V3, CHANGEMENTS_V4, TRIAGE_PROMPT_V1, TRIAGE_PROMPT_V2, TRIAGE_PROMPT_V3, TRIAGE_PROMPT_V4, TRIAGE_SCHEMA } from './prompt.js'
 
 describe('categories', () => {
@@ -7,16 +7,6 @@ describe('categories', () => {
     expect(normaliserCategories(['qualite', 'bidon', 'qualite', 'transport'])).toEqual(['qualite', 'transport'])
     expect(normaliserCategories([])).toEqual(['autre'])
     expect(normaliserCategories([42, null])).toEqual(['autre'])
-  })
-  it('Gmail labels under Tricobot/, nested by dyer for BL and invoices only', () => {
-    expect(libelleGmail(categorie('transport')!, 'DSV')).toBe('Tricobot/Transport')
-    expect(libelleGmail(categorie('bl_ennoblisseur')!, 'MATEL')).toBe('Tricobot/BL ennoblisseur/MATEL')
-    expect(libelleGmail(categorie('facture_sous_traitant')!, null)).toBe('Tricobot/Facture sous-traitant/Inconnu')
-    expect(libelleGmail(categorie('bl_ennoblisseur')!, 'A/B')).toBe('Tricobot/BL ennoblisseur/A-B')
-  })
-  it('never a bare system label name (MFProd « Spam » outage)', () => {
-    for (const c of CATEGORIES) expect(libelleGmail(c, 'X').startsWith('Tricobot/')).toBe(true)
-    expect(CATEGORIES.some((c) => /^(spam|inbox|trash|sent|draft|important|starred)$/i.test(c.libelle))).toBe(false)
   })
   it('the prompt defines every category and the schema enumerates them all', () => {
     for (const c of CATEGORIES) expect(TRIAGE_PROMPT_V4).toContain(`- ${c.cle} :`)
@@ -90,7 +80,6 @@ describe('prompt v4 (2026-12-14)', () => {
     expect(TRIAGE_PROMPT_V4).not.toContain('achat personnel')
     expect(categorie('achat')).toMatchObject({ libelle: 'Achat' })
     expect(categorie('achat')!.cible).toBe('suivi-achats')
-    expect(libelleGmail(categorie('achat')!, null)).toBe('Tricobot/Achat')
   })
   it('adds no em dash', () => {
     for (const [, apres] of CHANGEMENTS_V4) expect(apres).not.toMatch(/[—–]/)
