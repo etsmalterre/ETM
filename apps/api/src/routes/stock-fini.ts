@@ -12,6 +12,7 @@ import {
   MlNonFacturesRefuse,
   RouleauIntrouvable as MlRouleauIntrouvable,
 } from '../lib/ml-non-factures.js'
+import { ecrireDestockage, validerDestockage } from '../lib/destockage.js'
 import { isEffectiveAdmin } from '../lib/auth.js'
 import { childNumero, cutBase, nextCutIndex } from '../lib/roll-cut.js'
 import { copyFiniSources, deleteFiniSources, loadFiniSources } from '../lib/fini-sources.js'
@@ -69,7 +70,7 @@ function sqlText(value: string | null | undefined): string {
 // IDColoris is a colori_ecru id (joined as `ce`); 1/2 = dyed → it's a
 // ref_fini_colori id (joined as `rfc`). The id spaces collide numerically, so
 // we select BOTH labels + avec_teinture and pick the right one in repairAllJoins.
-const STOCK_FINI_SELECT = `sf.IDstock_fini, sf.IDref_fini, sf.IDColoris, sf.IDetat_stock_fini, sf.IDligne_commande_client, sf.IDref_commande_source, sf.IDstock_ecru, sf.IDmagasin, sf.IDligne_expedition, sf.IDProprietaire, sf.IDcommande_donation, sf.poids, sf.metrage, sf.lot, sf.numero, sf.observations, sf.observation_sst, sf.second_choix, sf.date_saisie, sf.destockage, sf.don, sf.pointage, sf.emplacement, sf.conteneur, sf.ml_non_factures, sf.ml_non_factures_motif, rf.reference AS ref_fini, rf.designation, rf.avec_teinture, rfc.reference AS coloris_dyed, ce.reference AS coloris_wash, esf.libelle AS etat_libelle, st.nom AS magasin_nom`
+const STOCK_FINI_SELECT = `sf.IDstock_fini, sf.IDref_fini, sf.IDColoris, sf.IDetat_stock_fini, sf.IDligne_commande_client, sf.IDref_commande_source, sf.IDstock_ecru, sf.IDmagasin, sf.IDligne_expedition, sf.IDProprietaire, sf.IDcommande_donation, sf.poids, sf.metrage, sf.lot, sf.numero, sf.observations, sf.observation_sst, sf.second_choix, sf.date_saisie, sf.destockage, sf.destockage_remise, sf.destockage_motif, sf.destockage_note, sf.don, sf.pointage, sf.emplacement, sf.conteneur, sf.ml_non_factures, sf.ml_non_factures_motif, rf.reference AS ref_fini, rf.designation, rf.avec_teinture, rfc.reference AS coloris_dyed, ce.reference AS coloris_wash, esf.libelle AS etat_libelle, st.nom AS magasin_nom`
 
 const STOCK_FINI_JOINS = `FROM stock_fini sf LEFT JOIN ref_fini rf ON sf.IDref_fini = rf.IDref_fini LEFT JOIN ref_fini_colori rfc ON sf.IDColoris = rfc.IDref_fini_colori LEFT JOIN colori_ecru ce ON sf.IDColoris = ce.IDcolori_ecru LEFT JOIN etat_stock_fini esf ON sf.IDetat_stock_fini = esf.IDetat_stock_fini LEFT JOIN sous_traitant st ON sf.IDmagasin = st.IDsous_traitant`
 
@@ -903,16 +904,18 @@ stockFiniRouter.put('/fini/:id/ml-non-factures', async (req: Request, res: Respo
   }
 })
 
-// PATCH /api/stock/fini/batch - batch-edit ("Édition groupée") emplacement
-//   and/or observations across many rolls at once. Body:
-//     { ids: number[], emplacement?: string, observations?: string }
+// PATCH /api/stock/fini/batch - batch-edit ("Édition groupée") emplacement,
+//   observations and/or déstockage across many rolls at once. Body:
+//     { ids: number[], emplacement?: string, observations?: string,
+//       destockage?: { actif, remise, motif, note } }  (lib/destockage.ts)
 //   Only the provided fields are written (an empty string clears the field);
 //   omit a field to leave it untouched. Accented values are emitted via
 //   sqlText() so French observations don't corrupt the Linux bridge.
 //   MUST be registered before PATCH /fini/:id, otherwise "batch" is parsed as
 //   the :id param.
 //   Gated like the single-roll PATCH: edit_stock_fini + the sub-permission of
-//   each written field (emplacement → stockage, observations → notes).
+//   each written field (emplacement → stockage, observations → notes,
+//   destockage → affectation).
 stockFiniRouter.patch('/fini/batch', async (req: Request, res: Response) => {
   try {
     if (req.userId === undefined) {
@@ -935,6 +938,15 @@ stockFiniRouter.patch('/fini/batch', async (req: Request, res: Response) => {
       res.status(403).json({ error: 'permission denied: edit_stock_fini_notes' })
       return
     }
+    if (body.destockage !== undefined && !(await userHasPermission(req.userId, admin, 'edit_stock_fini_affectation'))) {
+      res.status(403).json({ error: 'permission denied: edit_stock_fini_affectation' })
+      return
+    }
+    const destockage = body.destockage !== undefined ? validerDestockage(body.destockage) : null
+    if (destockage && !destockage.ok) {
+      res.status(400).json({ error: 'destockage_saisie', message: destockage.message })
+      return
+    }
     const ids = (Array.isArray(body.ids) ? body.ids : [])
       .map((x: unknown) => parseInt(String(x), 10))
       .filter((n: number) => Number.isInteger(n) && n > 0)
@@ -950,12 +962,13 @@ stockFiniRouter.patch('/fini/batch', async (req: Request, res: Response) => {
     const sets: string[] = []
     if (typeof body.emplacement === 'string') sets.push(`emplacement = ${sqlText(body.emplacement)}`)
     if (typeof body.observations === 'string') sets.push(`observations = ${sqlText(body.observations)}`)
-    if (sets.length === 0) {
+    if (sets.length === 0 && !destockage) {
       res.status(400).json({ error: 'No editable fields provided' })
       return
     }
 
-    await query(`UPDATE stock_fini SET ${sets.join(', ')} WHERE IDstock_fini IN (${ids.join(',')})`)
+    if (destockage) await ecrireDestockage(ids, destockage.valeur)
+    if (sets.length > 0) await query(`UPDATE stock_fini SET ${sets.join(', ')} WHERE IDstock_fini IN (${ids.join(',')})`)
 
     res.json({ updated: ids.length })
   } catch (err) {
@@ -997,7 +1010,7 @@ async function loadEditSubPermissions(
 //   Field groups map to the edit_stock_fini_* sub-permissions:
 //     stockage    → emplacement, conteneur, pointage
 //     etat        → second_choix, IDetat_stock_fini
-//     affectation → don, destockage
+//     affectation → don, destockage ({ actif, remise, motif, note }, lib/destockage.ts)
 //     notes       → observations, observation_sst
 //     mesures     → poids, metrage
 stockFiniRouter.patch('/fini/:id', async (req: Request, res: Response) => {
@@ -1055,7 +1068,6 @@ stockFiniRouter.patch('/fini/:id', async (req: Request, res: Response) => {
     if (typeof body.emplacement === 'string') sets.push(`emplacement = ${sqlText(body.emplacement)}`)
     if (typeof body.conteneur === 'string') sets.push(`conteneur = ${sqlText(body.conteneur)}`)
     if (body.second_choix !== undefined) sets.push(`second_choix = ${body.second_choix ? 1 : 0}`)
-    if (body.destockage !== undefined) sets.push(`destockage = ${body.destockage ? 1 : 0}`)
     if (body.don !== undefined) sets.push(`don = ${body.don ? 1 : 0}`)
     if (body.IDetat_stock_fini !== undefined) {
       const v = parseInt(String(body.IDetat_stock_fini), 10)
@@ -1073,8 +1085,25 @@ stockFiniRouter.patch('/fini/:id', async (req: Request, res: Response) => {
       else sets.push(`pointage = '${esc(d)}'`)
     }
 
+    // A page loaded before the discount existed still sends the bare flag, with
+    // every save: an unchanged one is dropped, a change asks to reload.
+    let saisieDestockage: unknown = body.destockage
+    if (typeof saisieDestockage === 'boolean') {
+      const [r] = await query<{ destockage: number | null }>(`SELECT destockage FROM stock_fini WHERE IDstock_fini = ${id}`)
+      if ((Number(r?.destockage) === 1) !== saisieDestockage) {
+        res.status(409).json({ error: 'page_ancienne', message: 'Le déstockage se saisit maintenant avec une remise et une raison : rechargez la page.' })
+        return
+      }
+      saisieDestockage = undefined
+    }
+    const destockage = saisieDestockage !== undefined ? validerDestockage(saisieDestockage) : null
+    if (destockage && !destockage.ok) {
+      res.status(400).json({ error: 'destockage_saisie', message: destockage.message })
+      return
+    }
+
     const hasMesures = mesures.poids !== undefined || mesures.metrage !== undefined
-    if (sets.length === 0 && !hasMesures) {
+    if (sets.length === 0 && !hasMesures && !destockage) {
       res.status(400).json({ error: 'No editable fields provided' })
       return
     }
@@ -1095,6 +1124,7 @@ stockFiniRouter.patch('/fini/:id', async (req: Request, res: Response) => {
       }
     }
 
+    if (destockage) await ecrireDestockage([id], destockage.valeur)
     if (sets.length > 0) {
       await query(`UPDATE stock_fini SET ${sets.join(', ')} WHERE IDstock_fini = ${id}`)
     }
@@ -1575,7 +1605,7 @@ stockFiniRouter.post('/fini/:id/cut', async (req: Request, res: Response) => {
 
     // Pieces 1..N-1 -> new rows copying every other column from the original.
     const COPY_COLS =
-      'numero, IDstock_ecru, poids, metrage, lot, observations, second_choix, IDref_commande_source, IDmagasin, IDref_fini, IDColoris, date_saisie, IDetat_stock_fini, destockage, IDligne_commande_client, IDProprietaire, IDcommande_donation, conteneur, emplacement, don, pointage, observation_sst, IDligne_expedition'
+      'numero, IDstock_ecru, poids, metrage, lot, observations, second_choix, IDref_commande_source, IDmagasin, IDref_fini, IDColoris, date_saisie, IDetat_stock_fini, destockage, destockage_remise, destockage_motif, destockage_note, IDligne_commande_client, IDProprietaire, IDcommande_donation, conteneur, emplacement, don, pointage, observation_sst, IDligne_expedition'
     // A grouped roll's pieces are made of the same écru components as the
     // parent: copy its stock_fini_source rows onto every child (LIVA #1149).
     const parentIsGrouped = ((await loadFiniSources([id])).get(id) ?? []).length > 0
@@ -1588,7 +1618,7 @@ stockFiniRouter.post('/fini/:id/cut', async (req: Request, res: Response) => {
         : []
       await query(
         `INSERT INTO stock_fini (${COPY_COLS})
-         SELECT '${esc(child)}', IDstock_ecru, ${r2(norm[i].poids)}, ${r2(norm[i].metrage)}, lot, observations, second_choix, IDref_commande_source, IDmagasin, IDref_fini, IDColoris, date_saisie, IDetat_stock_fini, destockage, IDligne_commande_client, IDProprietaire, IDcommande_donation, conteneur, emplacement, don, pointage, observation_sst, IDligne_expedition
+         SELECT '${esc(child)}', IDstock_ecru, ${r2(norm[i].poids)}, ${r2(norm[i].metrage)}, lot, observations, second_choix, IDref_commande_source, IDmagasin, IDref_fini, IDColoris, date_saisie, IDetat_stock_fini, destockage, destockage_remise, destockage_motif, destockage_note, IDligne_commande_client, IDProprietaire, IDcommande_donation, conteneur, emplacement, don, pointage, observation_sst, IDligne_expedition
          FROM stock_fini WHERE IDstock_fini = ${id}`,
       )
       if (parentIsGrouped) {

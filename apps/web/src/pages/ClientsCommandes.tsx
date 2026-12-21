@@ -57,6 +57,8 @@ import {
   FlaskConical,
 } from 'lucide-react'
 import { ML_NON_FACTURES_PERMISSION, MlNonFacturesDialog } from '@/components/shared/MlNonFactures'
+import { DestockageBadge } from '@/components/stock/Destockage'
+import { PrixDestockageBandeau, prixEgaux, type PrixDestockage } from '@/components/commandes/PrixDestockageBandeau'
 import { KnitIcon } from '@/components/icons/KnitIcon'
 import { TmRollIcon } from '@/components/icons/TmRollIcon'
 import { FiniRollIcon } from '@/components/icons/FiniRollIcon'
@@ -433,6 +435,10 @@ interface RollLite {
   /** Fini only — « Ml non facturés » + motif (components/shared/MlNonFactures). */
   ml_non_factures?: number
   ml_non_factures_motif?: string | null
+  /** Fini only — in déstockage, with its discount (components/stock/Destockage.tsx). */
+  destockage?: number
+  destockage_remise?: number
+  destockage_motif?: string
   /** Fini only — its lot's sheet in Qualité › Suivi lots (0 = none). */
   idsuivilot?: number
   etat_label: string | null
@@ -455,6 +461,8 @@ interface AffectationPayload {
   affecte_total: number
   linked: RollLite[]
   available: RollLite[]
+  /** Set when rolls in déstockage are reserved to the line. */
+  prix_destockage?: PrixDestockage | null
 }
 
 interface SupplyTricoRow {
@@ -657,6 +665,8 @@ interface LinePriceInfo {
   /** Set when an associated ref (a côte) takes the band of its molleton line of
    *  the same coloris on this order rather than its own (LIVA #1217). */
   palier_associe: PalierAssocie | null
+  /** Rolls in déstockage reserved to the line: the discounted unit price (API lib/destockage.ts). */
+  destockage?: { nb: number; quantite: number; remise: number | null; prix: number } | null
 }
 
 interface PalierAssocie {
@@ -2801,9 +2811,17 @@ function AffectationDrawer({
       onSuccess()
     },
   })
+  // The line's normal price, once its last déstockage roll was taken off while it still carried their price.
+  const [prixNormal, setPrixNormal] = useState<number | null>(null)
   const unlinkMut = useMutation({
     mutationFn: (stockId: number) => apiFetch(`/commandes-client/${commandeId}/lignes/${ligne.IDligne_commande_client}/pieces/${kind}/${stockId}`, { method: 'DELETE' }),
-    onSuccess: (payload: AffectationPayload) => { queryClient.setQueryData(queryKey, payload); invalidateStockCaches(queryClient); onSuccess() },
+    onSuccess: (payload: AffectationPayload) => {
+      const avant = data?.prix_destockage
+      if (avant && !payload.prix_destockage && prixEgaux(avant.prix_actuel, avant.prix_remise)) setPrixNormal(avant.prix_normal)
+      queryClient.setQueryData(queryKey, payload)
+      invalidateStockCaches(queryClient)
+      onSuccess()
+    },
   })
 
   // Edit a roll's free-text observations. Permission-gated: the "Modifier les
@@ -3096,6 +3114,22 @@ function AffectationDrawer({
                 <p className="text-sm font-medium">{soldee ? 'Aucun rouleau affecté' : 'Aucun rouleau en stock'}</p>
                 {!soldee && <p className="text-xs mt-1">Aucun rouleau correspondant à cette référence n'est disponible.</p>}
               </div>
+            )}
+
+            {!isLoading && !isError && kind === 'fini' && (
+              <PrixDestockageBandeau<AffectationPayload>
+                commandeId={commandeId}
+                ligneId={ligne.IDligne_commande_client}
+                prix={data?.prix_destockage ?? null}
+                prixNormal={prixNormal}
+                uniteLabel={uniteLabel}
+                soldee={soldee}
+                onApplied={(payload) => {
+                  setPrixNormal(null)
+                  queryClient.setQueryData(queryKey, payload)
+                  onSuccess()
+                }}
+              />
             )}
 
             {linked.length > 0 && (
@@ -3650,6 +3684,7 @@ function RollNotes({ roll, kind, onEditObs, onOpenMlNf, mlNfEditable = false }: 
   const mlNf = Number(roll.ml_non_factures) || 0
   return (
     <>
+      {kind === 'fini' && <DestockageBadge rouleau={roll} />}
       {kind === 'fini'
         ? <RollDefautsIcon secondChoix={Number(roll.second_choix) > 0} sources={defautsFini(roll)} />
         : <RollDefautsIcon secondChoix={Number(roll.second_choix) > 0} text={(roll.observation_sst ?? '').trim()} />}
@@ -6910,7 +6945,7 @@ function LineFormDialog({
   useEffect(() => {
     if (!priceLocked) return
     if (priceInfo?.priceable && priceInfo.prix != null) {
-      const next = String(priceInfo.prix)
+      const next = String(priceInfo.destockage?.prix ?? priceInfo.prix)
       setForm((f) => (f.prix === next ? f : { ...f, prix: next }))
     }
   }, [priceLocked, priceInfo])
@@ -7365,6 +7400,36 @@ function LineFormDialog({
               </p>
             )
           })()}
+          {/* Rolls in déstockage reserved to the line: same gesture as the molleton's band below. */}
+          {hasPriceInputs && !priceIsStale && priceInfo?.priceable && priceInfo.destockage && (() => {
+            const d = priceInfo.destockage
+            const canApply = !priceLocked && !prixEgaux(d.prix, Number(form.prix) || 0)
+            const label = (
+              <span>
+                {d.nb} rouleau{d.nb > 1 ? 'x' : ''} en déstockage{d.remise ? ` à −${d.remise} %` : ''} : {fmtNum(d.prix, 2)} €
+                {' '}au lieu de {fmtNum(priceInfo.prix ?? 0, 2)} €
+              </span>
+            )
+            return canApply ? (
+              <button
+                type="button"
+                onClick={() => setPriceLocked(true)}
+                title="Remplacer le prix de la ligne par le prix remisé"
+                className="-mt-1 w-full flex items-start gap-1.5 rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-1.5 text-left text-xs font-medium text-sky-700 hover:bg-sky-500/20 transition-colors"
+              >
+                <Percent className="h-3.5 w-3.5 flex-shrink-0 mt-px" />
+                <span className="flex-1 min-w-0">
+                  {label}
+                  <span className="block mt-0.5 font-semibold underline underline-offset-2">Appliquer ce prix</span>
+                </span>
+              </button>
+            ) : (
+              <p className="flex items-start gap-1.5 text-xs font-medium text-sky-700 -mt-1">
+                <Percent className="h-3.5 w-3.5 flex-shrink-0 mt-px" />
+                {label}
+              </p>
+            )
+          })()}
           {/* Associated ref (a côte): priced at its molleton's band on this order.
               An existing line opens with its saved price kept, so after the
               molleton changed the band price is not in the field yet: the note
@@ -7380,7 +7445,8 @@ function LineFormDialog({
                 {palier.nRolls > 1 ? 'x' : ''}, même coloris)
               </span>
             )
-            const canApply = !priceLocked && priceInfo.prix != null
+            // With déstockage rolls, the note above applies the price (this band included).
+            const canApply = !priceLocked && priceInfo.prix != null && !priceInfo.destockage
               && Math.round(priceInfo.prix * 100) !== Math.round((Number(form.prix) || 0) * 100)
             if (!canApply) {
               return (

@@ -453,7 +453,7 @@ export const PERMISSION_KEYS = [
   {
     key: 'edit_stock_fini_affectation',
     label: 'Affectation',
-    description: 'Autorise la modification de l’affectation d’un rouleau (donation, déstockage).',
+    description: 'Autorise la modification de l’affectation d’un rouleau (donation, déstockage et sa remise).',
     category: 'Finis › Stock',
     parent: 'edit_stock_fini',
   },

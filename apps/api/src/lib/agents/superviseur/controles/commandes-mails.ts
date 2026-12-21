@@ -28,7 +28,7 @@ import { detailLignes, rapprocher, type CommandeEtm, type CommandeExtraite } fro
 import { noms } from './noms.js'
 import type { Constat, Controle } from '../types.js'
 import { fmt, REPONSE_ATTENTION_H, REPONSE_URGENT_H } from './regles.js'
-import { calcLignePriceClient } from '../../../pricing-ligne-client.js'
+import { calcLignePriceClient, prixDeLigne } from '../../../pricing-ligne-client.js'
 
 /** Words that make a client mail worth reading as a possible order. */
 export const SIGNAL_COMMANDE = /\b(commande|order|purchase|bon de commande|b\.?c\.?|p\.?o\.?|achat|o\.?a\.?)\b/i
@@ -182,12 +182,13 @@ export async function phraseContrat(idCommande: number): Promise<string> {
       type, IDreference: Number(l.IDreference) || 0, IDcolori: Number(l.IDcolori) || 0, quantite, unite,
       IDclient: Number(l.IDclient) || 0, IDcommande_client: Math.trunc(idCommande), IDligne_commande_client: Number(l.IDligne_commande_client),
     })
-    if (r.tarif_mode !== 'contrat' || r.prix == null) continue
+    const prix = prixDeLigne(r)
+    if (r.tarif_mode !== 'contrat' || prix == null) continue
     const u = unite === 3 ? 'Ml' : 'kg'
     const ref = (type === 2 ? finis : ecrus).get(Number(l.IDreference) || 0) ?? ''
     vues.push({
-      texte: `${fmt(quantite)} ${u}${ref ? ` ${ref}` : ''} (${r.trancheRolls} rouleau${r.trancheRolls > 1 ? 'x' : ''}) à ${fmt(r.prix, 2)} €`,
-      conforme: Math.abs((Number(l.prix) || 0) - r.prix) < 0.005,
+      texte: `${fmt(quantite)} ${u}${ref ? ` ${ref}` : ''} (${r.trancheRolls} rouleau${r.trancheRolls > 1 ? 'x' : ''}) à ${fmt(prix, 2)} €`,
+      conforme: Math.abs((Number(l.prix) || 0) - prix) < 0.005,
       expiration: r.contrat_date_expiration,
     })
   }

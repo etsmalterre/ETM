@@ -1,6 +1,6 @@
 import { query } from './hfsql-auto.js'
 import { numOf } from './clients-common.js'
-import { calcLignePriceClient } from './pricing-ligne-client.js'
+import { calcLignePriceClient, prixDeLigne } from './pricing-ligne-client.js'
 import { colorisKey, loadClientAssociations, loadColorisNames, loadRefGeo, type PalierAssocie } from './palier-associe.js'
 
 /**
@@ -68,8 +68,9 @@ async function currentAutoPrice(IDclient: number, IDcommande_client: number, l: 
     type: 2, IDreference: l.IDreference, IDcolori: l.IDcolori, quantite: l.quantite, unite: l.unite,
     IDclient, IDcommande_client, IDligne_commande_client: l.IDligne_commande_client,
   })
-  if (!r.priceable || r.prix == null || r.blocked) return null
-  return { prix: r.prix, palier_associe: r.palier_associe }
+  const prix = prixDeLigne(r)
+  if (!r.priceable || prix == null || r.blocked) return null
+  return { prix, palier_associe: r.palier_associe }
 }
 
 /** Côte lines paired (same coloris) with one of the given molleton (ref,

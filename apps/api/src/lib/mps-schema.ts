@@ -3601,6 +3601,19 @@ CREATE TABLE expe_transporteur (
 ${grantApi('SELECT, INSERT, UPDATE', 'expe_transporteur')}
 `,
   },
+  {
+    // Déstockage of a finished roll (Vincent 2026-12-21, lib/destockage.ts):
+    // the discount, the reason and the sentence the client will read. The
+    // rolls already flagged keep remise 0 = « remise à fixer ».
+    name: '0128_destockage',
+    sql: `
+ALTER TABLE stock_fini
+  ADD COLUMN destockage_remise smallint NOT NULL DEFAULT 0 CHECK (destockage_remise BETWEEN 0 AND 90),
+  ADD COLUMN destockage_motif text NOT NULL DEFAULT ''
+    CHECK (destockage_motif IN ('', 'fin_de_serie', 'surstock', 'defaut_aspect', 'hors_tolerance')),
+  ADD COLUMN destockage_note text NOT NULL DEFAULT '';
+`,
+  },
 ]
 
 export interface MigrationStatus {

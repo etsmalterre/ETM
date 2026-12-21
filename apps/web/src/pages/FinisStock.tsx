@@ -22,7 +22,7 @@ import {
   MessageSquare,
   Sparkles,
   Gift,
-  Trash2,
+  BadgePercent,
   Scissors,
   Printer,
   Layers,
@@ -76,6 +76,17 @@ import {
   type SearchChip,
   type SearchTagDef,
 } from '@/components/stock/SmartSearchInput'
+import {
+  DESTOCKAGE_VIDE,
+  DestockageBadge,
+  DestockageChamps,
+  corpsDestockage,
+  erreurDestockage,
+  libelleMotif,
+  memeDestockage,
+  saisieDepuis,
+  type SaisieDestockage,
+} from '@/components/stock/Destockage'
 import { RappelButton } from '@/components/rappels/RappelButton'
 import { ProvenanceRow, lienCommandeFil, lienCommandeSst, lienLot, lienLotFil } from '@/components/stock/ProvenanceRow'
 
@@ -102,6 +113,10 @@ interface StockFiniRow {
   second_choix: number | null
   date_saisie: string | null
   destockage: number | null
+  /** Discount in % (0 = not decided), reason and message to the client (components/stock/Destockage.tsx). */
+  destockage_remise: number | null
+  destockage_motif: string | null
+  destockage_note: string | null
   don: number | null
   pointage: string | null
   emplacement: string | null
@@ -193,6 +208,8 @@ function FiniTagPill({ className, icon: Icon, children }: {
   )
 }
 
+const sansRemise = (r: StockFiniRow) => !!r.destockage && !(Number(r.destockage_remise) > 0)
+
 function stockFiniTags(rows: StockFiniRow[], expediesCount: number): SearchTagDef<StockFiniRow>[] {
   const defs: Array<{ key: string; label: string; className: string; icon: React.ElementType; count: number; predicate: (r: StockFiniRow) => boolean }> = [
     {
@@ -206,9 +223,15 @@ function stockFiniTags(rows: StockFiniRow[], expediesCount: number): SearchTagDe
       predicate: (r) => !!r.don,
     },
     {
-      key: 'destockage', label: 'Déstockage', className: 'bg-stone-100 text-stone-700 border-stone-300', icon: Trash2,
+      key: 'destockage', label: 'Déstockage', className: 'bg-stone-100 text-stone-700 border-stone-300', icon: BadgePercent,
       count: rows.filter((r) => !!r.destockage).length,
       predicate: (r) => !!r.destockage,
+    },
+    {
+      // Flagged before the discount existed: what is left to complete.
+      key: 'destockage_a_fixer', label: 'Déstockage sans remise', className: 'bg-stone-100 text-stone-700 border-stone-300', icon: BadgePercent,
+      count: rows.filter(sansRemise).length,
+      predicate: sansRemise,
     },
   ]
   return defs.map((d) => ({
@@ -368,6 +391,9 @@ const EXPORT_COLUMNS: ExportColumn[] = [
   { key: 'second_choix', label: '2ᵉ choix', width: 9, value: (r) => (r.second_choix ? 'Oui' : '') },
   { key: 'don', label: 'Don', width: 6, value: (r) => (r.don ? 'Oui' : '') },
   { key: 'destockage', label: 'Déstockage', width: 11, value: (r) => (r.destockage ? 'Oui' : '') },
+  { key: 'destockage_remise', label: 'Remise déstockage (%)', width: 14, value: (r) => (r.destockage ? Number(r.destockage_remise) || '' : '') },
+  { key: 'destockage_motif', label: 'Raison déstockage', width: 16, value: (r) => libelleMotif(r.destockage_motif) },
+  { key: 'destockage_note', label: 'Message au client', width: 40, value: (r) => r.destockage_note || '' },
 ]
 const EXPORT_COLUMN_KEYS = EXPORT_COLUMNS.map((c) => c.key)
 
@@ -423,6 +449,7 @@ type SortKey =
   | 'emplacement'
   | 'date_saisie'
   | 'observations'
+  | 'destockage_remise'
 
 interface SortState {
   key: SortKey
@@ -448,6 +475,7 @@ const COLUMNS: { key: SortKey; label: string; width: string; align?: 'left' | 'r
   { key: 'emplacement', label: 'Emplacement', width: '7%' },
   { key: 'date_saisie', label: 'Date saisie', width: '7%' },
   { key: 'observations', label: 'Observations', width: '8%' },
+  { key: 'destockage_remise', label: 'Déstockage', width: '9%' },
 ]
 const ICON_COL_WIDTH = '3%'
 const SELECT_COL_WIDTH = '4%' // leading selection box column, edit mode only
@@ -497,6 +525,11 @@ function rowHaystacks(r: StockFiniRow): string[] {
 const ROW_COLLATOR = new Intl.Collator('fr', { numeric: true, sensitivity: 'base' })
 
 function compareRows(a: StockFiniRow, b: StockFiniRow, key: SortKey): number {
+  // Not in déstockage < in déstockage without a discount < by discount.
+  if (key === 'destockage_remise') {
+    const rang = (r: StockFiniRow) => (r.destockage ? Number(r.destockage_remise) || 0 : -1)
+    return rang(a) - rang(b)
+  }
   const va = a[key]
   const vb = b[key]
   if (va == null && vb == null) return 0
@@ -534,14 +567,16 @@ export function FinisStock() {
   const canCut = useHasPermission('cut_stock_fini')
   const canCreate = useHasPermission('create_stock_fini')
   const canSurteindre = useHasPermission('surteindre_stock_fini')
-  // Batch edit ("Édition groupée") writes emplacement/observations, so it needs
-  // edit_stock_fini plus at least one of the two matching sub-permissions.
+  // Batch edit ("Édition groupée") writes emplacement/observations/déstockage, so it
+  // needs edit_stock_fini plus at least one of the matching sub-permissions.
   const canEditRolls = useHasPermission('edit_stock_fini')
   const hasStockageSub = useHasPermission('edit_stock_fini_stockage')
   const hasNotesSub = useHasPermission('edit_stock_fini_notes')
   const canBatchStockage = canEditRolls && hasStockageSub
   const canBatchNotes = canEditRolls && hasNotesSub
-  const canBatchEdit = canBatchStockage || canBatchNotes
+  const hasAffectationSub = useHasPermission('edit_stock_fini_affectation')
+  const canBatchDestockage = canEditRolls && hasAffectationSub
+  const canBatchEdit = canBatchStockage || canBatchNotes || canBatchDestockage
   const [createOpen, setCreateOpen] = useState(false)
 
   // Edit mode — multi-roll selection.
@@ -1051,6 +1086,7 @@ export function FinisStock() {
         ids={[...selectedRollIds]}
         canStockage={canBatchStockage}
         canNotes={canBatchNotes}
+        canDestockage={canBatchDestockage}
         onClose={() => setBatchOpen(false)}
         onSuccess={() => {
           onMutationSuccess()
@@ -1459,6 +1495,7 @@ function BatchEditDialog({
   ids,
   canStockage,
   canNotes,
+  canDestockage,
   onClose,
   onSuccess,
 }: {
@@ -1468,6 +1505,8 @@ function BatchEditDialog({
   canStockage: boolean
   /** edit_stock_fini_notes — gates the Observation field */
   canNotes: boolean
+  /** edit_stock_fini_affectation — gates the Déstockage field */
+  canDestockage: boolean
   onClose: () => void
   onSuccess: () => void
 }) {
@@ -1475,6 +1514,8 @@ function BatchEditDialog({
   const [emplacement, setEmplacement] = useState('')
   const [editObservations, setEditObservations] = useState(false)
   const [observations, setObservations] = useState('')
+  const [editDestockage, setEditDestockage] = useState(false)
+  const [destockage, setDestockage] = useState<SaisieDestockage>({ ...DESTOCKAGE_VIDE, actif: true })
 
   const count = ids.length
 
@@ -1485,6 +1526,8 @@ function BatchEditDialog({
       setEmplacement('')
       setEditObservations(false)
       setObservations('')
+      setEditDestockage(false)
+      setDestockage({ ...DESTOCKAGE_VIDE, actif: true })
     }
   }, [open])
 
@@ -1496,12 +1539,15 @@ function BatchEditDialog({
           ids,
           ...(canStockage && editEmplacement ? { emplacement } : {}),
           ...(canNotes && editObservations ? { observations } : {}),
+          ...(canDestockage && editDestockage ? { destockage: corpsDestockage(destockage) } : {}),
         }),
       }),
     onSuccess: () => onSuccess(),
   })
 
-  const valid = ((canStockage && editEmplacement) || (canNotes && editObservations)) && count > 0
+  const destockageActif = canDestockage && editDestockage
+  const valid = ((canStockage && editEmplacement) || (canNotes && editObservations) || destockageActif)
+    && (!destockageActif || erreurDestockage(destockage) === null) && count > 0
 
   return (
     <Dialog open={open && count > 0} onOpenChange={(o) => !o && onClose()}>
@@ -1581,9 +1627,50 @@ function BatchEditDialog({
           </div>
           )}
 
+          {/* Déstockage — needs the Affectation sub-permission */}
+          {canDestockage && (
+          <div
+            className={cn(
+              'rounded-lg border p-3',
+              editDestockage ? 'border-l-4 border-l-accent/70 bg-accent/[0.03]' : 'border-border/60',
+            )}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-1.5 text-sm font-medium">
+                <BadgePercent className="h-3.5 w-3.5 text-accent" />
+                Déstockage
+              </div>
+              <SwitchPill value={editDestockage} onChange={setEditDestockage} />
+            </div>
+            {editDestockage && (
+              <div className="mt-2.5 space-y-2.5">
+                <div className="grid grid-cols-2 gap-1.5">
+                  {[{ actif: true, label: 'Mettre en déstockage' }, { actif: false, label: 'Retirer du déstockage' }].map((c) => (
+                    <button
+                      key={c.label}
+                      type="button"
+                      aria-pressed={destockage.actif === c.actif}
+                      onClick={() => setDestockage((d) => ({ ...d, actif: c.actif }))}
+                      className={cn(
+                        'h-8 px-2 rounded-md border text-xs font-medium transition-colors cursor-pointer',
+                        destockage.actif === c.actif
+                          ? 'bg-accent text-accent-foreground border-accent'
+                          : 'bg-white border-input hover:bg-accent/10 hover:text-accent',
+                      )}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+                {destockage.actif && <DestockageChamps valeur={destockage} onChange={setDestockage} />}
+              </div>
+            )}
+          </div>
+          )}
+
           {mutation.isError && (
             <p className="text-sm text-destructive">
-              {(mutation.error as Error)?.message || "Erreur lors de l'enregistrement"}
+              {(mutation.error as { body?: { message?: string } })?.body?.message || (mutation.error as Error)?.message || "Erreur lors de l'enregistrement"}
             </p>
           )}
         </div>
@@ -2167,13 +2254,13 @@ const StockRow = memo(function StockRow({
       <td className="px-2 py-1.5 text-muted-foreground truncate" title={row.observations ?? undefined}>
         {row.observations?.trim() || ''}
       </td>
+      <td className="px-2 py-1.5"><DestockageBadge rouleau={row} /></td>
       <td className="px-2 py-1.5 text-right">
         <div className="flex items-center justify-end gap-1">
           {!!row.second_choix && (
             <Badge variant="outline" className="text-[10px] py-0 border-red-300 text-red-700">2C</Badge>
           )}
           {!!row.don && <Gift className="h-3.5 w-3.5 text-amber-600" />}
-          {!!row.destockage && <Trash2 className="h-3.5 w-3.5 text-zinc-500" />}
         </div>
       </td>
     </tr>
@@ -2218,7 +2305,7 @@ const StockFiniCard = memo(function StockFiniCard({
             <Badge variant="outline" className="text-[10px] py-0 border-red-300 text-red-700">2C</Badge>
           )}
           {!!row.don && <Gift className="h-3.5 w-3.5 text-amber-600" />}
-          {!!row.destockage && <Trash2 className="h-3.5 w-3.5 text-zinc-500" />}
+          <DestockageBadge rouleau={row} />
           {row.etat_libelle && <EtatPill libelle={row.etat_libelle} />}
           <RepriseBadge nombre={row.reprises} enReprise={Number(row.IDetat_stock_fini) === 2} />
         </div>
@@ -2340,7 +2427,7 @@ function StockFiniDrawer({ id, onClose, onMutationSuccess, onDirtyChange, saveRe
   const [editConteneur, setEditConteneur] = useState('')
   const [editPointage, setEditPointage] = useState('')
   const [editSecondChoix, setEditSecondChoix] = useState(false)
-  const [editDestockage, setEditDestockage] = useState(false)
+  const [editDestockage, setEditDestockage] = useState<SaisieDestockage>(DESTOCKAGE_VIDE)
   const [editDon, setEditDon] = useState(false)
   const [editPoids, setEditPoids] = useState('')
   const [editMetrage, setEditMetrage] = useState('')
@@ -2355,7 +2442,7 @@ function StockFiniDrawer({ id, onClose, onMutationSuccess, onDirtyChange, saveRe
     conteneur: string
     pointage: string
     secondChoix: boolean
-    destockage: boolean
+    destockage: SaisieDestockage
     don: boolean
     poids: string
     metrage: string
@@ -2393,7 +2480,7 @@ function StockFiniDrawer({ id, onClose, onMutationSuccess, onDirtyChange, saveRe
       conteneur: detail.conteneur ?? '',
       pointage: hfsqlDateToInput(detail.pointage),
       secondChoix: !!detail.second_choix,
-      destockage: !!detail.destockage,
+      destockage: saisieDepuis(detail),
       don: !!detail.don,
       poids: detail.poids != null ? String(round2cell(detail.poids)) : '',
       metrage: detail.metrage != null ? String(round2cell(detail.metrage)) : '',
@@ -2442,8 +2529,15 @@ function StockFiniDrawer({ id, onClose, onMutationSuccess, onDirtyChange, saveRe
       || (parseMlNonFactures(editMlNf) > 0 && editMlNfMotif.trim() !== o.mlNfMotif.trim())
   })()
 
+  // Déstockage: sent only when changed, so a roll still without a discount
+  // can be edited otherwise.
+  const destockageChange = canEditAffectation && !!originalDraftRef.current
+    && !memeDestockage(editDestockage, originalDraftRef.current.destockage)
+  const destockageErreur = destockageChange ? erreurDestockage(editDestockage) : null
+
   const saveMutation = useMutation({
     mutationFn: async () => {
+      if (destockageErreur) throw new Error('destockage_invalide')
       if (mesuresInvalides) throw new Error('mesures_invalides')
       if (mlNfErreur) throw new Error('ml_nf_invalide')
       // Only send the field groups the user may edit — the API 403s on any
@@ -2460,7 +2554,7 @@ function StockFiniDrawer({ id, onClose, onMutationSuccess, onDirtyChange, saveRe
             }
           : {}),
         ...(canEditEtat ? { second_choix: editSecondChoix } : {}),
-        ...(canEditAffectation ? { destockage: editDestockage, don: editDon } : {}),
+        ...(canEditAffectation ? { don: editDon, ...(destockageChange ? { destockage: corpsDestockage(editDestockage) } : {}) } : {}),
         ...mesuresChangees,
       }
       const writePatch = () => Object.keys(patch).length > 0
@@ -2487,6 +2581,7 @@ function StockFiniDrawer({ id, onClose, onMutationSuccess, onDirtyChange, saveRe
       const msg = (err.body as { message?: unknown } | undefined)?.message
       if (err.message === 'mesures_invalides') setSaveError('Poids et métrage : saisissez des nombres positifs.')
       else if (err.message === 'ml_nf_invalide') setSaveError(mlNfErreur)
+      else if (err.message === 'destockage_invalide') setSaveError(destockageErreur)
       else if (typeof msg === 'string') setSaveError(msg)
       else setSaveError("L'enregistrement a échoué. Réessayez ou contactez l'administrateur.")
     },
@@ -2502,7 +2597,7 @@ function StockFiniDrawer({ id, onClose, onMutationSuccess, onDirtyChange, saveRe
     if (editConteneur !== o.conteneur) return true
     if (editPointage !== o.pointage) return true
     if (editSecondChoix !== o.secondChoix) return true
-    if (editDestockage !== o.destockage) return true
+    if (!memeDestockage(editDestockage, o.destockage)) return true
     if (editDon !== o.don) return true
     if (editPoids !== o.poids) return true
     if (editMetrage !== o.metrage) return true
@@ -2971,17 +3066,34 @@ function StockFiniDrawer({ id, onClose, onMutationSuccess, onDirtyChange, saveRe
                       isEditing && canEditAffectation ? (
                         <input
                           type="checkbox"
-                          checked={editDestockage}
-                          onChange={(e) => setEditDestockage(e.target.checked)}
+                          checked={editDestockage.actif}
+                          onChange={(e) => { const actif = e.target.checked; setEditDestockage((d) => ({ ...d, actif })) }}
                           className="h-4 w-4 rounded border-input text-accent focus:ring-2 focus:ring-ring cursor-pointer"
                         />
                       ) : detail.destockage ? (
-                        <Trash2 className="h-3.5 w-3.5 text-zinc-600" />
+                        <DestockageBadge rouleau={detail} />
                       ) : (
                         <span className="text-muted-foreground">Non</span>
                       )
                     }
                   />
+                  {isEditing && canEditAffectation ? (
+                    editDestockage.actif && (
+                      <div className="pt-1.5">
+                        <DestockageChamps valeur={editDestockage} onChange={setEditDestockage} />
+                      </div>
+                    )
+                  ) : !!detail.destockage && (
+                    <>
+                      {!!libelleMotif(detail.destockage_motif) && <KV label="Raison" value={libelleMotif(detail.destockage_motif)} />}
+                      {!!detail.destockage_note && (
+                        <div className="pt-1">
+                          <p className="text-xs text-muted-foreground mb-0.5">Message au client</p>
+                          <p className="text-sm whitespace-pre-wrap break-words">{detail.destockage_note}</p>
+                        </div>
+                      )}
+                    </>
+                  )}
                 </div>
               </DrawerCard>
 

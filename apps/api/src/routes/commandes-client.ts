@@ -63,6 +63,7 @@ import { LIEU_MALTERRE, refusLieuExpedition } from '../lib/lieu-expedition.js'
 import { cloturerCommande, lireALiberer } from '../lib/cloture-commande-client.js'
 import { calcLignePriceClient, expiredContractMessage } from '../lib/pricing-ligne-client.js'
 import { cotesARevoir, appliquerReprix } from '../lib/reprix-associes.js'
+import { appliquerPrixDestockage, prixDestockage, type PrixDestockage } from '../lib/prix-destockage.js'
 import { prixUnitOf, resolveLigneTarifMode } from '../lib/tarif-client.js'
 import { calcTarifSST } from '../lib/pricing-sst.js'
 import { loadClientTvaRate, loadMentionTva } from '../lib/tva.js'
@@ -3096,6 +3097,10 @@ interface RollLite {
   /** Fini only — « Ml non facturés » + motif (lib/ml-non-factures.ts). */
   ml_non_factures?: number
   ml_non_factures_motif?: string | null
+  /** Fini only — in déstockage, its discount in % (0 = not decided) and reason (lib/destockage.ts). */
+  destockage?: number
+  destockage_remise?: number
+  destockage_motif?: string
   /** Fini only — its lot's sheet in Qualité › Suivi lots (0 = none). */
   idsuivilot?: number
   etat_label: string | null
@@ -3184,6 +3189,8 @@ async function fetchAffectationPayload(ctx: ClientLineContext) {
     affecte_total: 0,
     linked: [] as RollLite[],
     available: [] as RollLite[],
+    /** Rolls in déstockage are reserved to the line: the price they give it. */
+    prix_destockage: null as PrixDestockage | null,
   }
   if (ctx.kind === 'none' || ctx.refId <= 0) return base
   const agg = (await lineReservationAggregates([
@@ -3247,12 +3254,12 @@ async function fetchAffectationPayload(ctx: ClientLineContext) {
   const avecTeinture = Number(refRows[0]?.avec_teinture) || 0
   const [linkedRaw, availRaw] = await Promise.all([
     query<any>(
-      `SELECT IDstock_fini, numero, lot, poids, metrage, IDColoris, IDmagasin, second_choix, observations, observation_sst, IDetat_stock_fini, IDligne_expedition, ml_non_factures, ml_non_factures_motif
+      `SELECT IDstock_fini, numero, lot, poids, metrage, IDColoris, IDmagasin, second_choix, observations, observation_sst, IDetat_stock_fini, IDligne_expedition, ml_non_factures, ml_non_factures_motif, destockage, destockage_remise, destockage_motif
        FROM stock_fini WHERE IDligne_commande_client = ${ctx.ligneId}
        ORDER BY date_saisie DESC, IDstock_fini DESC`,
     ),
     query<any>(
-      `SELECT IDstock_fini, numero, lot, poids, metrage, IDColoris, IDmagasin, second_choix, observations, observation_sst, IDetat_stock_fini, IDligne_expedition, ml_non_factures, ml_non_factures_motif
+      `SELECT IDstock_fini, numero, lot, poids, metrage, IDColoris, IDmagasin, second_choix, observations, observation_sst, IDetat_stock_fini, IDligne_expedition, ml_non_factures, ml_non_factures_motif, destockage, destockage_remise, destockage_motif
        FROM stock_fini
        WHERE IDref_fini = ${ctx.refId}
          AND (${ctx.coloriId} = 0 OR IDColoris = ${ctx.coloriId})
@@ -3289,6 +3296,9 @@ async function fetchAffectationPayload(ctx: ClientLineContext) {
     defauts_tricoteur: notesTricoteur.get(Number(r.IDstock_fini))?.defauts_tricoteur ?? null,
     ml_non_factures: Number(r.ml_non_factures) || 0,
     ml_non_factures_motif: r.ml_non_factures_motif ?? null,
+    destockage: Number(r.destockage) || 0,
+    destockage_remise: Number(r.destockage_remise) || 0,
+    destockage_motif: r.destockage_motif ?? '',
     idsuivilot: suivis.get(Number(r.IDstock_fini))?.idsuivilot ?? 0,
     etat_label: ETAT_FINI_LABELS[Number(r.IDetat_stock_fini)] ?? null,
     expediable: isFiniExpediable(r.IDetat_stock_fini, desReception),
@@ -3296,6 +3306,9 @@ async function fetchAffectationPayload(ctx: ClientLineContext) {
   })
   base.linked = linkedFixed.map(toRoll)
   base.available = availFixed.map(toRoll)
+  if (base.linked.some((r) => (r.destockage ?? 0) > 0 && (r.destockage_remise ?? 0) > 0)) {
+    base.prix_destockage = await prixDestockage(ctx.commandeId, ctx.ligneId)
+  }
   return base
 }
 
@@ -3751,6 +3764,32 @@ commandesClientRouter.delete('/:id/lignes/:ligneId/pieces/fini/:stockId', async 
     res.json(await fetchAffectationPayload(ctx))
   } catch (err) {
     console.error('Error unlinking fini from client line:', err)
+    res.status(500).json({ error: 'Internal server error' })
+  }
+})
+
+// Give the line the price its déstockage rolls earn (or the normal one again,
+// once they are taken off). Always a click, never a side effect of reserving.
+commandesClientRouter.post('/:id/lignes/:ligneId/prix-destockage', async (req: Request, res: Response) => {
+  try {
+    if (!(await requireEditCommandes(req, res))) return
+    const commandeId = parseInt(req.params.id, 10)
+    const ligneId = parseInt(req.params.ligneId, 10)
+    if (isNaN(commandeId) || isNaN(ligneId)) { res.status(400).json({ error: 'Invalid ID' }); return }
+    const ctx = await loadClientLineContext(commandeId, ligneId)
+    if (!ctx || ctx.kind !== 'fini') { res.status(404).json({ error: 'Line not found or does not match kind' }); return }
+    if (refuseIfSoldee(res, await loadCommandeSoldee(commandeId))) return
+    const r = await appliquerPrixDestockage(commandeId, ligneId)
+    if (!r.ok) {
+      const message = r.raison === 'facturee' ? 'Ligne déjà facturée : son prix ne change plus.'
+        : r.raison === 'sans_tarif' ? 'Cette ligne n’a pas de prix calculé : saisissez le prix à la main.'
+          : 'Ligne introuvable.'
+      res.status(r.raison === 'introuvable' ? 404 : 409).json({ error: `prix_${r.raison}`, message })
+      return
+    }
+    res.json(await fetchAffectationPayload(ctx))
+  } catch (err) {
+    console.error('Error applying the déstockage price:', err)
     res.status(500).json({ error: 'Internal server error' })
   }
 })

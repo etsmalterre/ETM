@@ -46,6 +46,7 @@ import {
 } from './tarif-client.js'
 import { geom, pickTrancheIndex } from './roll-geometry.js'
 import { findPalierAssocie, type PalierAssocie } from './palier-associe.js'
+import { remiseLigne, rouleauxDeLigne, type RemiseLigne } from './destockage.js'
 
 /** Flag the next-tranche commercial nudge when the extra quantity needed to reach
  *  the next (cheaper) band is ≤ this fraction of the entered quantity. */
@@ -101,6 +102,15 @@ export interface LignePriceResult {
    *  line's own quantity (associated ref of the same coloris on the order —
    *  LIVA #1217). null otherwise. */
   palier_associe: PalierAssocie | null
+  /** Set when rolls in déstockage are reserved to the line: their discount and
+   *  the unit price it gives. `prix` stays the normal one (lib/destockage.ts). */
+  destockage: (RemiseLigne & { prix: number }) | null
+}
+
+/** The unit price the line should carry: the normal one, less the discount of
+ *  its déstockage rolls. What every writer of an automatic price reads. */
+export function prixDeLigne(r: Pick<LignePriceResult, 'prix' | 'destockage'>): number | null {
+  return r.destockage?.prix ?? r.prix
 }
 
 const BASE: LignePriceResult = {
@@ -113,6 +123,7 @@ const BASE: LignePriceResult = {
   contrat_expire: false, contrat_date_expiration: '',
   blocked: false, blocked_reason: null,
   palier_associe: null,
+  destockage: null,
 }
 
 /** DD/MM/YYYY from a YYYYMMDD HFSQL date, '' when malformed. */
@@ -266,11 +277,15 @@ export async function calcLignePriceClient(p: {
     // The band belongs to the molleton: ordering more côte would not move it, so
     // no "order a bit more" nudge.
     const next = palierApplies ? {} : nextTranche(idx, rollSize, p.quantite, priceAt, prix)
+    const remise = remiseLigne(
+      await rouleauxDeLigne(p.IDligne_commande_client ?? 0), p.quantite, p.unite === 3 ? 'metrage' : 'poids',
+    )
     return {
       ...base,
       prix, unite: p.unite, rollSize, nRolls, cleanQty, exact, trancheRolls: tarif.tranches[idx].rolls,
       ...next, priceable: true,
       palier_associe: palierApplies ? palier : null,
+      destockage: remise ? { ...remise, prix: round2(prix * (1 - remise.taux)) } : null,
     }
   }
 
