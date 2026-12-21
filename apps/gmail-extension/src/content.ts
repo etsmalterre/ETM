@@ -5,8 +5,9 @@
 //   - a chip next to the subject; clicking it opens the side panel;
 //   - Tricobot OVER the mail when he waits for the person's answer on it
 //     (overlay.ts: « Est-ce correct ? »).
-//   - Tricobot ON the mail of a BL (presence.ts, Vincent 2026-12-15): over it while a
-//     réception waits for this person in ETM, calm beside it once it is handled.
+//   - Tricobot ON the mail of a BL (presence.ts, Vincent 2026-12-15) or of a purchase
+//     (2026-12-21): over it while a réception waits for this person in ETM, calm beside it
+//     once it is handled.
 // The panel itself is a Chrome side panel, not injected markup, so a Gmail
 // redesign can only break the chip, the overlay's zone and the id detection,
 // never the panel.
@@ -89,11 +90,16 @@ const parDessus: TricobotParDessus | null = connected()
       } catch {
         return perdu
       }
-    })
+    }, () => montrerPresence())
   : null
 
-/** Tricobot on the mail of a BL he handled. */
+/** Tricobot on the mail of a BL or of a purchase he handled. */
 const surLeMail: TricobotSurLeMail | null = connected() ? new TricobotSurLeMail(chrome.runtime.getURL('icons/tricobot-mascot.png')) : null
+
+/** One Tricobot at a time: the question he asks over the mail, and his thanks, come first. */
+function montrerPresence(): void {
+  surLeMail?.montrer(lastBadge?.state === 'ok' && !lastBadge.achat && !parDessus?.present ? (lastBadge.presence ?? null) : null)
+}
 
 /** Gmail comes back to the front while he waits for a validation on the open mail: it may
  *  have been given in ETM meanwhile (he sent the person there). Ask again, at most every 3 s. */
@@ -196,10 +202,8 @@ chrome.runtime.onMessage.addListener((msg: BadgeMessage | RescanMessage, _sender
   if (msg.fil !== undefined && msg.fil !== lastFil) return
   lastBadge = msg
   renderChip(msg)
-  const achat = msg.state === 'ok' ? msg.achat : null
-  parDessus?.proposer(achat)
-  // One Tricobot at a time: a question he asks on the mail comes first.
-  surLeMail?.montrer(msg.state === 'ok' && !achat ? (msg.presence ?? null) : null)
+  parDessus?.proposer(msg.state === 'ok' ? msg.achat : null)
+  montrerPresence()
 })
 
 const observer = new MutationObserver(planifier)

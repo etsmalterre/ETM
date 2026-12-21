@@ -63,6 +63,8 @@ import { entreeTriage, remplacer, TRIAGE_PROMPT_V1, TRIAGE_PROMPT_V3, TRIAGE_PRO
 import { DESTINATAIRES, sousCategorie, transmettre, type Destinataire, type Transmission } from './transmission.js'
 import { noterReleveTriage } from './relais.js'
 import { BL_ENNOBLISSEUR_SLUG } from '../bl-ennoblisseur.js'
+import { ACHATS_SLUG } from '../achats/constantes.js'
+import { libelleVisible } from '../libelles-tricobot.js'
 import { archiverMailRegle } from '../flux-ennoblisseur/archivage-mail.js'
 
 export { TRIAGE_SLUG, TRIAGE_BOITE, TRIAGE_CONTACT }
@@ -164,9 +166,10 @@ export function resumeTriage(res: Pick<ResultatTriage, 'categories' | 'sousCateg
  *  returns the labels now on the mail and the error, if any. */
 async function poserLibelles(t: BoiteTriage, messageId: string, voulus: readonly string[], avantStocke: readonly string[]): Promise<{ libelles: string[]; erreur: string | null }> {
   const avant = [...new Set(avantStocke.map(libelleActuel))]
+  const visible = (nom: string) => libelleVisible(nom, t.cibles.includes(ACHATS_SLUG))
   try {
-    for (const nom of avant.filter((x) => !voulus.includes(x))) await retirerLibelle(t.boite, messageId, await assurerLibelle(t.boite, nom))
-    for (const nom of voulus.filter((x) => !avant.includes(x))) await ajouterLibelle(t.boite, messageId, await assurerLibelle(t.boite, nom))
+    for (const nom of avant.filter((x) => !voulus.includes(x))) await retirerLibelle(t.boite, messageId, await assurerLibelle(t.boite, nom, visible))
+    for (const nom of voulus.filter((x) => !avant.includes(x))) await ajouterLibelle(t.boite, messageId, await assurerLibelle(t.boite, nom, visible))
     return { libelles: [...voulus], erreur: null }
   } catch (err) {
     const erreur = err instanceof Error ? err.message : String(err)

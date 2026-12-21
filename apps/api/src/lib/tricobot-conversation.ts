@@ -21,6 +21,7 @@ import { masquerRunTriage } from './agents/triage/acces.js'
 import { vuesDuFil, type VuePointAchat } from './agents/achats/agent.js'
 import { CATEGORIES } from './agents/triage/categories.js'
 import { BL_ENNOBLISSEUR_BOITE, BL_ENNOBLISSEUR_SLUG, type ResultatBl } from './agents/bl-ennoblisseur.js'
+import { presenceAchat } from './agents/achats/presence-mail.js'
 import { presenceBl, type PresenceMail } from './agents/flux-ennoblisseur/presence-mail.js'
 import { saisiesDesMails, type Saisie } from './agents/flux-ennoblisseur/saisies.js'
 import { FACTURES_SST_BOITE, FACTURES_SST_SLUG, type ResultatFacture } from './agents/factures-sst/agent.js'
@@ -362,6 +363,8 @@ export function construireConversation(e: EntreeConversation): ConversationVue {
     }
     v.achats.push(p)
   }
+  // A BL's mail is told by its BL (one Tricobot per mail).
+  for (const v of messages.values()) v.presence ??= presenceAchat(v.achats)
 
   return {
     boite: e.boite,

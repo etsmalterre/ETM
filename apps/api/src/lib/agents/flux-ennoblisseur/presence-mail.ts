@@ -62,7 +62,7 @@ const jour = (iso: string | null): string => {
 }
 
 /** « par Isabelle Dupont le 12/12 », « par Isabelle Dupont », « le 12/12 » or ''. */
-const signe = (par: string | null, le: string | null): string => [par?.trim() ? `par ${par.trim()}` : '', jour(le) ? `le ${jour(le)}` : ''].filter(Boolean).join(' ')
+export const signe = (par: string | null, le: string | null): string => [par?.trim() ? `par ${par.trim()}` : '', jour(le) ? `le ${jour(le)}` : ''].filter(Boolean).join(' ')
 
 const rouleaux = (n: number) => `${n} rouleau${n > 1 ? 'x' : ''}`
 
@@ -72,7 +72,7 @@ function court(texte: string): string {
   return t.length > 280 ? `${t.slice(0, 279).trimEnd()}…` : t
 }
 
-const point = (phrase: string) => (/[.!?…]$/.test(phrase) ? phrase : `${phrase}.`)
+export const point = (phrase: string) => (/[.!?…]$/.test(phrase) ? phrase : `${phrase}.`)
 
 /** What he says of ONE BL of the mail, null when he has nothing to say of it
  *  (read in observation, a test, a PDF that was no BL). */

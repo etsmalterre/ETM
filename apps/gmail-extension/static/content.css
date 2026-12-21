@@ -154,10 +154,10 @@
 .tricobot-pardessus-doute {
   margin-top: 10px;
   padding: 10px 12px;
-  border: 2px solid #ef4444;
+  border: 1px solid #d4d4d8;
   border-radius: 8px;
-  background: #fef2f2;
-  color: #b91c1c;
+  background: #fafafa;
+  color: #3f3f46;
 }
 .tricobot-pardessus-doute-titre {
   font-weight: 700;
@@ -170,7 +170,7 @@
 .tricobot-pardessus-doute li {
   margin-top: 2px;
   padding-left: 8px;
-  border-left: 2px solid #fca5a5;
+  border-left: 2px solid #d4d4d8;
 }
 .tricobot-pardessus-ligne {
   display: flex;
@@ -293,15 +293,15 @@
 }
 /* The pill of a mail he handled: no red, nothing to do. */
 .tricobot-pastille--calme {
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
   box-shadow: 0 0 0 1px #b9cce2, 0 12px 28px -8px rgba(15, 23, 42, 0.35);
 }
-.tricobot-pastille--calme .tricobot-pastille-titre {
-  color: #143d6b;
-}
-.tricobot-pastille--calme .tricobot-pastille-action {
-  font-weight: 500;
-  color: #3f3f46;
-  text-decoration: none;
+.tricobot-pastille--calme img {
+  width: 38px;
+  height: 38px;
 }
 /* A second BL of the same mail, under the first sentence. */
 .tricobot-pardessus-suite {

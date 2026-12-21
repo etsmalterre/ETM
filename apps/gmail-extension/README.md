@@ -50,7 +50,7 @@ La lecture passe par `GET /api/tricobot/conversation` (`apps/api/src/lib/tricobo
   qui n'est pas correct (obligatoire : c'est la matière de la version suivante) : c'est sa
   fiabilité. Avec un doute : « En autonomie, je ne l'aurais pas traité sans toi », ce qui le
   fait douter, ce qu'il lit, et « J'aurais bien fait ? » Oui / Non (Non dit ce qui lui aurait
-  permis de décider seul) : c'est son discernement ; puis « Je l'enregistre dans ETM et
+  permis de décider seul ; après un Oui, il propose d'expliquer pourquoi, sans l'exiger) : c'est son discernement ; puis « Je l'enregistre dans ETM et
   j'archive ce mail ? », les deux réponses partent ensemble. Un
   clic sur le fond (ou Échap) laisse lire le mail : il attend dans une pastille « Tricobot attend
   ta réponse · Reprendre ». Après un Oui, le mail est archivé par l'API et Gmail revient à la
@@ -73,7 +73,9 @@ La lecture passe par `GET /api/tricobot/conversation` (`apps/api/src/lib/tricobo
     d'autre doit valider) : il reste **à côté du mail, calme**, sans voile ni rouge : petit
     Tricobot et sa bulle en bas à gauche (« C'est bon, j'ai géré ce mail. BL … : 12 rouleaux
     réceptionnés sur la commande 9040, validé par … le 15/12. J'ai archivé ce mail. »), qui se
-    réduit en pastille (×). Il y est aussi sur le mail archivé.
+    réduit en pastille ronde (×), ou d'elle-même après 8 s sans souris dessus (Vincent
+    2026-12-21 : une information ne doit rien cacher). Il y est aussi sur le mail archivé, et,
+    depuis le 2026-12-21, sur un mail d'achat réglé (`achats/presence-mail.ts`).
   - Quand Gmail revient au premier plan pendant qu'il attend, la page redemande l'état (la
     réception a pu être validée dans ETM entre-temps) et il passe seul à la forme calme.
   - ⚠️ **Les phrases viennent de l'API**, jamais de l'extension

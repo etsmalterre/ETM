@@ -131,7 +131,12 @@ export class TricobotParDessus {
   /** A point offered while he was finishing with the previous one. */
   private suivant: PointAchat | null | undefined
 
-  constructor(private readonly mascotte: string, private readonly envoyer: Envoi) {}
+  constructor(
+    private readonly mascotte: string,
+    private readonly envoyer: Envoi,
+    /** He has finished and left the mail. */
+    private readonly parti: () => void = () => {},
+  ) {}
 
   /** The point Tricobot waits for an answer on (null: none). Called on every badge. */
   proposer(p: PointAchat | null): void {
@@ -152,6 +157,12 @@ export class TricobotParDessus {
     this.texte = ''
     this.justifie = null
     this.dessiner()
+  }
+
+  /** Whether he is over the mail or waits in his pill, his goodbye included: the calm
+   *  Tricobot (presence.ts) then stays away. */
+  get present(): boolean {
+    return this.point !== null
   }
 
   /** The conversation changed, or the extension was reloaded: he leaves at once. */
@@ -286,7 +297,8 @@ export class TricobotParDessus {
     // Both answers leave together.
     if (this.etape === 'suite') {
       const justifie = this.justifie === true
-      const zoneTexte = justifie ? null : this.champ('C’est ce qui me fera progresser. (obligatoire)')
+      // After a « Oui » the why is offered, never asked for (Vincent 2026-12-21).
+      const zoneTexte = this.champ(justifie ? 'Ça m’aidera à reconnaître les cas comme celui-ci. (facultatif)' : 'C’est ce qui me fera progresser. (obligatoire)')
       const manque = () => !justifie && !this.texte.trim()
       const avec = () => ({ justifie, ...(this.texte.trim() ? { commentaire: this.texte.trim() } : {}) })
       const boutons = p.applicable
@@ -295,10 +307,10 @@ export class TricobotParDessus {
             bouton('Non, laisse-le', 'contour', () => void this.repondre({ type: 'laisser', ...avec() }), occupe || manque()),
           ]
         : [bouton('D’accord', 'primaire', () => void this.repondre({ type: 'laisser', ...avec() }), occupe || manque())]
-      zoneTexte?.addEventListener('input', () => { for (const b of boutons) b.disabled = this.envoiEnCours || manque() })
+      zoneTexte.addEventListener('input', () => { for (const b of boutons) b.disabled = this.envoiEnCours || manque() })
       return [
         el('p', `${RACINE}-titre`, justifie ? 'D’accord, j’ai bien fait de te demander.' : 'D’accord, j’aurais pu le traiter seul.'),
-        justifie ? null : el('p', `${RACINE}-question`, 'Qu’est-ce qui m’aurait permis de décider seul ?'),
+        el('p', `${RACINE}-question`, justifie ? 'Tu veux m’expliquer pourquoi ?' : 'Qu’est-ce qui m’aurait permis de décider seul ?'),
         zoneTexte,
         this.lu(p),
         erreur,
@@ -436,6 +448,7 @@ export class TricobotParDessus {
       this.fermer()
       if (retourBoite) window.location.hash = '#inbox'
       else if (suivant) this.proposer(suivant)
+      this.parti()
     }, 2400)
   }
 }

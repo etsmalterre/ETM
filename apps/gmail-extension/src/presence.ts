@@ -11,7 +11,9 @@
 //     veil (or Échap) lets the person read the mail: he waits in his pill.
 //   - nothing to do for this person (handled, received alone, or waiting for
 //     someone else): he stays beside the mail, CALM, no veil, no red: a small
-//     Tricobot and his bubble at the bottom left, which folds into a pill.
+//     Tricobot and his bubble at the bottom left. It is information, and it covers a bit of
+//     the mail: after REPLI_MS it folds by itself into a small round pill that covers nothing
+//     (Vincent 2026-12-21), a click unfolds it. Never while the mouse or the focus is on it.
 //
 // Red is an action to take now, never a state (the rule of every Malterre app).
 
@@ -21,6 +23,9 @@ import type { PresenceAffichee } from './types'
 const RACINE = 'tricobot-pardessus'
 const CALME = 'tricobot-surmail'
 const PASTILLE = 'tricobot-pastille'
+
+/** How long the calm bubble stays before it folds by itself. */
+const REPLI_MS = 8000
 
 /** What is drawn: redrawn only when it changes (Gmail re-renders all the time). */
 const cle = (p: PresenceAffichee): string => JSON.stringify([p.messageId, p.etat, p.pourToi, p.titre, p.lignes, p.consigne, p.url, p.lien?.libelle])
@@ -33,6 +38,11 @@ export class TricobotSurLeMail {
   private readonly consultes = new Set<string>()
   /** The mails whose calm bubble the person folded. */
   private readonly replies = new Set<string>()
+  /** The mail whose bubble the person unfolded: it stays until they fold it. */
+  private ouvert: string | null = null
+  /** The mail whose bubble folded by itself, for this visit only: he shows again next time. */
+  private efface: string | null = null
+  private minuterie: number | undefined
 
   constructor(private readonly mascotte: string) {}
 
@@ -41,7 +51,10 @@ export class TricobotSurLeMail {
     if (!p) return this.fermer()
     const meme = this.p !== null && cle(this.p) === cle(p)
     // The réception was validated meanwhile: he says it, unfolded.
-    if (this.p && this.p.messageId === p.messageId && this.p.etat === 'attend' && p.etat === 'fait') this.replies.delete(p.messageId)
+    if (this.p && this.p.messageId === p.messageId && this.p.etat === 'attend' && p.etat === 'fait') {
+      this.replies.delete(p.messageId)
+      this.efface = null
+    }
     this.p = p
     if (meme && this.racine?.isConnected) return
     this.dessiner()
@@ -49,6 +62,9 @@ export class TricobotSurLeMail {
 
   /** The conversation changed, or the extension was reloaded: he leaves at once. */
   fermer(): void {
+    window.clearTimeout(this.minuterie)
+    this.ouvert = null
+    this.efface = null
     cancelAnimationFrame(this.raf)
     document.removeEventListener('keydown', this.surTouche, true)
     this.racine?.remove()
@@ -84,7 +100,26 @@ export class TricobotSurLeMail {
     if (!this.p) return
     if (r) this.replies.add(this.p.messageId)
     else this.replies.delete(this.p.messageId)
+    this.ouvert = r ? null : this.p.messageId
+    this.efface = null
     this.dessiner()
+  }
+
+  /** Fold the calm bubble by itself, unless the person unfolded it. */
+  private replierSeul(parole: HTMLElement, p: PresenceAffichee): void {
+    if (this.ouvert === p.messageId) return
+    const lancer = () => {
+      window.clearTimeout(this.minuterie)
+      this.minuterie = window.setTimeout(() => {
+        if (this.p?.messageId !== p.messageId || parole.matches(':hover, :focus-within')) return
+        this.efface = p.messageId
+        this.dessiner()
+      }, REPLI_MS)
+    }
+    parole.addEventListener('mouseenter', () => window.clearTimeout(this.minuterie))
+    parole.addEventListener('mouseleave', lancer)
+    parole.addEventListener('focusout', lancer)
+    lancer()
   }
 
   /** Follow Gmail's main pane every frame (a resize, the side panel opening). */
@@ -94,7 +129,11 @@ export class TricobotSurLeMail {
       const racine = this.racine
       if (!racine) return
       const r = zone()
-      if (racine.classList.contains(PASTILLE)) Object.assign(racine.style, { left: `${r.left + 16}px`, top: `${r.top + r.height - 76}px` })
+      if (racine.classList.contains(PASTILLE)) {
+        // The calm one is small and stands in the margin, left of Gmail's « Répondre ».
+        const calme = racine.classList.contains(`${PASTILLE}--calme`)
+        Object.assign(racine.style, { left: `${r.left + (calme ? 10 : 16)}px`, top: `${r.top + r.height - (calme ? 58 : 76)}px` })
+      }
       else Object.assign(racine.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` })
       this.raf = requestAnimationFrame(pas)
     }
@@ -111,8 +150,10 @@ export class TricobotSurLeMail {
   private pastille(titre: string, action: string, calme: boolean, onclick: () => void): HTMLElement {
     const b = el('button', `${PASTILLE}${calme ? ` ${PASTILLE}--calme` : ''}`)
     b.type = 'button'
-    b.title = action
-    b.append(this.image(''), el('span', '', el('span', `${PASTILLE}-titre`, titre), el('span', `${PASTILLE}-action`, action)))
+    b.title = calme ? `${titre} ${action}` : action
+    if (calme) b.setAttribute('aria-label', `${titre} ${action} : voir ce qu’il en dit`)
+    if (calme) b.append(this.image(''))
+    else b.append(this.image(''), el('span', '', el('span', `${PASTILLE}-titre`, titre), el('span', `${PASTILLE}-action`, action)))
     b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); onclick() })
     return b
   }
@@ -130,6 +171,7 @@ export class TricobotSurLeMail {
 
   private dessiner(): void {
     const p = this.p
+    window.clearTimeout(this.minuterie)
     cancelAnimationFrame(this.raf)
     document.removeEventListener('keydown', this.surTouche, true)
     this.racine?.remove()
@@ -138,7 +180,7 @@ export class TricobotSurLeMail {
 
     if (this.voile(p)) this.racine = this.parDessus(p)
     else if (p.etat === 'attend' && p.pourToi) this.racine = this.pastille('Tricobot attend ta validation', 'Reprendre', false, () => this.consulter(false))
-    else if (this.replies.has(p.messageId)) this.racine = this.pastille('Tricobot', p.etat === 'fait' ? 'a géré ce mail' : 'a traité ce mail', true, () => this.replier(false))
+    else if (this.replies.has(p.messageId) || this.efface === p.messageId) this.racine = this.pastille('Tricobot', p.etat === 'fait' ? 'a géré ce mail' : 'a traité ce mail', true, () => this.replier(false))
     else this.racine = this.calme(p)
     document.body.append(this.racine)
     this.suivre()
@@ -195,6 +237,7 @@ export class TricobotSurLeMail {
     )
     const parole = el('div', `${CALME}-parole`, this.image(`${CALME}-mascotte`), bulle)
     laisserDefiler(parole)
+    this.replierSeul(parole, p)
     racine.append(parole)
     return racine
   }

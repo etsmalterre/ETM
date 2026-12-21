@@ -148,7 +148,9 @@ export function badgeSummary(conv: Conversation): BadgeSummary | null {
   if (facture) parts.push(`facture ${facture.numero}`)
   const attente = achatEnAttente(conv)
   const achat = attente ?? last.achats?.[last.achats.length - 1]
-  if (achat) parts.push(ACHAT_DIT[achat.etat])
+  // What the mail said (« Commande annulée le 18/12/2026 »), worded by the API: « achat
+  // enregistré » on a cancellation misled (Vincent 2026-12-21).
+  if (achat) parts.push((achat.etat === 'enregistre' && achat.information) || ACHAT_DIT[achat.etat])
   if (parts.length === 0) parts.push('traité')
   return { text: parts.join(' · '), attention: attente !== null || conv.messages.some(m => aVerifier(m) || m.presence?.etat === 'attend') }
 }

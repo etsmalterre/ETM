@@ -357,6 +357,11 @@ runs, libellés Gmail, notification `notif_agent_bl`) ; seul le nom change.
       quand). Il dit « préparé », jamais « enregistré » : en supervisé rien
       n'est réceptionné avant la validation. Les phrases sont faites par l'API
       (une mise à jour de l'extension attend la review du store).
+    - **Dans Gmail, seuls les libellés des mails où un agent a agi se voient** (Vincent
+      2026-12-21, `libelles-tricobot.ts` `libelleVisible`) : « BL traité », « BL à
+      vérifier », et « Achat » dans une boîte dont les achats sont suivis. Ceux du
+      Triage restent posés mais **masqués** (la recherche les trouve ; le tri se lit
+      dans la console). Réglage des boîtes : `scripts/masquer-libelles-tricobot.ts`.
     - **Le mail s'archive tout seul quand tout y est réglé**
       (`archivage-mail.ts`, `mailRegle`) : au geste qui juge le dernier point du
       mail dans ETM (valider, corriger à la réception, « pas à réceptionner »,
@@ -644,7 +649,8 @@ le mail. Le widget « Suivi des achats » du tableau de bord montre les achats e
     - *avec un doute* : « J'ai lu ce mail. **En autonomie, je ne l'aurais pas traité
       sans toi.** » suivi de ce qui le fait douter et de ce qu'il lit, puis « **J'aurais
       bien fait ?** » Oui / Non ; Non dit ce qui lui aurait permis de décider seul
-      (obligatoire). C'est son **Discernement**. Vient ensuite « Je l'enregistre dans
+      (obligatoire) ; après un Oui, le pourquoi est proposé, facultatif (Vincent
+      2026-12-21). C'est son **Discernement**. Vient ensuite « Je l'enregistre dans
       ETM et j'archive ce mail ? » Oui / « Non, laisse-le » ; les deux réponses partent
       ensemble (`appliquer` / `laisser` avec `justifie`).
     - la part des mails sans doute est son **Autonomie**.
@@ -657,6 +663,10 @@ le mail. Le widget « Suivi des achats » du tableau de bord montre les achats e
   lecteurs de la boîte (`triage/acces.ts` : `lecteurAgent`, `masquerRunTriage`), dans
   Agents IA, dans l'extension et dans le widget. Un pilote qui ne lit pas la boîte voit
   les chiffres, l'expéditeur, l'objet et la date.
+- **Une fois le mail réglé, il reste à côté, calme** (Vincent 2026-12-21, comme sur un BL ;
+  `achats/presence-mail.ts`) : « C'est bon, j'ai géré ce mail », ce qu'il y a pris, qui l'a
+  validé. Grand, voilé et rouge = à traiter ; petit et calme = pour information. La bulle
+  calme se replie seule en une petite pastille ronde.
 - **L'archivage** retire le mail de la boîte de réception (`archiverMessage`,
   `gmail-reader.ts`), **en production seulement** : une API de dev ne déplace jamais un
   vrai mail. Un mail qu'il n'a pas pu archiver reste en boîte, et il le dit.

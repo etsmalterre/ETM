@@ -45,6 +45,7 @@ describe('badgeSummary (a chip only where Tricobot handled a mail as an agent)',
   it('a purchase mail: waiting for the answer, then what became of it', () => {
     expect(badgeSummary(conv([message({ achats: [achat()] })]))).toEqual({ text: 'attend ta réponse', attention: true })
     expect(badgeSummary(conv([message({ achats: [achat({ etat: 'enregistre', question: null })] })]))).toEqual({ text: 'achat enregistré', attention: false })
+    expect(badgeSummary(conv([message({ achats: [achat({ etat: 'enregistre', question: null, information: 'Commande annulée le 18/12/2026' })] })]))?.text).toBe('Commande annulée le 18/12/2026')
     expect(badgeSummary(conv([message({ achats: [achat({ etat: 'refuse', question: null })] })]))?.text).toBe('achat non enregistré')
   })
 })

@@ -987,7 +987,8 @@ function renderMessage(m: Message): HTMLElement {
     'div',
     { class: 'card' },
     h('div', { class: 'card-head' }, h('strong', {}, nomExpediteur(m.de)), ` · ${formatDate(m.date)}`),
-    m.presence ? renderPresence(m.presence) : null,
+    // A purchase has its own card, with the same facts.
+    m.presence && !m.achats?.length ? renderPresence(m.presence) : null,
     m.triage ? renderTriage(m.triage) : null,
     ...m.bl.map(renderBl),
     ...m.factures.map(renderFacture),

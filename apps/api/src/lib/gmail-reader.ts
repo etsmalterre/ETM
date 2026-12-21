@@ -216,20 +216,24 @@ export async function lirePieceJointe(mailbox: string, messageId: string, attach
 
 const libelles = new Map<string, string>()
 
+/** Gmail's two settings of a label: in the left column, and on the mails of a list. */
+const visibilite = (visible: boolean) => ({ labelListVisibility: visible ? 'labelShow' : 'labelHide', messageListVisibility: visible ? 'show' : 'hide' })
+
 /** Id of a user label, created on first use. A nested name (« Tricobot/Transport »)
- *  creates its parents first, so Gmail shows it under them. */
-export async function assurerLibelle(mailbox: string, nom: string): Promise<string> {
+ *  creates its parents first, so Gmail shows it under them. `visible`: whether a label
+ *  created here shows in Gmail (an existing one keeps its setting). */
+export async function assurerLibelle(mailbox: string, nom: string, visible: (nom: string) => boolean = () => true): Promise<string> {
   const k = `${mailbox}|${nom}`
   const cached = libelles.get(k)
   if (cached) return cached
-  if (nom.includes('/')) await assurerLibelle(mailbox, nom.slice(0, nom.lastIndexOf('/')))
+  if (nom.includes('/')) await assurerLibelle(mailbox, nom.slice(0, nom.lastIndexOf('/')), visible)
   const g = client(mailbox)
   const list = await g.users.labels.list({ userId: 'me' })
   let id = list.data.labels?.find((l) => l.name === nom)?.id ?? null
   if (!id) {
     const created = await g.users.labels.create({
       userId: 'me',
-      requestBody: { name: nom, labelListVisibility: 'labelShow', messageListVisibility: 'show' },
+      requestBody: { name: nom, ...visibilite(visible(nom)) },
     })
     id = created.data.id ?? null
   }
@@ -263,9 +267,18 @@ export async function desarchiverMessage(mailbox: string, messageId: string): Pr
 // ── Label administration (scripts/renommer-libelles-tricobot.ts) ──
 
 /** The mailbox's user labels (system ones left out). */
-export async function listerLibellesUtilisateur(mailbox: string): Promise<Array<{ id: string; nom: string }>> {
+export async function listerLibellesUtilisateur(mailbox: string): Promise<Array<{ id: string; nom: string; visible: boolean }>> {
   const r = await client(mailbox).users.labels.list({ userId: 'me' })
-  return (r.data.labels ?? []).filter((l) => l.type === 'user' && l.id && l.name).map((l) => ({ id: l.id!, nom: l.name! }))
+  return (r.data.labels ?? []).filter((l) => l.type === 'user' && l.id && l.name).map((l) => ({
+    id: l.id!, nom: l.name!,
+    // Gmail leaves the settings out when they are the default (shown).
+    visible: l.labelListVisibility !== 'labelHide' && l.messageListVisibility !== 'hide',
+  }))
+}
+
+/** Shows or hides a label; the mails keep it and a search still finds them. */
+export async function reglerVisibiliteLibelle(mailbox: string, id: string, visible: boolean): Promise<void> {
+  await client(mailbox).users.labels.patch({ userId: 'me', id, requestBody: visibilite(visible) })
 }
 
 /** Renames a label in place: same id, every mail keeps it. */
