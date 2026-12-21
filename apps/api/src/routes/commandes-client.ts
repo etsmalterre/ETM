@@ -89,6 +89,7 @@ import { ECRU_CONSUMED_ERROR, ennoSupplyBuckets, liveEcruRolls, type EnnoEcruRow
 import {
   ECRU_AT_DYER_MESSAGE, RESERVATION_MISFIT_ERROR, ecruStillAtDyer, findReservationMisfits, misfitMessage, reservationFitsDyeLine,
 } from '../lib/reservation-teinture.js'
+import { colorisEcruDeBase } from '../lib/ecru-de-base.js'
 import { chargerAutresLignes } from '../lib/enno-autres-lignes.js'
 import { adresseADefinirRow, isAdresseADefinir, withAdresseADefinir } from '../lib/adresse-a-definir.js'
 import { filEtmSql } from '../lib/fil-gere-etm.js'
@@ -3603,7 +3604,7 @@ async function fetchSupplyPayload(ctx: ClientLineContext): Promise<SupplyPayload
     ecruRefId = Number(r[0]?.IDref_ecru) || 0
     rendement = Number(r[0]?.rendement) || 0
     const avecTeinture = Number(r[0]?.avec_teinture) || 0
-    if (ecruRefId > 0) ecruColoris = await ennoInputColoriIds(ecruRefId, avecTeinture, ctx.coloriId)
+    if (ecruRefId > 0) ecruColoris = await ennoInputColoriIds(ecruRefId, avecTeinture, ctx.coloriId, ctx.refId)
   } else {
     ecruRefId = ctx.refId
     // A tombé de métier is knitted and sold by the kg: no rendement (ref_ecru.rendement retired
@@ -4159,14 +4160,24 @@ async function resolveSousTraitantTypes(ids: number[]): Promise<Map<number, numb
 // target fini coloris. Legacy's "écru disponible" panel counts only the "ecru"
 // base — so we must too (without this, ref 029A/MATEL showed 485 kg = all coloris
 // instead of 256.30 kg = the ecru base). Returns the base colori_ecru ids for a
-// ref (normally exactly one); empty ⇒ this ref has no "ecru" coloris, in which
-// case callers fall back to the whole pool rather than hide everything.
-async function naturalEcruColoriIds(ecruRefId: number): Promise<number[]> {
+// ref (normally exactly one). Some refs name their base otherwise (« ecru/ecru »,
+// « natural », « crudonata »): the base is then the one on the fini's fiche
+// (lib/ecru-de-base.ts, LIVA #1469). Empty ⇒ neither is known, in which case
+// callers fall back to the whole pool rather than hide everything.
+async function naturalEcruColoriIds(ecruRefId: number, finiRefId: number): Promise<number[]> {
   if (ecruRefId <= 0) return []
-  const rows = await query<{ IDcolori_ecru: number }>(
-    `SELECT IDcolori_ecru FROM colori_ecru WHERE IDref_ecru = ${ecruRefId} AND reference = 'ecru'`,
+  const [coloris, fiche] = await Promise.all([
+    query<{ IDcolori_ecru: number; reference: string | null }>(
+      `SELECT IDcolori_ecru, reference FROM colori_ecru WHERE IDref_ecru = ${ecruRefId}`,
+    ),
+    finiRefId > 0
+      ? query<{ IDcolori_ecru: number | null }>(`SELECT IDcolori_ecru FROM ref_fini WHERE IDref_fini = ${finiRefId}`)
+      : [],
+  ])
+  return colorisEcruDeBase(
+    coloris.map((c) => ({ id: Number(c.IDcolori_ecru) || 0, reference: c.reference ?? '' })),
+    Number(fiche[0]?.IDcolori_ecru) || 0,
   )
-  return rows.map((r) => Number(r.IDcolori_ecru)).filter((x) => x > 0)
 }
 
 // Which colori_ecru can feed this client line's ennoblissement? Branches on
@@ -4178,9 +4189,9 @@ async function naturalEcruColoriIds(ecruRefId: number): Promise<number[]> {
 //    040A gris8985 ← écru 040 gris8985), NOT from the "ecru" base. Without
 //    this branch, a 040A/gris8985 line wrongly showed the 040/ecru pool.
 //    Line without a coloris ⇒ empty (callers fall back to the whole pool).
-async function ennoInputColoriIds(ecruRefId: number, avecTeinture: number, lineColoriId: number): Promise<number[]> {
+async function ennoInputColoriIds(ecruRefId: number, avecTeinture: number, lineColoriId: number, finiRefId: number): Promise<number[]> {
   if (avecTeinture === 0) return lineColoriId > 0 ? [lineColoriId] : []
-  return naturalEcruColoriIds(ecruRefId)
+  return naturalEcruColoriIds(ecruRefId, finiRefId)
 }
 
 async function fetchEnnoAvailableRolls(ctx: ClientLineContext, magasinId = 0) {
@@ -4209,7 +4220,7 @@ async function fetchEnnoAvailableRolls(ctx: ClientLineContext, magasinId = 0) {
   // client line (flagged reserved_elsewhere) so the user sees the whole base
   // pool — the create step guards the reservation. When magasinId>0 scope to
   // that location.
-  const ecruColoris = await ennoInputColoriIds(ecruRefId, avecTeinture, ctx.coloriId)
+  const ecruColoris = await ennoInputColoriIds(ecruRefId, avecTeinture, ctx.coloriId, ctx.refId)
   const coloriFilter = ecruColoris.length > 0 ? ` AND IDcolori_ecru IN (${ecruColoris.join(',')})` : ''
   const magFilter = magasinId > 0 ? ` AND IDmagasin = ${magasinId}` : ''
   // Same orphan-roll exclusion as the by-location aggregate (fetchEnnoLocations) so the
@@ -4404,7 +4415,7 @@ commandesClientRouter.put('/:id/lignes/:ligneId/matiere/ecru', async (req: Reque
     )
     const ecruRefId = Number(ref[0]?.IDref_ecru) || 0
     if (ecruRefId <= 0) { res.status(400).json({ error: 'sans_ecru', message: "La référence finie n'a pas de tombé de métier." }); return }
-    const coloris = await ennoInputColoriIds(ecruRefId, Number(ref[0]?.avec_teinture) || 0, ctx.coloriId)
+    const coloris = await ennoInputColoriIds(ecruRefId, Number(ref[0]?.avec_teinture) || 0, ctx.coloriId, ctx.refId)
     const rows = await query<any>(
       `SELECT IDstock_ecru, numero, IDref_ecru, IDcolori_ecru, IDsociete, IDligne_commande_client, IDcommande_donation,
               IDref_commande_affectation, IDligne_expedition_ETM
@@ -4519,7 +4530,7 @@ async function fetchEnnoLocations(ctx: ClientLineContext) {
   // count only the natural "ecru" base (color-knitted variants aren't dyeable —
   // the per-location totals match legacy); wash-only finis count the line's own
   // colori_ecru (their input tombé de métier is knitted in that coloris).
-  const ecruColoris = await ennoInputColoriIds(ecruRefId, avecTeinture, ctx.coloriId)
+  const ecruColoris = await ennoInputColoriIds(ecruRefId, avecTeinture, ctx.coloriId, ctx.refId)
   if (ecruColoris.length > 0) {
     const names = await resolveEcruColoris(ecruColoris)
     base.ecru_coloris_label = Array.from(new Set(ecruColoris.map((id) => (names.get(id) ?? '').trim()).filter(Boolean))).join(', ')
@@ -4704,7 +4715,7 @@ async function fetchTricoStockFil(ctx: ClientLineContext) {
     const avecTeinture = Number(r[0]?.avec_teinture) || 0
     // Same coloris restriction as the écru-disponible pool: dyed finis knit the
     // natural "ecru" base; wash-only finis knit the line's own colori_ecru.
-    if (ecruRefId > 0) ecruColoris = await ennoInputColoriIds(ecruRefId, avecTeinture, ctx.coloriId)
+    if (ecruRefId > 0) ecruColoris = await ennoInputColoriIds(ecruRefId, avecTeinture, ctx.coloriId, ctx.refId)
   } else {
     ecruRefId = ctx.refId
     // A tombé de métier is knitted and sold by the kg: no rendement (ref_ecru.rendement retired
@@ -4862,7 +4873,7 @@ async function resolveTricoEcru(ctx: ClientLineContext): Promise<{ ecruRefId: nu
     ecruRefId = Number(r[0]?.IDref_ecru) || 0
     rendement = Number(r[0]?.rendement) || 0
     const avecTeinture = Number(r[0]?.avec_teinture) || 0
-    if (ecruRefId > 0) ecruColoris = await ennoInputColoriIds(ecruRefId, avecTeinture, ctx.coloriId)
+    if (ecruRefId > 0) ecruColoris = await ennoInputColoriIds(ecruRefId, avecTeinture, ctx.coloriId, ctx.refId)
   } else if (ctx.kind === 'ecru') {
     ecruRefId = ctx.refId
     // A tombé de métier is knitted and sold by the kg: no rendement (ref_ecru.rendement retired
