@@ -4,7 +4,8 @@
 // Env: MISTRAL_API_KEY (read lazily — dotenv runs in index.ts after ESM
 // import hoisting).
 //
-// Prices are USD, mistral.ai/pricing/api as of 2026-09-22. They only feed the
+// Prices are USD, mistral.ai/pricing/api as of 2026-09-22 (Large: Large 4,
+// 2026-12-21). They only feed the
 // « Coûts » tab — an estimate, never an invoice.
 
 const BASE = 'https://api.mistral.ai/v1'
@@ -17,7 +18,7 @@ export const OCR_PAGE_USD = 0.004
 export const CHAT_MODELS: Record<string, { label: string; inUsd: number; outUsd: number }> = {
   'mistral-small-latest': { label: 'Mistral Small', inUsd: 0.15, outUsd: 0.6 },
   'mistral-medium-latest': { label: 'Mistral Medium', inUsd: 1.5, outUsd: 7.5 },
-  'mistral-large-latest': { label: 'Mistral Large', inUsd: 0.5, outUsd: 1.5 },
+  'mistral-large-latest': { label: 'Mistral Large', inUsd: 0.7, outUsd: 2.1 },
   'ministral-8b-latest': { label: 'Ministral 8B', inUsd: 0.15, outUsd: 0.15 },
 }
 
@@ -110,8 +111,19 @@ export async function ocrPdf(pdf: Buffer): Promise<OcrResult> {
 
 // ── Structured chat ──────────────────────────────────────
 
+/** A string, or blocks on a reasoning model (« thinking » first, then « text »):
+ *  Mistral Large 4, behind mistral-large-latest since November 2026. */
+type ChatContent = string | Array<{ type: string; text?: string }> | null
+
+/** The answer of a chat message, without the model's reasoning. */
+export function texteReponse(content: ChatContent | undefined): string {
+  if (!content) return ''
+  if (typeof content === 'string') return content
+  return content.filter((b) => b.type === 'text').map((b) => b.text ?? '').join('')
+}
+
 interface ChatResponse {
-  choices: Array<{ message: { content: string } }>
+  choices: Array<{ message: { content: ChatContent } }>
   usage: ChatUsage
 }
 
@@ -139,7 +151,7 @@ export async function chatJson(opts: {
     ],
     response_format: { type: 'json_schema', json_schema: { name: opts.schemaName, schema: opts.schema, strict: true } },
   })
-  const raw = j.choices[0]?.message?.content ?? ''
+  const raw = texteReponse(j.choices[0]?.message?.content)
   const t = raw.replace(/```json|```/g, '').trim()
   const data = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1))
   return { data, raw, usage: j.usage, usd: chatCostUsd(opts.model, j.usage) }
