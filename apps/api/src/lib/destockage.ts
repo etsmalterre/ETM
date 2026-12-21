@@ -30,7 +30,8 @@ export const MOTIFS_DESTOCKAGE = {
 } as const
 export type MotifDestockage = keyof typeof MOTIFS_DESTOCKAGE
 
-export const REMISE_MAX = 90
+/** The only discounts (Vincent 2026-12-21: no free value). Mirrored in the web component. */
+export const REMISES = [20, 30, 50]
 export const NOTE_MAX = 300
 
 export interface Destockage {
@@ -51,9 +52,7 @@ export function validerDestockage(saisie: unknown): SaisieDestockage {
   if (typeof s.actif !== 'boolean') return { ok: false, message: 'Déstockage : saisie invalide.' }
   if (!s.actif) return { ok: true, valeur: { ...AUCUN } }
   const remise = Number(s.remise)
-  if (!Number.isInteger(remise) || remise < 1 || remise > REMISE_MAX) {
-    return { ok: false, message: `Déstockage : indiquez une remise entre 1 et ${REMISE_MAX} %.` }
-  }
+  if (!REMISES.includes(remise)) return { ok: false, message: 'Déstockage : choisissez la remise.' }
   const motif = String(s.motif ?? '')
   if (!Object.hasOwn(MOTIFS_DESTOCKAGE, motif)) {
     return { ok: false, message: 'Déstockage : choisissez la raison.' }

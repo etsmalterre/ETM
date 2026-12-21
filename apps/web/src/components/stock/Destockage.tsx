@@ -18,8 +18,8 @@ export const MOTIFS_DESTOCKAGE = [
   { id: 3, cle: 'defaut_aspect', primary: 'Défaut d’aspect' },
   { id: 4, cle: 'hors_tolerance', primary: 'Hors tolérance' },
 ]
-const REMISES_USUELLES = [20, 30, 50]
-const REMISE_MAX = 90
+/** The only discounts (Vincent 2026-12-21: no free field). Same list as the API's REMISES. */
+const REMISES = [20, 30, 50]
 const NOTE_MAX = 300
 
 export const libelleMotif = (cle: string | null | undefined) =>
@@ -58,10 +58,7 @@ export const memeDestockage = (a: SaisieDestockage, b: SaisieDestockage) =>
 /** Same rule as the API's validerDestockage; null when it can be saved. */
 export function erreurDestockage(s: SaisieDestockage): string | null {
   if (!s.actif) return null
-  const v = Number(s.remise)
-  if (!s.remise.trim() || !Number.isInteger(v) || v < 1 || v > REMISE_MAX) {
-    return `Déstockage : indiquez une remise entre 1 et ${REMISE_MAX} %.`
-  }
+  if (!REMISES.includes(Number(s.remise))) return 'Déstockage : choisissez la remise.'
   if (!libelleMotif(s.motif)) return 'Déstockage : choisissez la raison.'
   return null
 }
@@ -99,9 +96,9 @@ export function DestockageChamps({ valeur, onChange }: {
   return (
     <div className="space-y-2.5">
       <div>
-        <label htmlFor={`${id}-remise`} className="block text-xs text-muted-foreground mb-1">Remise</label>
+        <p className="text-xs text-muted-foreground mb-1">Remise</p>
         <div className="flex items-center gap-1.5">
-          {REMISES_USUELLES.map((r) => (
+          {REMISES.map((r) => (
             <button
               key={r}
               type="button"
@@ -117,18 +114,6 @@ export function DestockageChamps({ valeur, onChange }: {
               {r} %
             </button>
           ))}
-          <span className="relative inline-flex ml-auto">
-            <input
-              id={`${id}-remise`}
-              type="text"
-              inputMode="numeric"
-              value={valeur.remise}
-              onChange={(e) => onChange({ ...valeur, remise: e.target.value.replace(/\D/g, '').slice(0, 2) })}
-              placeholder="Autre"
-              className={cn(champ, 'h-8 w-20 pl-2 pr-6 text-right tabular-nums')}
-            />
-            <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">%</span>
-          </span>
         </div>
       </div>
       <div>

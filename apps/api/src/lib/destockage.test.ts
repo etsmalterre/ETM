@@ -9,7 +9,7 @@ describe('validerDestockage', () => {
   it('needs a discount and a reason', () => {
     expect(validerDestockage({ actif: true, remise: 30, motif: 'surstock', note: ' Fin de saison ' }))
       .toEqual({ ok: true, valeur: { actif: true, remise: 30, motif: 'surstock', note: 'Fin de saison' } })
-    for (const remise of [0, -5, 91, 12.5, 'x', undefined]) {
+    for (const remise of [0, -20, 25, 90, 12.5, 'x', undefined]) {
       expect(validerDestockage({ actif: true, remise, motif: 'surstock' }).ok).toBe(false)
     }
     for (const motif of ['', 'autre', 'toString', undefined]) {
