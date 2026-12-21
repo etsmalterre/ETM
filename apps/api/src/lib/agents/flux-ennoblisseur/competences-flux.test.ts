@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { apportMesures, mesurer } from '../competences.js'
+import { apportMesures, mesurer, type PointMesure } from '../competences.js'
 import type { AgentRun, Evaluation } from '../store.js'
-import { pointsBl, referenceBl } from './competences-flux.js'
+import { pointSelonPilote, pointsBl, referenceBl } from './competences-flux.js'
 
 const par = { id: 1, nom: 'Pilote' }
 const run = (o: Partial<AgentRun>): AgentRun => ({
@@ -90,5 +90,33 @@ describe('what a BL run is about', () => {
     expect(referenceBl(run({ resultat: { resolution: { lot: 'MA109675' }, extraction: { numero_bordereau: '109675A' } } }))).toBe('Lot MA109675')
     expect(referenceBl(run({ resultat: { resolution: null, extraction: { numero_bordereau: '109675A' } } }))).toBe('BL 109675A')
     expect(referenceBl(run({ statut: 'erreur', resultat: {} }))).toBeNull()
+  })
+})
+
+describe('a pilot’s score set in Agents IA over a stored point', () => {
+  const point = (o: Partial<PointMesure>): PointMesure => ({ decision: 'saisie', statut: 'validee', le: '2026-12-17T10:13:00Z', proposition: null, ...o })
+  const pilote = (n: Evaluation['note'], avant: Evaluation['avant'] = null): Evaluation => ({ ...note(n), avant })
+
+  it('has the last word: a correction judged unfair, a BL done alone and checked (2026-12-21)', () => {
+    const points = [
+      pointSelonPilote(point({ statut: 'corrigee' }), pilote('reussite', note('echec'))),
+      pointSelonPilote(point({ statut: 'autonome', autonome: true }), pilote('reussite')),
+    ]
+    expect(points[1].autonome).toBe(true)
+    expect(mesurer(points)).toMatchObject({ fiabilite: { num: 2, den: 2 }, nonRevus: 0 })
+    expect(pointSelonPilote(point({}), pilote('echec'))).toMatchObject({ statut: 'corrigee' })
+  })
+
+  it('settles an aide: was it right to ask?', () => {
+    const aide = point({ decision: 'aide', statut: 'a_revoir' })
+    expect(pointSelonPilote(aide, pilote('reussite'))).toMatchObject({ statut: 'resolue', douteJustifie: true })
+    expect(pointSelonPilote(aide, pilote('echec'))).toMatchObject({ statut: 'resolue', douteJustifie: false })
+  })
+
+  it('leaves the point alone without a pilot’s score, or once ETM scored the run again', () => {
+    const p = point({ statut: 'corrigee' })
+    expect(pointSelonPilote(p, null)).toBe(p)
+    expect(pointSelonPilote(p, undefined)).toBe(p)
+    expect(pointSelonPilote(p, note('echec'))).toBe(p)
   })
 })

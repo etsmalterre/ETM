@@ -210,6 +210,10 @@ Ce que fait la personne, et ce que ça compte :
   veut dire « a agi sans demander », en supervisé aussi. Pas encore montré : le
   BL tiré seul et rendu à une personne parce qu'un contrôle s'est levé
   (`ecriture.seulRefuse`).
+- **La note d'un pilote dans la console a le dernier mot sur le Score** (2026-12-21,
+  BL, `pointSelonPilote`) : lue par-dessus le point au calcul, jamais écrite dans
+  `saisie_agent`, dont le statut pilote aussi la réception et l'archivage du mail.
+  Une correction faite ensuite dans ETM remplace la note et compte à nouveau.
 - Modifier à la main une valeur que Tricobot a écrite et qui attendait sa
   validation compte comme une correction (« modifiée depuis la ligne »).
 - Le score reste binaire par point, comme partout ailleurs (`retours.ts`) : un

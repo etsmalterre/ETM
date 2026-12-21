@@ -12,7 +12,7 @@
 // (`runsDesCompetences`).
 
 import type { ModeCompetence, PointMesure } from '../competences.js'
-import { noteBinaire, type AgentRun } from '../store.js'
+import { noteBinaire, type AgentRun, type Evaluation } from '../store.js'
 import { saisiesDeCompetence, pointDe } from './saisies.js'
 import type { BilanObservation } from './observation.js'
 
@@ -99,6 +99,19 @@ export function pointsBl(runs: readonly AgentRun[]): PointMesure[] {
   return out
 }
 
+/** A stored BL point under the score a pilot set on its run in Agents IA, when there is
+ *  one (`avant` present: only that route writes it): the pilot has the last word, so the
+ *  Score and the runs list always say the same thing (Vincent 2026-12-21: 91 % with
+ *  nothing but +1 in the list). Read, never written on the point: `saisie_agent.statut`
+ *  also drives the réception (a roll corrected later, the order's card) and the mail's
+ *  archiving. A later correction in ETM replaces the run's score, and counts again. Pure. */
+export function pointSelonPilote(p: PointMesure, e: Evaluation | null | undefined): PointMesure {
+  if (!e || e.avant === undefined) return p
+  const juste = noteBinaire(e.note) === 'reussite'
+  if (p.decision === 'aide') return { ...p, statut: 'resolue', douteJustifie: juste }
+  return { ...p, statut: juste ? 'validee' : 'corrigee' }
+}
+
 /** What a BL run is about, in a word, for the « Référence » column of the runs
  *  list (Vincent 2026-11-11): its lot once resolved, else the bordereau as
  *  printed, else nothing (an error, a PDF that was no BL). Pure. */
@@ -128,7 +141,8 @@ export const COMPETENCES_FLUX: readonly CompetenceDef[] = [
       const saisies = await saisiesDeCompetence(slug, 'bl', v ?? undefined)
       const avecPoint = new Set(saisies.map((s) => s.runId))
       const anciens = runs.filter((r) => !avecPoint.has(r.id) && (v === null || r.version === v))
-      return [...pointsBl(anciens), ...saisies.map(pointDe)]
+      const notes = new Map(runs.map((r) => [r.id, r.evaluation]))
+      return [...pointsBl(anciens), ...saisies.map((x) => pointSelonPilote(pointDe(x), notes.get(x.runId)))]
     },
   },
 ]
