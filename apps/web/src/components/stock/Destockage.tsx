@@ -51,6 +51,18 @@ export function saisieDepuis(r: RouleauDestockage): SaisieDestockage {
   }
 }
 
+/** What several rolls share, to open « Édition groupée » on their real state:
+ *  in déstockage only when they ALL are, each field only when it is the same everywhere. */
+export function saisieCommune(rouleaux: RouleauDestockage[]): { valeur: SaisieDestockage; nbActifs: number; differents: boolean } {
+  const saisies = rouleaux.map(saisieDepuis)
+  const nbActifs = saisies.filter((s) => s.actif).length
+  if (nbActifs === 0 || nbActifs < saisies.length) return { valeur: DESTOCKAGE_VIDE, nbActifs, differents: false }
+  const premier = saisies[0]
+  const commun = (k: 'remise' | 'motif' | 'note') => (saisies.every((s) => s[k] === premier[k]) ? premier[k] : '')
+  const valeur = { actif: true, remise: commun('remise'), motif: commun('motif'), note: commun('note') }
+  return { valeur, nbActifs, differents: saisies.some((s) => !memeDestockage(s, valeur)) }
+}
+
 export const memeDestockage = (a: SaisieDestockage, b: SaisieDestockage) =>
   a.actif === b.actif
   && (!a.actif || (a.remise === b.remise && a.motif === b.motif && a.note.trim() === b.note.trim()))

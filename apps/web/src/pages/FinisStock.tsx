@@ -84,6 +84,7 @@ import {
   erreurDestockage,
   libelleMotif,
   memeDestockage,
+  saisieCommune,
   saisieDepuis,
   type SaisieDestockage,
 } from '@/components/stock/Destockage'
@@ -1084,6 +1085,7 @@ export function FinisStock() {
       <BatchEditDialog
         open={batchOpen}
         ids={[...selectedRollIds]}
+        rolls={(rows ?? []).filter((r) => selectedRollIds.has(r.IDstock_fini))}
         canStockage={canBatchStockage}
         canNotes={canBatchNotes}
         canDestockage={canBatchDestockage}
@@ -1493,6 +1495,7 @@ function SwitchPill({
 function BatchEditDialog({
   open,
   ids,
+  rolls,
   canStockage,
   canNotes,
   canDestockage,
@@ -1501,6 +1504,8 @@ function BatchEditDialog({
 }: {
   open: boolean
   ids: number[]
+  /** The selected rolls: the Déstockage switch opens on their state */
+  rolls: StockFiniRow[]
   /** edit_stock_fini_stockage — gates the Emplacement field */
   canStockage: boolean
   /** edit_stock_fini_notes — gates the Observation field */
@@ -1514,8 +1519,10 @@ function BatchEditDialog({
   const [emplacement, setEmplacement] = useState('')
   const [editObservations, setEditObservations] = useState(false)
   const [observations, setObservations] = useState('')
-  const [editDestockage, setEditDestockage] = useState(false)
-  const [destockage, setDestockage] = useState<SaisieDestockage>({ ...DESTOCKAGE_VIDE, actif: true })
+  // The switch IS the rolls' state (on = in déstockage), as in the drawer.
+  const [destockageDepart, setDestockageDepart] = useState(() => saisieCommune([]))
+  const [destockage, setDestockage] = useState<SaisieDestockage>(DESTOCKAGE_VIDE)
+  const [destockageTouche, setDestockageTouche] = useState(false)
 
   const count = ids.length
 
@@ -1526,10 +1533,27 @@ function BatchEditDialog({
       setEmplacement('')
       setEditObservations(false)
       setObservations('')
-      setEditDestockage(false)
-      setDestockage({ ...DESTOCKAGE_VIDE, actif: true })
+      const depart = saisieCommune(rolls)
+      setDestockageDepart(depart)
+      setDestockage(depart.valeur)
+      setDestockageTouche(false)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- read at opening only: a list refresh must not wipe the form
   }, [open])
+
+  const { nbActifs, differents } = destockageDepart
+  const mixte = nbActifs > 0 && nbActifs < count
+  // On a mixed selection « off » is no state shared by the rolls: only a click there means « take them out ».
+  const destockageChange = canDestockage && destockageTouche
+    && (mixte ? true : !memeDestockage(destockage, destockageDepart.valeur))
+  const destockageHint = destockageChange && !destockage.actif
+    ? `${nbActifs} rouleau${nbActifs > 1 ? 'x seront retirés' : ' sera retiré'} du déstockage.`
+    : mixte && !destockageChange
+      ? `${nbActifs} rouleau${nbActifs > 1 ? 'x' : ''} sur ${count} ${nbActifs > 1 ? 'sont' : 'est'} déjà en déstockage.`
+      : mixte || (differents && destockage.actif)
+        ? 'La même remise, la même raison et le même message iront sur tous les rouleaux.'
+        : null
+  const changerDestockage = (v: SaisieDestockage) => { setDestockage(v); setDestockageTouche(true) }
 
   const mutation = useMutation({
     mutationFn: () =>
@@ -1539,15 +1563,14 @@ function BatchEditDialog({
           ids,
           ...(canStockage && editEmplacement ? { emplacement } : {}),
           ...(canNotes && editObservations ? { observations } : {}),
-          ...(canDestockage && editDestockage ? { destockage: corpsDestockage(destockage) } : {}),
+          ...(destockageChange ? { destockage: corpsDestockage(destockage) } : {}),
         }),
       }),
     onSuccess: () => onSuccess(),
   })
 
-  const destockageActif = canDestockage && editDestockage
-  const valid = ((canStockage && editEmplacement) || (canNotes && editObservations) || destockageActif)
-    && (!destockageActif || erreurDestockage(destockage) === null) && count > 0
+  const valid = ((canStockage && editEmplacement) || (canNotes && editObservations) || destockageChange)
+    && (!destockageChange || erreurDestockage(destockage) === null) && count > 0
 
   return (
     <Dialog open={open && count > 0} onOpenChange={(o) => !o && onClose()}>
@@ -1569,8 +1592,8 @@ function BatchEditDialog({
           </div>
 
           <p className="text-xs text-muted-foreground">
-            Activez un champ pour l'appliquer à tous les rouleaux sélectionnés. Un champ activé
-            mais vide efface la valeur existante.
+            Ce que vous changez s'applique à tous les rouleaux sélectionnés. Un emplacement ou une
+            observation activé mais vide efface la valeur existante.
           </p>
 
           {/* Emplacement — needs the Stockage sub-permission */}
@@ -1632,7 +1655,7 @@ function BatchEditDialog({
           <div
             className={cn(
               'rounded-lg border p-3',
-              editDestockage ? 'border-l-4 border-l-accent/70 bg-accent/[0.03]' : 'border-border/60',
+              destockage.actif ? 'border-l-4 border-l-accent/70 bg-accent/[0.03]' : 'border-border/60',
             )}
           >
             <div className="flex items-center justify-between gap-3">
@@ -1640,29 +1663,12 @@ function BatchEditDialog({
                 <BadgePercent className="h-3.5 w-3.5 text-accent" />
                 Déstockage
               </div>
-              <SwitchPill value={editDestockage} onChange={setEditDestockage} />
+              <SwitchPill value={destockage.actif} onChange={(actif) => changerDestockage({ ...destockage, actif })} />
             </div>
-            {editDestockage && (
-              <div className="mt-2.5 space-y-2.5">
-                <div className="grid grid-cols-2 gap-1.5">
-                  {[{ actif: true, label: 'Mettre en déstockage' }, { actif: false, label: 'Retirer du déstockage' }].map((c) => (
-                    <button
-                      key={c.label}
-                      type="button"
-                      aria-pressed={destockage.actif === c.actif}
-                      onClick={() => setDestockage((d) => ({ ...d, actif: c.actif }))}
-                      className={cn(
-                        'h-8 px-2 rounded-md border text-xs font-medium transition-colors cursor-pointer',
-                        destockage.actif === c.actif
-                          ? 'bg-accent text-accent-foreground border-accent'
-                          : 'bg-white border-input hover:bg-accent/10 hover:text-accent',
-                      )}
-                    >
-                      {c.label}
-                    </button>
-                  ))}
-                </div>
-                {destockage.actif && <DestockageChamps valeur={destockage} onChange={setDestockage} />}
+            {destockageHint && <p className="mt-1.5 text-xs text-muted-foreground">{destockageHint}</p>}
+            {destockage.actif && (
+              <div className="mt-2.5">
+                <DestockageChamps valeur={destockage} onChange={changerDestockage} />
               </div>
             )}
           </div>
