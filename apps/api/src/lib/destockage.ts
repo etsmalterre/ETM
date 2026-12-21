@@ -21,9 +21,8 @@ import { mpsPg } from './mps-pg.js'
 import { partFacturee, type RouleauFacturable } from './ml-non-factures.js'
 
 /** The reasons, as the client reads them. Mirrored in apps/web components/stock/Destockage.tsx
- *  and in the CHECK of migration 0128. */
+ *  The CHECK of migration 0128 also allows `fin_de_serie`, dropped before release (Vincent). */
 export const MOTIFS_DESTOCKAGE = {
-  fin_de_serie: 'Fin de série',
   surstock: 'Surstock',
   defaut_aspect: 'Défaut d’aspect',
   hors_tolerance: 'Hors tolérance',

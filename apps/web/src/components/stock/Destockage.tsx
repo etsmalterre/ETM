@@ -11,9 +11,8 @@ import { BadgePercent } from 'lucide-react'
 import { PopoverSelect } from '@/components/ui/popover-select'
 import { cn } from '@/lib/utils'
 
-/** Same keys as the API's MOTIFS_DESTOCKAGE (and the CHECK of migration 0128). */
+/** Same keys as the API's MOTIFS_DESTOCKAGE. */
 export const MOTIFS_DESTOCKAGE = [
-  { id: 1, cle: 'fin_de_serie', primary: 'Fin de série' },
   { id: 2, cle: 'surstock', primary: 'Surstock' },
   { id: 3, cle: 'defaut_aspect', primary: 'Défaut d’aspect' },
   { id: 4, cle: 'hors_tolerance', primary: 'Hors tolérance' },
