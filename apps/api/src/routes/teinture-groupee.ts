@@ -18,8 +18,8 @@ import { faitsLignesClient, statutLigneClient, SEUIL_EXPEDIE, type FaitsLigneCli
 import { nomUtilisateur } from '../lib/stock-fini-mesures.js'
 import { resolveLigneTarifMode } from '../lib/tarif-client.js'
 import {
-  achatsArticle, articleTeint, candidatsDe, clientsSollicites, exemplePrix, finiLibre, invitationsLignes, lignesOuvertes, mailInvitation,
-  noterInvitation, prochainPalier, REPONSE_MAX_J, REPONSE_MIN_J, REPONSE_PROPOSEE_J, type Candidat, type Invitation,
+  achatsArticle, articleTeint, clientsSollicites, colorisPartage, deuxNiveaux, exemplePrix, finiLibre, invitationsLignes, lignesOuvertes, mailInvitation,
+  mailOccasion, noterInvitation, prochainPalier, REPONSE_MAX_J, REPONSE_MIN_J, REPONSE_PROPOSEE_J, tarifsReference, type Candidat, type Invitation,
 } from '../lib/teinture-groupee.js'
 import {
   ALLOW_DEV_SKIP_SEND, dernierJourReponse, destinatairesClient, emailBody, requireEditCommandes, resolveClientNames,
@@ -62,7 +62,9 @@ interface Proposition {
   /** YYYYMMDD */
   reponse_proposee: string
   reponse_max: string
-  candidats: (Candidat & { nom: string })[]
+  /** `autre_coloris`: the coloris it last bought the fabric in, when it never took this one (the second
+   *  level, a commercial offer); null for a buyer of this very coloris. The latter come first. */
+  candidats: (Candidat & { nom: string; autre_coloris: string | null; exemple: boolean })[]
 }
 
 /** Who can be invited to a line's dyeing, null when there is nothing to propose. */
@@ -74,19 +76,28 @@ async function proposition(l: LigneRow, f: FaitsLigneClient, idclient: number): 
   const palier = prochainPalier(art.bandes, kg)
   if (kg <= 0) return null
 
-  let candidats = candidatsDe(await achatsArticle(l.ref, l.coloris, idclient), { rendement: art.rendement, kgLigne: kg, bandes: art.bandes })
+  const [achats, partage] = await Promise.all([achatsArticle(l.ref, idclient), colorisPartage(l.coloris)])
+  const niveaux = deuxNiveaux(achats, l.coloris, partage, { rendement: art.rendement, kgLigne: kg, bandes: art.bandes })
+  const autres = new Set(niveaux.autreColoris.map((c) => c.idclient))
+  let candidats = [...niveaux.memeColoris, ...niveaux.autreColoris]
   if (candidats.length === 0) return null
   const libre = await finiLibre(l.ref, l.coloris)
   if ((l.unite === 3 ? libre.metrage : libre.poids) >= reste * SEUIL_EXPEDIE) return null
 
   const ids = candidats.map((c) => c.idclient)
-  const [sollicites, ouvertes] = await Promise.all([clientsSollicites(ids), lignesOuvertes(l.ref, l.coloris, ids)])
+  const [sollicites, toutesOuvertes, tarifs] = await Promise.all([clientsSollicites(ids), lignesOuvertes(l.ref, ids), tarifsReference(l.ref, [...autres])])
+  // A buyer of this coloris waits for this coloris; the others for the fabric, whatever its colour.
+  const ouvertes = toutesOuvertes.filter((o) => autres.has(o.idclient) || o.idcolori === l.coloris)
   const faits = await faitsDe(ouvertes.map((o) => ({ ...o, ref: l.ref })))
   const enAttente = new Set(ouvertes.filter((o) => statutLigneClient(faits.get(o.id)!, '').etat !== 'expediee').map((o) => o.idclient))
   candidats = candidats.filter((c) => !sollicites.has(c.idclient) && !enAttente.has(c.idclient))
   // Not in its catalogue any more, or at contract prices: nothing to offer.
-  const modes = await Promise.all(candidats.map((c) => resolveLigneTarifMode({ IDclient: c.idclient, type: 2, IDreference: l.ref, IDcolori: l.coloris })))
-  candidats = candidats.filter((_, i) => modes[i] && modes[i]!.tarif_mode !== 'contrat')
+  const offrables = await Promise.all(candidats.map(async (c) => {
+    if (autres.has(c.idclient)) { const t = tarifs.get(c.idclient); return !!t && !t.contrat }
+    const m = await resolveLigneTarifMode({ IDclient: c.idclient, type: 2, IDreference: l.ref, IDcolori: l.coloris })
+    return !!m && m.tarif_mode !== 'contrat'
+  }))
+  candidats = candidats.filter((_, i) => offrables[i])
   if (candidats.length === 0) return null
 
   const ecruPret = f.nbEcruLibre > 0 && f.expedie + f.pret + f.ecruLibre >= l.quantite * SEUIL_EXPEDIE
@@ -98,7 +109,7 @@ async function proposition(l: LigneRow, f: FaitsLigneClient, idclient: number): 
   const proposee = ajouterJoursOuvres(aujourdhuiYmd(), REPONSE_PROPOSEE_J)
 
   const [labels, noms] = await Promise.all([
-    resolveLineLabels([{ IDreference: l.ref, IDcolori: l.coloris, type_kind: 2 }]),
+    resolveLineLabels([l.coloris, ...candidats.map((c) => c.idcolori)].map((IDcolori) => ({ IDreference: l.ref, IDcolori, type_kind: 2 }))),
     resolveClientNames(candidats.map((c) => c.idclient)),
   ])
   return {
@@ -108,7 +119,12 @@ async function proposition(l: LigneRow, f: FaitsLigneClient, idclient: number): 
     tenable: !!attente && (ecruPret || statutLigneClient(f, '').etat === 'tricotage'),
     reponse_proposee: proposee < max ? proposee : max,
     reponse_max: max,
-    candidats: candidats.map((c) => ({ ...c, nom: noms.get(c.idclient) ?? `Client ${c.idclient}` })),
+    candidats: candidats.map((c) => ({
+      ...c, nom: noms.get(c.idclient) ?? `Client ${c.idclient}`,
+      autre_coloris: autres.has(c.idclient) ? resolveColorisLabel(labels, c.idcolori, 2, l.ref) : null,
+      // Its margin is negotiated on the coloris it buys: the standard price of this one is not its price.
+      exemple: !tarifs.get(c.idclient)?.coefficient,
+    })),
   }
 }
 
@@ -178,9 +194,16 @@ teintureGroupeeRouter.get('/:id/teinture-groupee/:ligneId/clients/:idclient/emai
     if (!i) return
     const [recipients, exemple] = await Promise.all([
       destinatairesClient(i.c.idclient),
-      exemplePrix({ idclient: i.c.idclient, idref: i.ref, idcolori: i.coloris, quantite: i.c.quantite, unite: i.c.unite, kgLigne: i.p.kg }),
+      i.c.exemple
+        ? exemplePrix({ idclient: i.c.idclient, idref: i.ref, idcolori: i.coloris, quantite: i.c.quantite, unite: i.c.unite, kgLigne: i.p.kg, autreColoris: i.c.autre_coloris != null })
+        : null,
     ])
-    res.json({ recipients, ...mailInvitation({ article: i.p.article, dernier: i.c.dernier, reponseLe: i.reponseLe, exemple }) })
+    res.json({
+      recipients,
+      ...(i.c.autre_coloris != null
+        ? mailOccasion({ article: i.p.article, reponseLe: i.reponseLe, exemple })
+        : mailInvitation({ article: i.p.article, dernier: i.c.dernier, reponseLe: i.reponseLe, exemple })),
+    })
   } catch (err) {
     console.error('Error preparing a grouped dyeing invitation:', err)
     res.status(500).json({ error: 'Internal server error' })

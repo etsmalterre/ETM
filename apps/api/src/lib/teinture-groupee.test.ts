@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { baisseTeinture, candidatsDe, mailInvitation, prixGroupe, prixReconnu, prochainPalier, type Achat } from './teinture-groupee.js'
+import { baisseTeinture, candidatsDe, deuxNiveaux, mailInvitation, mailOccasion, prixGroupe, prixReconnu, prochainPalier, type Achat } from './teinture-groupee.js'
 
 // MATEL's « simple teinture » (extract).
 const bandes = [
@@ -11,7 +11,7 @@ const bandes = [
   { quantite_mini: 81, quantite_maxi: 300, prix: 8.05 },
   { quantite_mini: 301, quantite_maxi: 999999, prix: 4.82 },
 ]
-const achat = (idclient: number, idcommande: number, date: string, quantite: number, unite = 3): Achat => ({ idclient, idcommande, date, quantite, unite })
+const achat = (idclient: number, idcommande: number, date: string, quantite: number, unite = 3, idcolori = 7): Achat => ({ idclient, idcolori, idcommande, date, quantite, unite })
 
 describe('prochainPalier', () => {
   it('names the next cheaper band and the missing kilos', () => {
@@ -52,6 +52,28 @@ describe('candidatsDe', () => {
   })
 })
 
+describe('deuxNiveaux', () => {
+  const p = { rendement: 2, kgLigne: 60, bandes }
+  const achats = [achat(1, 10, '20260301', 100), achat(1, 11, '20260401', 100, 3, 8), achat(2, 20, '20260501', 100, 3, 8), achat(2, 20, '20260501', 60, 3, 9)]
+  it('puts a buyer of the coloris in the first level only, the others in the second', () => {
+    const r = deuxNiveaux(achats, 7, true, p)
+    expect(r.memeColoris.map((c) => c.idclient)).toEqual([1])
+    expect(r.autreColoris.map((c) => c.idclient)).toEqual([2])
+    // One order, two coloris: two dyeings of 50 and 30 kg, not one of 80.
+    expect(r.autreColoris[0]).toMatchObject({ achats: 1, kg: 40, idcolori: 8 })
+  })
+  it('never offers a colour that belongs to one client', () => {
+    const r = deuxNiveaux(achats, 7, false, p)
+    expect(r.memeColoris).toHaveLength(1)
+    expect(r.autreColoris).toEqual([])
+  })
+  it('wants a real saving for the second level', () => {
+    // 100 kg join 90: same band, nothing to offer; 70 kg join 60: 9.40 → 8.05, 14 %.
+    expect(deuxNiveaux([achat(2, 20, '20260501', 200, 3, 8)], 7, true, { ...p, kgLigne: 90 }).autreColoris).toEqual([])
+    expect(deuxNiveaux([achat(2, 20, '20260501', 140, 3, 8)], 7, true, p).autreColoris[0]).toMatchObject({ baisse: 14 })
+  })
+})
+
 describe('prixGroupe', () => {
   const p = { normal: 20.67, teinteKg: 14, kg: 21, kgLigne: 200, bandes, unite: 3, rendement: 2.5 }
   it('takes off the dyeing saving only, per metre', () => {
@@ -88,5 +110,14 @@ describe('mailInvitation', () => {
     expect(m.body).toContain('avant le 04/01/2027')
     expect(m.body).toContain('dernière commande le 12/08/2026')
     expect(m.body).not.toMatch(/autre client|un client/i)
+  })
+})
+
+describe('mailOccasion', () => {
+  it('offers the colour, without the usual purchases, another client or an invitation to join', () => {
+    const m = mailOccasion({ article: '128A - 0806 Rouge Malterre', reponseLe: '20270104', exemple: { quantite: 51, unite: 3, normal: 20.67, groupe: 17.4 } })
+    expect(m.body).toContain('17,40 € HT le mètre** au lieu de ~~20,67 €~~')
+    expect(m.body).toContain('avant le 04/01/2027')
+    expect(m.subject + m.body).not.toMatch(/autre client|un client|joindre|rejoi|dernière commande|déjà commandé|habitu/i)
   })
 })

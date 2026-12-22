@@ -16,6 +16,17 @@
 //     prices, has the article in its catalogue, has none already on order, and was not written to in the
 //     last DELAI_ENTRE_SOLLICITATIONS_J days.
 //
+// Second level (Vincent 2026-12-22), a commercial offer and no longer common sense: the clients who buy
+// the same fabric in OTHER coloris only, for whom the pass is a chance to have it in this colour for less.
+// Shown apart, with its own mail. Its extra conditions:
+//   • the coloris is a shared one (`colorisPartage`): a colour developed for one client, or that one client
+//     alone has ever bought, is never offered to another. Measured on a year: two thirds of the cards
+//     would have done so (Le slip français's colours to other brands);
+//   • the dyeing costs the client BAISSE_MIN_AUTRE_COLORIS % less at least;
+//   • it has no contract price on the reference, whatever the coloris, and no open order of it: the offer
+//     would compete with what it has just ordered.
+// Measured on a year, orders really dyed afterwards: 34 with the same coloris alone, 52 with this level.
+//
 // ⚠️ What the invited client reads never says that another client is ordering, nor who (some would guess):
 // « nous préparons une teinture ». One mail per client, never two clients in one mail.
 // ⚠️ The mail's example price (`exemplePrix`) gives back the DYEING saving only, on the client's own price for
@@ -37,6 +48,9 @@ export const PLUS_PETITE_TEINTURE_KG = 10
 export const REPONSE_PROPOSEE_J = 5
 export const REPONSE_MIN_J = 3
 export const REPONSE_MAX_J = 20
+
+/** % off the dyer's price under which the fabric in another coloris is no opportunity */
+export const BAISSE_MIN_AUTRE_COLORIS = 10
 
 export interface BandeTeinture { quantite_mini: number; quantite_maxi: number; prix: number }
 
@@ -63,6 +77,7 @@ export function baisseTeinture(bandes: readonly BandeTeinture[], kg: number, ajo
 
 export interface Achat {
   idclient: number
+  idcolori: number
   idcommande: number
   /** YYYYMMDD */
   date: string
@@ -73,11 +88,13 @@ export interface Achat {
 
 export interface Candidat {
   idclient: number
+  /** coloris of its last order */
+  idcolori: number
   /** orders of the article over HISTORIQUE_MOIS */
   achats: number
   /** YYYYMMDD of the last one */
   dernier: string
-  /** its usual quantity (median per order), in the unit of its last order */
+  /** its usual quantity (median per order and coloris), in the unit of its last order */
   quantite: number
   unite: number
   kg: number
@@ -100,20 +117,38 @@ export function candidatsDe(achats: readonly Achat[], p: { rendement: number; kg
   for (const a of achats) parClient.set(a.idclient, [...(parClient.get(a.idclient) ?? []), a])
   const out: Candidat[] = []
   for (const [idclient, xs] of parClient) {
-    // Several lines of one order are one purchase.
-    const parCommande = new Map<number, number>()
-    for (const a of xs) parCommande.set(a.idcommande, (parCommande.get(a.idcommande) ?? 0) + kgDe(a.quantite, a.unite))
-    const kg = mediane([...parCommande.values()])
+    // Several lines of one order in one coloris are one dyeing; two coloris are two.
+    const parTeinture = new Map<string, number>()
+    for (const a of xs) {
+      const cle = `${a.idcommande}-${a.idcolori}`
+      parTeinture.set(cle, (parTeinture.get(cle) ?? 0) + kgDe(a.quantite, a.unite))
+    }
+    const kg = mediane([...parTeinture.values()])
     if (kg < PLUS_PETITE_TEINTURE_KG) continue
     const dernier = xs.reduce((m, a) => (a.date > m.date ? a : m))
     out.push({
-      idclient, achats: parCommande.size, dernier: dernier.date, unite: dernier.unite, kg,
+      idclient, idcolori: dernier.idcolori, achats: new Set(xs.map((a) => a.idcommande)).size, dernier: dernier.date, unite: dernier.unite, kg,
       quantite: Math.round(dernier.unite === 3 ? kg * p.rendement : kg),
       baisse: baisseTeinture(p.bandes, kg, p.kgLigne),
       baisse_ligne: baisseTeinture(p.bandes, p.kgLigne, kg),
     })
   }
   return out.filter((c) => c.baisse > 0).sort((a, b) => Number(b.achats >= 2) - Number(a.achats >= 2) || b.dernier.localeCompare(a.dernier))
+}
+
+/** The two levels of a line: who bought this coloris, then who bought the fabric in other coloris only.
+ *  `partage` false (the colour belongs to one client) leaves the second one empty. Pure. */
+export function deuxNiveaux(
+  achats: readonly Achat[], idcolori: number, partage: boolean, p: { rendement: number; kgLigne: number; bandes: readonly BandeTeinture[] },
+): { memeColoris: Candidat[]; autreColoris: Candidat[] } {
+  const memes = achats.filter((a) => a.idcolori === idcolori)
+  const connus = new Set(memes.map((a) => a.idclient))
+  return {
+    memeColoris: candidatsDe(memes, p),
+    autreColoris: partage
+      ? candidatsDe(achats.filter((a) => !connus.has(a.idclient)), p).filter((c) => c.baisse >= BAISSE_MIN_AUTRE_COLORIS)
+      : [],
+  }
 }
 
 const dateFr = (ymd: string) => `${ymd.slice(6, 8)}/${ymd.slice(4, 6)}/${ymd.slice(0, 4)}`
@@ -143,8 +178,11 @@ export function prixReconnu(normal: number, quantite: number, dernier: { quantit
 const prixFr = (n: number) => n.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const qteFr = (n: number) => n.toLocaleString('fr-FR').replace(/\s/g, ' ')
 
-/** The invitation, edited in the dialog before it leaves. Never another client, never « another order ».
- *  « au lieu de » carries the comparison alone: the text part of a mail has no strikethrough. */
+/** « au lieu de » carries the comparison alone: the text part of a mail has no strikethrough. */
+const ligneExemple = (e: ExemplePrix) =>
+  `Par exemple, pour ${qteFr(e.quantite)} ${e.unite === 3 ? 'mètres' : 'kg'} : **${prixFr(e.groupe)} € HT le ${e.unite === 3 ? 'mètre' : 'kilo'}** au lieu de ~~${prixFr(e.normal)} €~~.\n\n`
+
+/** The invitation, edited in the dialog before it leaves. Never another client, never « another order ». */
 export function mailInvitation(p: { article: string; dernier: string; reponseLe: string; exemple?: ExemplePrix | null }): { subject: string; body: string } {
   return {
     subject: `Teinture de ${p.article} - ETS Malterre`,
@@ -152,10 +190,23 @@ export function mailInvitation(p: { article: string; dernier: string; reponseLe:
       `Bonjour,\n\n` +
       `Nous préparons une teinture de ${p.article}, un article que vous nous avez déjà commandé (dernière commande le ${dateFr(p.dernier)}).\n\n` +
       `Si vous en avez besoin prochainement, vous pouvez y joindre votre commande : teindre une plus grande quantité en une seule fois coûte moins cher, et nous vous en ferions bénéficier sur votre prix.\n\n` +
-      (p.exemple
-        ? `Par exemple, pour ${qteFr(p.exemple.quantite)} ${p.exemple.unite === 3 ? 'mètres' : 'kg'} : **${prixFr(p.exemple.groupe)} € HT le ${p.exemple.unite === 3 ? 'mètre' : 'kilo'}** au lieu de ~~${prixFr(p.exemple.normal)} €~~.\n\n`
-        : '') +
+      (p.exemple ? ligneExemple(p.exemple) : '') +
       `**Il nous suffit de connaître la quantité souhaitée avant le ${dateFr(p.reponseLe)}.** ${p.exemple ? 'Nous vous confirmerons le prix et le délai.' : 'Nous vous répondrons avec un prix et un délai.'} Passé cette date, la teinture sera lancée.\n\n` +
+      `Nous restons à votre disposition pour toute information complémentaire.\n\n` +
+      `Cordialement,`,
+  }
+}
+
+/** The offer to a client who buys the fabric in other coloris: an opportunity on this colour. It never says
+ *  « rejoignez notre teinture », nor speaks of its usual purchases, nor of another client. */
+export function mailOccasion(p: { article: string; reponseLe: string; exemple?: ExemplePrix | null }): { subject: string; body: string } {
+  return {
+    subject: `Une occasion sur ${p.article} - ETS Malterre`,
+    body:
+      `Bonjour,\n\n` +
+      `Nous avons une occasion à vous proposer : ${p.article}, à prix réduit. Cette matière passe bientôt en teinture dans cette couleur, et la teindre en plus grande quantité coûte moins cher : nous vous en ferions bénéficier.\n\n` +
+      (p.exemple ? ligneExemple(p.exemple) : '') +
+      `**Si cette couleur vous tente, il nous suffit de connaître la quantité souhaitée avant le ${dateFr(p.reponseLe)}.** ${p.exemple ? 'Nous vous confirmerons le prix et le délai.' : 'Nous vous répondrons avec un prix et un délai.'} Passé cette date, la teinture sera lancée.\n\n` +
       `Nous restons à votre disposition pour toute information complémentaire.\n\n` +
       `Cordialement,`,
   }
@@ -181,32 +232,62 @@ export async function articleTeint(idref: number, idcolori: number): Promise<Art
   return { idref, idcolori, rendement: Number(f.rendement), bandes: [...bandes] }
 }
 
-/** Orders of the article by the other ETM clients over HISTORIQUE_MOIS (active clients, no donation). */
-export async function achatsArticle(idref: number, idcolori: number, saufClient: number): Promise<Achat[]> {
-  const rows = await mpsPg()<{ idclient: number; idcommande: number; d: string; q: number; u: number }[]>`
-    SELECT c.idclient, c.idcommande_client AS idcommande, to_char(c.date_commande, 'YYYYMMDD') AS d,
+/** Orders of the reference, every coloris, by the other ETM clients over HISTORIQUE_MOIS (active clients, no donation). */
+export async function achatsArticle(idref: number, saufClient: number): Promise<Achat[]> {
+  const rows = await mpsPg()<{ idclient: number; idcolori: number; idcommande: number; d: string; q: number; u: number }[]>`
+    SELECT c.idclient, l.idcolori, c.idcommande_client AS idcommande, to_char(c.date_commande, 'YYYYMMDD') AS d,
            l.quantite::float8 AS q, l.unite AS u
       FROM ligne_commande_client l
       JOIN commande_client c ON c.idcommande_client = l.idcommande_client
       JOIN client k ON k.idclient = c.idclient
-     WHERE l.type = 2 AND l.idreference = ${idref} AND l.idcolori = ${idcolori} AND l.quantite > 0
+     WHERE l.type = 2 AND l.idreference = ${idref} AND l.idcolori > 0 AND l.quantite > 0
        AND c.idsociete = 1 AND c.idclient <> ${saufClient} AND COALESCE(c.donation, 0) = 0
        AND c.date_commande >= current_date - make_interval(months => ${HISTORIQUE_MOIS})
        AND COALESCE(k.archive, 0) = 0 AND COALESCE(k.bloque, 0) = 0 AND COALESCE(k.client_interne, 0) = 0`
-  return rows.map((r) => ({ idclient: Number(r.idclient), idcommande: Number(r.idcommande), date: r.d, quantite: Number(r.q), unite: Number(r.u) }))
+  return rows.map((r) => ({ idclient: Number(r.idclient), idcolori: Number(r.idcolori), idcommande: Number(r.idcommande), date: r.d, quantite: Number(r.q), unite: Number(r.u) }))
 }
 
-export interface LigneOuverte { id: number; idclient: number; quantite: number; unite: number }
+/** The coloris may be offered to any client: one of the Malterre range (« 0806 Noir Malterre »), or bought
+ *  by two clients at least and never developed for one of them (an étude coloris). */
+export async function colorisPartage(idcolori: number): Promise<boolean> {
+  const [r] = await mpsPg()<{ malterre: boolean; etude: boolean; acheteurs: number }[]>`
+    SELECT COALESCE(r.reference, '') ILIKE '%malterre%' AS malterre,
+           EXISTS (SELECT 1 FROM etude_col e WHERE e.idref_fini_colori = r.idref_fini_colori AND e.idclient > 0) AS etude,
+           (SELECT count(DISTINCT c.idclient)::int FROM ligne_commande_client l
+              JOIN commande_client c ON c.idcommande_client = l.idcommande_client
+             WHERE l.type = 2 AND l.idreference = r.idref_fini AND l.idcolori = r.idref_fini_colori AND c.idsociete = 1) AS acheteurs
+      FROM ref_fini_colori r WHERE r.idref_fini_colori = ${idcolori}`
+  return !!r && (r.malterre || (!r.etude && r.acheteurs >= 2))
+}
 
-/** The article's lines on those clients' open orders: the caller drops the clients still waiting for one. */
-export async function lignesOuvertes(idref: number, idcolori: number, clients: readonly number[]): Promise<LigneOuverte[]> {
+export interface TarifReference { contrat: boolean; coefficient: boolean }
+
+/** How each client buys the reference, all its coloris together; a client that no longer has it in its
+ *  catalogue is absent. (`resolveLigneTarifMode` reads one coloris, which these clients do not have.) */
+export async function tarifsReference(idref: number, clients: readonly number[]): Promise<Map<number, TarifReference>> {
+  if (clients.length === 0) return new Map()
+  const rows = await mpsPg().unsafe<{ idclient: number; contrat: boolean; coefficient: boolean }[]>(
+    `SELECT d.idclient, bool_or(COALESCE(r.contrat, 0) = 1) AS contrat,
+            bool_or(EXISTS (SELECT 1 FROM tranche_tarifaire t WHERE t.idref_client_colori = r.idref_client_colori
+                              AND COALESCE(t.idcontrat_tarif, 0) = 0 AND t.coefficient > 0)) AS coefficient
+       FROM designation_client d JOIN ref_client_colori r ON r.iddesignation_client = d.iddesignation_client
+      WHERE d.idref_fini = $1 AND d.idclient = ANY($2::bigint[])
+        AND COALESCE(d.archive, 0) = 0 AND COALESCE(r.archive, 0) = 0
+      GROUP BY d.idclient`, [idref, clients as any])
+  return new Map(rows.map((r) => [Number(r.idclient), { contrat: r.contrat, coefficient: r.coefficient }]))
+}
+
+export interface LigneOuverte { id: number; idclient: number; idcolori: number; quantite: number; unite: number }
+
+/** The reference's lines, every coloris, on those clients' open orders: the caller drops the clients still waiting for one. */
+export async function lignesOuvertes(idref: number, clients: readonly number[]): Promise<LigneOuverte[]> {
   if (clients.length === 0) return []
-  const rows = await mpsPg().unsafe<{ id: number; idclient: number; q: number; u: number }[]>(
-    `SELECT l.idligne_commande_client AS id, c.idclient, l.quantite::float8 AS q, l.unite AS u
+  const rows = await mpsPg().unsafe<{ id: number; idclient: number; idcolori: number; q: number; u: number }[]>(
+    `SELECT l.idligne_commande_client AS id, c.idclient, l.idcolori, l.quantite::float8 AS q, l.unite AS u
        FROM ligne_commande_client l JOIN commande_client c ON c.idcommande_client = l.idcommande_client
-      WHERE l.type = 2 AND l.idreference = $1 AND l.idcolori = $2 AND c.idsociete = 1
-        AND COALESCE(c.est_soldee, 0) = 0 AND c.idclient = ANY($3::bigint[])`, [idref, idcolori, clients as any])
-  return rows.map((r) => ({ id: Number(r.id), idclient: Number(r.idclient), quantite: Number(r.q), unite: Number(r.u) }))
+      WHERE l.type = 2 AND l.idreference = $1 AND c.idsociete = 1
+        AND COALESCE(c.est_soldee, 0) = 0 AND c.idclient = ANY($2::bigint[])`, [idref, clients as any])
+  return rows.map((r) => ({ id: Number(r.id), idclient: Number(r.idclient), idcolori: Number(r.idcolori), quantite: Number(r.q), unite: Number(r.u) }))
 }
 
 /** Free first-choice validated finished rolls of the article: what the line could be served from. */
@@ -220,8 +301,9 @@ export async function finiLibre(idref: number, idcolori: number): Promise<{ metr
 }
 
 /** The mail's example: what the client pays today for its usual quantity (its own tarif), and in the pass.
- *  Null (no example in the mail) under contract, or when it really pays less than the computed price. */
-export async function exemplePrix(p: { idclient: number; idref: number; idcolori: number; quantite: number; unite: number; kgLigne: number }): Promise<ExemplePrix | null> {
+ *  Null (no example in the mail) under contract, or when it really pays less than the computed price.
+ *  `autreColoris`: it never bought this one, so its last price of the fabric is read in any coloris. */
+export async function exemplePrix(p: { idclient: number; idref: number; idcolori: number; quantite: number; unite: number; kgLigne: number; autreColoris: boolean }): Promise<ExemplePrix | null> {
   const [art, tarif, prix, [dernier]] = await Promise.all([
     articleTeint(p.idref, p.idcolori),
     calcTarifRefFini(p.idref, p.idcolori),
@@ -230,7 +312,7 @@ export async function exemplePrix(p: { idclient: number; idref: number; idcolori
       SELECT l.quantite::float8 AS quantite, l.prix::float8 AS prix
         FROM ligne_commande_client l JOIN commande_client c ON c.idcommande_client = l.idcommande_client
        WHERE c.idclient = ${p.idclient} AND c.idsociete = 1 AND COALESCE(c.donation, 0) = 0
-         AND l.type = 2 AND l.idreference = ${p.idref} AND l.idcolori = ${p.idcolori} AND l.unite = ${p.unite} AND l.prix > 0
+         AND l.type = 2 AND l.idreference = ${p.idref} AND (${p.autreColoris} OR l.idcolori = ${p.idcolori}) AND l.unite = ${p.unite} AND l.prix > 0
          AND l.quantite <= ${p.quantite * 1.25}
        ORDER BY c.date_commande DESC, l.idligne_commande_client DESC LIMIT 1`,
   ])
