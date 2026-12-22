@@ -227,8 +227,6 @@ export function Header({ onMenuClick }: HeaderProps) {
           ref={headerActionsSlot}
           className="flex items-center gap-2 min-w-0 [&:not(:empty)]:mr-1 [&:not(:empty)]:border-r [&:not(:empty)]:border-gold/30 [&:not(:empty)]:pr-3"
         />
-        {/* Tricobot's conversation (feature ia-general): shown with tricobot_conversation */}
-        <TricobotBulle />
         {/* Notification centre: red count = the person's tasks (NotificationBell.tsx) */}
         <NotificationBell />
         {/* Ticket report — red count badge when tickets have news */}
@@ -273,6 +271,10 @@ export function Header({ onMenuClick }: HeaderProps) {
             {isFullscreen ? 'Quitter plein écran' : 'Plein écran'}
           </span>
         </Button>
+
+        {/* Tricobot's conversation (feature ia-general), next to the person:
+            shown with tricobot_conversation */}
+        <TricobotBulle />
 
         {/* User menu — avatar with initials, click to reveal name + logout */}
         <div className="relative" ref={userMenuRef}>

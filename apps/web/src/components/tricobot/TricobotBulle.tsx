@@ -1,9 +1,10 @@
-// Tricobot's conversation: Tricobot's head in the header, left of the bell,
-// on every screen (feature ia-general). First built as a floating bubble at
-// the bottom right; moved to the header on 2026-12-22 because ETM's screens
-// keep their own controls in that corner (status pill, « Clôturer », totals)
-// and the header is where the tools valid on every screen live. A click (or
-// Alt+T) opens the chat window under the header, top right; Tricobot knows
+// Tricobot's conversation: Tricobot's head in the header, just left of the
+// user's avatar, on every screen (feature ia-general). First built as a
+// floating bubble at the bottom right; moved to the header on 2026-12-22
+// because ETM's screens keep their own controls in that corner (status pill,
+// « Clôturer », totals). A click (or Alt+T) opens the conversation as a
+// centred modal over a dimmed screen (Vincent 2026-12-22: « en modal pour que
+// ça prenne tout l'écran et que ça grise le fond »); Tricobot still knows
 // which screen is open (« il prend déjà le contexte en cours »).
 //
 // Shown only to the people holding `tricobot_conversation` (admins always).
@@ -22,6 +23,7 @@ import { Button } from '@/components/ui/button'
 import { TricobotMascot } from '@/components/icons/TricobotMascot'
 import { apiFetch } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { screenAccessMenus } from '@/config/navigation'
 
 type Message = { role: 'personne' | 'tricobot'; texte: string }
@@ -119,8 +121,6 @@ export function TricobotBulle() {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       void envoyer()
-    } else if (e.key === 'Escape') {
-      setOuvert(false)
     }
   }
 
@@ -132,11 +132,10 @@ export function TricobotBulle() {
 
   return (
     <>
-      {ouvert && (
-        <div
-          role="dialog"
+      <Dialog open={ouvert} onOpenChange={setOuvert}>
+        <DialogContent
           aria-label="Conversation avec Tricobot"
-          className="fixed right-4 top-16 z-50 flex h-[min(560px,calc(100dvh-5.5rem))] w-[min(400px,calc(100vw-2.5rem))] flex-col overflow-hidden rounded-lg bg-primary shadow-2xl animate-fade-in"
+          className="flex h-[min(80dvh,900px)] max-w-[720px] flex-col overflow-hidden border-0 bg-primary p-0 shadow-2xl"
         >
           {/* Band — mps_designer §43 */}
           <div className="flex flex-shrink-0 items-center gap-2.5 rounded-t-lg border-b-2 border-gold bg-primary px-4 py-2.5">
@@ -222,8 +221,8 @@ export function TricobotBulle() {
               </Button>
             </div>
           </div>
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
 
       {/* The header button: Tricobot's head */}
       <button
