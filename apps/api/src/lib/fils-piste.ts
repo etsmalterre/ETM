@@ -18,7 +18,7 @@ export const COLORIS_ECRU_PISTE = 1006
 
 export interface LigneRecette { idRefFil: number; idColoriFil: number; reference: string; pourcentage: number }
 export interface LotFil { idRefFil: number; idColoriFil: number; stock: number }
-export interface CommandeFilOuverte { idRefFil: number; idColoriFil: number; kg: number; livraison: string | null }
+export interface CommandeFilOuverte { idRefFil: number; idColoriFil: number; kg: number; recuKg: number; commandeLe: string | null; livraison: string | null }
 
 export interface FilPiste {
   idRefFil: number
@@ -26,7 +26,8 @@ export interface FilPiste {
   stockKg: number
   /** yarn one roll takes, freinte included */
   besoinRouleauKg: number
-  commandes: { kg: number; livraison: string | null }[]
+  /** what is still to receive on each open order line */
+  commandes: { kg: number; commandeLe: string | null; livraison: string | null }[]
 }
 
 const round2 = (x: number) => Math.round(x * 100) / 100
@@ -52,7 +53,10 @@ export function assemblerFilsPiste(p: {
       reference: l.reference,
       stockKg: round2(p.lots.filter((x) => cle(x) === k).reduce((s, x) => s + x.stock, 0)),
       besoinRouleauKg: round2(filPourEcru((p.poidsRouleauKg * l.pourcentage) / 100, p.freinte)),
-      commandes: p.commandes.filter((x) => cle(x) === k).map(({ kg, livraison }) => ({ kg, livraison })),
+      // A line received in part stays open: its lots are already in the stock, only the rest is on order.
+      commandes: p.commandes
+        .filter((x) => cle(x) === k && x.kg > x.recuKg)
+        .map(({ kg, recuKg, commandeLe, livraison }) => ({ kg: round2(kg - recuKg), commandeLe, livraison })),
     }))
 }
 
@@ -79,6 +83,9 @@ export async function filsPiste(): Promise<{ poidsRouleauKg: number; freinte: nu
        WHERE idref_fil = ANY(${refs}) AND stock > 0 AND COALESCE(termine::int, 0) = 0 AND ${sql.unsafe(filEtmSql())}`,
     sql<CommandeFilOuverte[]>`
       SELECT l.idref_fil AS "idRefFil", l.idcolori_fil AS "idColoriFil", l.quantite::float8 AS kg,
+             COALESCE((SELECT sum(s.stock_initial) FROM stock_fil s
+                        WHERE s.idref_fil_commande = l.idref_fil_commande), 0)::float8 AS "recuKg",
+             to_char(c.date_commande, 'YYYY-MM-DD') AS "commandeLe",
              to_char(l.date_livraison, 'YYYY-MM-DD') AS livraison
         FROM ref_fil_commande l JOIN commande_fil c ON c.idcommande_fil = l.idcommande_fil
        WHERE l.idref_fil = ANY(${refs}) AND COALESCE(l.etat, 0) = 0 AND COALESCE(c.etat, 0) = 0
