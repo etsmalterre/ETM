@@ -14,15 +14,16 @@
  *     the finance screens read the second), and each état is the sum of its
  *     lines.
  *  2. Every line can be printed: a magasin, a reference, a lot or piece number.
+ *     The escrime (MFProd's API, which must answer) is one more état.
  *  3. The four WinDev closings are there with their four archived PDFs, and
  *     serve THREE documents: the two tombé de métier prints come as one PDF,
  *     whose sheets are the sum of both.
  *  4. Every console arrêté holds together: its frozen lines add up to its
  *     four états, its `inventaire_compta` rows carry the same figures in kg
- *     (`unite = 1`), its three documents are in the GED under their names and
- *     types (fil 9, tm 34, fini 12), one PDF each.
+ *     (`unite = 1`), its documents are in the GED under their names and
+ *     types (fil 9, tm 34, fini 12, escrime 35), one PDF each.
  *  5. The documents print on the sheets planned (inventaire-pages.ts): the
- *     three are rendered from the stock as it is, nothing is stored.
+ *     four are rendered from the stock as it is, nothing is stored.
  *  6. One inventory per year; a WinDev closing or a past year is locked and
  *     lists no problem; an open one lists its problems (cost incomplete,
  *     weight at 0, no date, coloris unknown), each with its sentence and its
@@ -39,8 +40,9 @@ import { closeConnection } from '../lib/hfsql-auto.js'
 import { closeMpsPg, mpsPg } from '../lib/mps-pg.js'
 import { valoriserStock, valoriserStockDetail } from '../lib/valorisation-stock.js'
 import {
-  ARCHIVES_WINDEV, DOCS_INVENTAIRE, DOCUMENTS, NATURES_PROBLEME, TYPES_INVENTAIRE, TYPE_STOCK, anneeDe,
-  lignesDuDocument, nomArchiveWindev, nomDocument, resteAVerifier, versLigneInventaire, type TypeStock,
+  ARCHIVES_WINDEV, DOCS_INVENTAIRE, DOCUMENTS, NATURES_PROBLEME, TYPES_ERP, TYPES_INVENTAIRE, TYPE_STOCK, anneeDe,
+  lignesDuDocument, nomArchiveWindev, nomDocument, resteAVerifier, sommer, versLigneInventaire, type TypeInventaire,
+  type TypeStock,
 } from '../lib/inventaire.js'
 import {
   ArreteExistant, arreter, documentInventaire, lignesDuDocumentGelees, lignesInventaire, listerInventaires,
@@ -65,8 +67,9 @@ function check(ok: boolean, label: string, detail = '') {
  *  in compressed streams. */
 const pages = async (pdf: Buffer) => (await PDFDocument.load(pdf)).getPageCount()
 const estPdf = (b: Buffer | undefined) => !!b && b.subarray(0, 4).toString('latin1') === '%PDF'
-const SUJETS: Record<TypeStock, string> = {
+const SUJETS: Record<TypeInventaire, string> = {
   fil: 'Stock de fil', tm_dispo: 'Tombé de métier disponible', tm_en_cours: 'Tombé de métier en ennoblissement', fini: 'Stock fini',
+  escrime: 'Stock escrime (MFProd)',
 }
 
 async function main() {
@@ -81,8 +84,11 @@ async function main() {
     'le détail et valoriserStock() donnent les mêmes totaux, au bit près')
   const { inventaire, lignes } = await valoriser(date)
   for (const etat of inventaire.etats) {
-    const t = simple.types.find((x) => x.type === etat.type)!
-    console.log(`  ${SUJETS[etat.type].padEnd(34)} ${String(etat.lignes).padStart(5)} lignes ${eur(etat.poids).padStart(7)} kg` +
+    // The escrime is MFProd's: its lines are the only source there is here.
+    const t = etat.type === 'escrime'
+      ? { ...sommer(lignes.escrime.map(versLigneInventaire)), incompletes: lignes.escrime.filter((l) => l.incomplete).length }
+      : simple.types.find((x) => x.type === etat.type)!
+    console.log(`  ${SUJETS[etat.type].padEnd(34)} ${String(etat.lignes).padStart(5)} lignes ${eur(etat.poids).padStart(7)} ${etat.type === 'escrime' ? 'u.' : 'kg'}` +
       `  achat ${eur(etat.brut).padStart(8)} €  actuelle ${eur(etat.net).padStart(8)} €  ${etat.magasins.length} magasin(s), ${etat.incompletes} coût(s) incomplet(s)`)
     check(etat.lignes === t.lignes && etat.incompletes === t.incompletes &&
       Math.abs(etat.poids - t.poids) < EPS && Math.abs(etat.brut - t.brut) < EPS && Math.abs(etat.net - t.net) < EPS,
@@ -96,8 +102,9 @@ async function main() {
   // 2. Every line can be printed
   const toutes = TYPES_INVENTAIRE.flatMap((t) => lignes[t])
   check(toutes.every((l) => l.magasin !== ''), 'chaque ligne a un magasin')
-  check(toutes.every((l) => l.numero !== ''), 'chaque ligne a un numéro de lot ou de pièce',
-    `${toutes.filter((l) => l.numero === '').length} sans`)
+  // An accessory without a purchase order has no number.
+  const sansNumero = toutes.filter((l) => l.numero === '' && l.unite !== 'pièce').length
+  check(sansNumero === 0, 'chaque ligne a un numéro de lot ou de pièce', `${sansNumero} sans`)
   check(toutes.every((l) => l.reference !== ''), 'chaque ligne a une référence',
     `${toutes.filter((l) => l.reference === '').length} sans`)
   const sansColoris = toutes.filter((l) => !l.reference.includes(' - ')).length
@@ -118,21 +125,24 @@ async function main() {
     // What WinDev filed: one PDF per état, found by name.
     const archives = await db<{ type: TypeStock; pages: Buffer | null }[]>`
       SELECT x.type, g.fichier AS pages
-      FROM (VALUES ${db(TYPES_INVENTAIRE.map((t) => [t, ARCHIVES_WINDEV[t].typeDoc, nomArchiveWindev(t, d)] as const))}) AS x (type, idtype_doc, nom)
+      FROM (VALUES ${db(TYPES_ERP.map((t) => [t, ARCHIVES_WINDEV[t].typeDoc, nomArchiveWindev(t, d)] as const))}) AS x (type, idtype_doc, nom)
       LEFT JOIN ged g ON g.idtype_doc = x.idtype_doc::int AND g.nom = x.nom`
     const feuilles = {} as Record<TypeStock, number>
-    for (const t of TYPES_INVENTAIRE) {
+    for (const t of TYPES_ERP) {
       const f = archives.find((x) => x.type === t)?.pages
       feuilles[t] = f && estPdf(Buffer.from(f)) ? await pages(Buffer.from(f)) : 0
     }
+    check(!a.documents.escrime, `  ${d} : pas de document escrime (WinDev n'en faisait pas)`)
     for (const doc of DOCS_INVENTAIRE) {
+      if (doc === 'escrime') continue
+      const typesWindev = DOCUMENTS[doc].types.filter((t): t is TypeStock => t !== 'escrime')
       const t0 = Date.now()
       const servi = await documentInventaire(a.id!, doc)
       const ms = Date.now() - t0
-      const attendues = DOCUMENTS[doc].types.reduce((n, t) => n + feuilles[t], 0)
+      const attendues = typesWindev.reduce((n, t) => n + feuilles[t], 0)
       const servies = estPdf(servi?.fichier) ? await pages(servi!.fichier) : 0
       check(a.documents[doc] && attendues > 0 && servies === attendues && servi?.nom === nomDocument(doc, d),
-        `  ${d} ${doc} : un PDF de ${attendues} feuille(s) (${DOCUMENTS[doc].types.map((t) => `${nomArchiveWindev(t, d)} ${feuilles[t]}`).join(' + ')}, ${ms} ms)`,
+        `  ${d} ${doc} : un PDF de ${attendues} feuille(s) (${typesWindev.map((t) => `${nomArchiveWindev(t, d)} ${feuilles[t]}`).join(' + ')}, ${ms} ms)`,
         servi ? `${servies} feuille(s) servie(s) sous ${servi.nom}` : 'absent')
     }
   }
@@ -240,15 +250,19 @@ async function verifierArrete(id: number, date: string) {
     const s = ls.reduce((t, l) => ({ kg: t.kg + l.poids, b: t.b + l.brut, n: t.n + l.net }), { kg: 0, b: 0, n: 0 })
     check(ls.length === e.lignes && Math.abs(s.kg - e.poids) < EPS && Math.abs(s.b - e.brut) < EPS && Math.abs(s.n - e.net) < EPS,
       `  ${date} ${e.type} : ${ls.length} lignes figées font l'état (${eur(e.brut)} € / ${eur(e.net)} €)`)
-    const c = compta.find((x) => x.t === TYPE_STOCK[e.type])
+    if (e.type === 'escrime') continue // never in inventaire_compta
+    const c = compta.find((x) => x.t === TYPE_STOCK[e.type as TypeStock])
     check(!!c && c.unite === 1 && Math.abs(c.brut - e.brut) < EPS && Math.abs(c.net - e.net) < EPS && Math.abs(c.kg - e.poids) < EPS,
       `  ${date} ${e.type} : inventaire_compta porte les mêmes chiffres, en kg`)
   }
   const ged = await db<{ doc: string; idtype_doc: number; nom: string }[]>`
     SELECT d.doc, g.idtype_doc, g.nom::text AS nom
     FROM inventaire_arrete_document d JOIN ged g ON g.idged = d.idged WHERE d.idarrete = ${id}`
-  check(ged.length === 3, `  ${date} : 3 documents dans la GED`, `${ged.length}`)
-  for (const doc of DOCS_INVENTAIRE) {
+  // Made before 2026-12-22: no escrime until it is regenerated.
+  const docs = DOCS_INVENTAIRE.filter((doc) => doc !== 'escrime' || a.documents.escrime)
+  if (docs.length < 4) console.log(`  · ${date} : sans escrime, à régénérer pour l'ajouter`)
+  check(ged.length === docs.length, `  ${date} : ${docs.length} documents dans la GED`, `${ged.length}`)
+  for (const doc of docs) {
     const g = ged.filter((x) => x.doc === doc)
     const servi = await documentInventaire(id, doc)
     const ls = (await lignesDuDocumentGelees(id, doc)) ?? []
@@ -271,7 +285,7 @@ async function verifierArrete(id: number, date: string) {
   check(n('cout_incomplet') === a.etats.reduce((t, e) => t + e.incompletes, 0),
     `  ${date} : autant de coûts incomplets que les états en comptent`)
   check(new Set(problemes.map((p) => p.cle)).size === problemes.length, `  ${date} : une clé par problème`)
-  check(problemes.every((p) => p.detail !== '' && !!p.lienErp && /^\/(fils|finis|tombe-metier)\//.test(p.lienErp)),
+  check(problemes.every((p) => p.detail !== '' && (p.type === 'escrime' ? p.lienErp === null : !!p.lienErp && /^\/(fils|finis|tombe-metier)\//.test(p.lienErp))),
     `  ${date} : chaque problème dit ce qui manque et ouvre sa fiche dans ETM`)
   check(a.aVerifier === resteAVerifier(problemes), `  ${date} : ${a.aVerifier} ligne(s) à vérifier`)
 }

@@ -1,7 +1,7 @@
 // Pure rules of the yearly inventory (Console Administration › Inventaire).
 import { describe, it, expect } from 'vitest'
 import {
-  ARCHIVES_WINDEV, DOCS_INVENTAIRE, DOCUMENTS, RECUL_MAX_JOURS, TYPES_INVENTAIRE, TYPE_STOCK, ajouterJours, dateFr,
+  ARCHIVES_WINDEV, DOCS_INVENTAIRE, DOCUMENTS, RECUL_MAX_JOURS, TYPES_ERP, TYPES_INVENTAIRE, TYPE_STOCK, ajouterJours, dateFr,
   estDateIso, estDocInventaire, estTypeInventaire, etatDepuisLignes, jjmmaaaa, lignesDuDocument, nomArchiveWindev,
   nomDocument, ordreImpression, parMagasin, refusDateArrete, sommer, totalDesEtats,
   anneeDe, cleProbleme, estVerrouille, lireCleProbleme, naturesDe, problemesDesLignes, resteAVerifier,
@@ -11,30 +11,31 @@ import { reglesDepreciation } from './valorisation-stock.js'
 
 const ligne = (p: Partial<LigneInventaire> = {}): LigneInventaire => ({
   magasin: 'Ets Malterre', reference: '003 - ecru', numero: '988/1', fournisseur: null, date: '2026-01-10',
-  poids: 20, prixKg: 5, brut: 100, taux: 0.5, net: 50, incomplete: false, tranche: '1 à 2 ans', ...p,
+  poids: 20, unite: null, prixKg: 5, brut: 100, taux: 0.5, net: 50, incomplete: false, tranche: '1 à 2 ans', ...p,
 })
 
-describe('figures by four, documents by three', () => {
-  it('files three documents: fil and fini as WinDev did, ONE tombé de métier under its own type', () => {
-    expect(DOCS_INVENTAIRE).toEqual(['fil', 'tm', 'fini'])
+describe('figures by five, documents by four', () => {
+  it('files four documents: fil and fini as WinDev did, ONE tombé de métier and the escrime under their own types', () => {
+    expect(DOCS_INVENTAIRE).toEqual(['fil', 'tm', 'fini', 'escrime'])
     expect(nomDocument('fil', '2026-12-31')).toBe('Inventaire_Fil_31122026')
     expect(nomDocument('tm', '2026-12-31')).toBe('Inventaire_tm_31122026')
     expect(nomDocument('fini', '2026-12-31')).toBe('Inventaire_fini_31122026')
-    expect(DOCS_INVENTAIRE.map((d) => DOCUMENTS[d].typeDoc)).toEqual([9, 34, 12])
+    expect(nomDocument('escrime', '2026-12-31')).toBe('Inventaire_escrime_31122026')
+    expect(DOCS_INVENTAIRE.map((d) => DOCUMENTS[d].typeDoc)).toEqual([9, 34, 12, 35])
     expect(DOCUMENTS.tm.sujet).toBe('Stock tombé de métier')
     // Every état is printed by exactly one document.
     expect(DOCS_INVENTAIRE.flatMap((d) => DOCUMENTS[d].types)).toEqual(TYPES_INVENTAIRE)
   })
 
   it('keeps the four compta types, and WinDev’s four archive names', () => {
-    expect(TYPES_INVENTAIRE.map((t) => TYPE_STOCK[t])).toEqual([1, 2, 3, 4])
-    expect(TYPES_INVENTAIRE.map((t) => ARCHIVES_WINDEV[t].typeDoc)).toEqual([9, 10, 11, 12])
+    expect(TYPES_ERP.map((t) => TYPE_STOCK[t])).toEqual([1, 2, 3, 4])
+    expect(TYPES_ERP.map((t) => ARCHIVES_WINDEV[t].typeDoc)).toEqual([9, 10, 11, 12])
     expect(nomArchiveWindev('tm_dispo', '2025-12-31')).toBe('Inventaire_tm_dispo_31122025')
     expect(nomArchiveWindev('tm_en_cours', '2025-12-31')).toBe('Inventaire_tm_en_cours_31122025')
     // The two tombé de métier prints of a closing: one document, disponible first.
     expect([ARCHIVES_WINDEV.tm_dispo, ARCHIVES_WINDEV.tm_en_cours].map((a) => [a.doc, a.ordre])).toEqual([['tm', 0], ['tm', 1]])
     // A new type never reuses one of WinDev's.
-    expect(TYPES_INVENTAIRE.map((t) => ARCHIVES_WINDEV[t].typeDoc)).not.toContain(DOCUMENTS.tm.typeDoc)
+    expect(TYPES_ERP.map((t) => ARCHIVES_WINDEV[t].typeDoc)).not.toContain(DOCUMENTS.tm.typeDoc)
   })
 
   it('prints the two tombé de métier états as one stock: a magasin in both is ONE group', () => {
@@ -63,13 +64,13 @@ describe('figures by four, documents by three', () => {
     expect(() => jjmmaaaa('31/12/2025')).toThrow()
   })
 
-  it('knows the four états, the three documents, and nothing else', () => {
+  it('knows the five états, the four documents, and nothing else', () => {
     expect(estDocInventaire('tm')).toBe(true)
     expect(estDocInventaire('tm_dispo')).toBe(false)
     expect(estDocInventaire(undefined)).toBe(false)
     expect(estTypeInventaire('tm')).toBe(false)
     expect(estTypeInventaire('tm_en_cours')).toBe(true)
-    expect(estTypeInventaire('escrime')).toBe(false)
+    expect(estTypeInventaire('escrime')).toBe(true)
     expect(estTypeInventaire(undefined)).toBe(false)
   })
 })
@@ -243,9 +244,9 @@ describe('the problems of an inventory', () => {
   })
 
   it('keys a problem on the STOCK ITEM: a piece keeps its key from disponible to en ennoblissement', () => {
-    expect(cleProbleme('tm_dispo', 27930, 'date_manquante')).toBe('ecru-27930-date_manquante')
-    expect(cleProbleme('tm_en_cours', 27930, 'date_manquante')).toBe('ecru-27930-date_manquante')
-    expect(cleProbleme('fil', 152, 'cout_incomplet')).toBe('fil-152-cout_incomplet')
+    expect(cleProbleme(l({ type: 'tm_dispo', id: 27930 }), 'date_manquante')).toBe('ecru-27930-date_manquante')
+    expect(cleProbleme(l({ type: 'tm_en_cours', id: 27930 }), 'date_manquante')).toBe('ecru-27930-date_manquante')
+    expect(cleProbleme(l({ type: 'fil', id: 152 }), 'cout_incomplet')).toBe('fil-152-cout_incomplet')
     expect(lireCleProbleme('fini-16316-coloris_introuvable')).toEqual({ objet: 'fini', id: 16316, nature: 'coloris_introuvable' })
     for (const v of ['fini-0-poids_nul', 'tm_dispo-5-poids_nul', 'fini-5-escrime', 'fini-5', "fini-5-poids_nul'--", '', null, 12]) {
       expect(lireCleProbleme(v)).toBeNull()

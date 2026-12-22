@@ -3737,6 +3737,27 @@ ${grantApi('SELECT, INSERT', 'teinture_groupee')}
 ${grantApi('USAGE, SELECT', 'SEQUENCE teinture_groupee_id_seq')}
 `,
   },
+  {
+    // Inventaire › Escrime (Vincent 2026-12-22): MFProd's stock is a fifth état
+    // and a fourth document of the yearly inventory (lib/inventaire-escrime.ts).
+    // Its quantities are pieces: `unite` says which, NULL = kg. type_doc 35 as
+    // 34 before it: a plain INSERT, the migration FAILS if the id is taken.
+    name: '0136_inventaire_escrime',
+    sql: `
+ALTER TABLE inventaire_arrete_etat DROP CONSTRAINT inventaire_arrete_etat_type_check,
+  ADD CONSTRAINT inventaire_arrete_etat_type_check CHECK (type IN ('fil', 'tm_dispo', 'tm_en_cours', 'fini', 'escrime'));
+ALTER TABLE inventaire_arrete_ligne DROP CONSTRAINT inventaire_arrete_ligne_type_check,
+  ADD CONSTRAINT inventaire_arrete_ligne_type_check CHECK (type IN ('fil', 'tm_dispo', 'tm_en_cours', 'fini', 'escrime')),
+  ADD COLUMN unite text CHECK (unite IN ('piste', 'rouleau', 'pièce'));
+ALTER TABLE inventaire_arrete_document DROP CONSTRAINT inventaire_arrete_document_doc_check,
+  ADD CONSTRAINT inventaire_arrete_document_doc_check CHECK (doc IN ('fil', 'tm', 'fini', 'escrime'));
+ALTER TABLE inventaire_verification DROP CONSTRAINT inventaire_verification_objet_check,
+  ADD CONSTRAINT inventaire_verification_objet_check
+    CHECK (objet IN ('fil', 'ecru', 'fini', 'mf_piste', 'mf_rouleau', 'mf_achat', 'mf_article'));
+INSERT INTO type_doc (idtype_doc, nom) VALUES (35, 'inventaire escrime');
+SELECT setval(pg_get_serial_sequence('type_doc', 'idtype_doc'), (SELECT max(idtype_doc) FROM type_doc));
+`,
+  },
 ]
 
 export interface MigrationStatus {

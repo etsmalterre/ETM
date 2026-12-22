@@ -1,5 +1,6 @@
-// The three documents of the yearly inventory (Console Administration ›
-// Inventaire, 2026-12-05): stock de fil, stock tombé de métier, stock fini.
+// The documents of the yearly inventory (Console Administration ›
+// Inventaire, 2026-12-05): stock de fil, stock tombé de métier, stock fini, and
+// since 2026-12-22 stock escrime (MFProd's: pieces, not kilos).
 // One component, the document picks the columns (a fil line has a lot and a
 // supplier, a piece a number). The tombé de métier document lists the pieces
 // disponibles AND en ennoblissement as ONE stock (Vincent, 2026-12-05: a
@@ -54,6 +55,9 @@ function nombre(v: number, decimales: number): string {
 }
 const kg = (v: number, decimales = 2) => `${nombre(v, decimales)} kg`
 const euros = (v: number, decimales = 2) => `${nombre(v, decimales)} €`
+/** « 1 piste », « 44 pièces » (escrime), else kilos. */
+const quantite = (l: LigneInventaire) =>
+  l.unite ? `${nombre(l.poids, 0)} ${l.unite}${l.poids > 1 ? (l.unite === 'rouleau' ? 'x' : 's') : ''}` : kg(l.poids)
 const pourcent = (taux: number) => `${Math.round(taux * 100)} %`
 
 /** Mark of a line whose cost is incomplete, explained under the total. */
@@ -161,6 +165,7 @@ const pluriel = (n: number) => `${n} ${n > 1 ? 'lignes' : 'ligne'}`
 
 export function InventairePdf({ data }: { data: InventairePdfData }) {
   const fil = data.doc === 'fil'
+  const escrime = data.doc === 'escrime'
   const largeurs = colonnesDe(data.doc)
   const COL = Object.fromEntries(
     Object.entries(largeurs).map(([k, v]) => [k, { width: `${v}%` }]),
@@ -174,7 +179,8 @@ export function InventairePdf({ data }: { data: InventairePdfData }) {
   const ligneTotal = (libelle: string, m: Montants, style: typeof styles.tdTotal | typeof styles.tdGrandTotal) => (
     <>
       <Text style={[style, COL.libelle]}>{libelle}</Text>
-      <Text style={[style, COL.poids, styles.right]}>{kg(m.poids, 0)}</Text>
+      {/* Pistes, rolls and accessories do not add up. */}
+      <Text style={[style, COL.poids, styles.right]}>{escrime ? '' : kg(m.poids, 0)}</Text>
       <Text style={[style, COL.prix]} />
       <Text style={[style, COL.brut, styles.right]}>{euros(m.brut, 0)}</Text>
       <Text style={[style, COL.taux]} />
@@ -195,9 +201,9 @@ export function InventairePdf({ data }: { data: InventairePdfData }) {
               <Text style={[styles.th, COL.reference]}>Référence</Text>
               <Text style={[styles.th, COL.numero]}>{fil ? 'Lot' : 'Numéro'}</Text>
               {fil ? <Text style={[styles.th, COL.fournisseur]}>Fournisseur</Text> : null}
-              <Text style={[styles.th, COL.date]}>{fil ? "Date d'entrée" : 'Date de saisie'}</Text>
-              <Text style={[styles.th, COL.poids, styles.right]}>{fil ? 'Stock' : 'Poids'}</Text>
-              <Text style={[styles.th, COL.prix, styles.right]}>Prix au kg</Text>
+              <Text style={[styles.th, COL.date]}>{fil ? "Date d'entrée" : escrime ? 'Commandé le' : 'Date de saisie'}</Text>
+              <Text style={[styles.th, COL.poids, styles.right]}>{fil ? 'Stock' : escrime ? 'Quantité' : 'Poids'}</Text>
+              <Text style={[styles.th, COL.prix, styles.right]}>{escrime ? 'Prix unitaire' : 'Prix au kg'}</Text>
               <Text style={[styles.th, COL.brut, styles.right]}>Valeur d'achat</Text>
               <Text style={[styles.th, COL.taux, styles.right]}>Dépréc.</Text>
               <Text style={[styles.th, COL.net, styles.right]}>Valeur actuelle</Text>
@@ -212,7 +218,7 @@ export function InventairePdf({ data }: { data: InventairePdfData }) {
             <Text style={[styles.td, COL.numero]}>{l.numero}</Text>
             {fil ? <Text style={[styles.td, COL.fournisseur]}>{l.fournisseur ?? ''}</Text> : null}
             <Text style={[styles.tdMuted, COL.date]}>{l.date ? dateFr(l.date) : ''}</Text>
-            <Text style={[styles.td, COL.poids, styles.right]}>{kg(l.poids)}</Text>
+            <Text style={[styles.td, COL.poids, styles.right]}>{quantite(l)}</Text>
             <Text style={[styles.td, COL.prix, styles.right]}>
               {l.prixKg > 0 ? euros(l.prixKg) : ''}{l.incomplete ? MARQUE_INCOMPLET : ''}
             </Text>
@@ -236,7 +242,9 @@ export function InventairePdf({ data }: { data: InventairePdfData }) {
             </View>
             {b.note ? (
               <Text style={styles.note}>
-                * Coût incomplet : le prix d'achat d'un fil de cette ligne n'est pas connu, sa valeur est sous-estimée.
+                {escrime
+                  ? "* Prix d'achat absent : ligne valorisée au tarif ou au dernier prix connu, ou à 0 € faute de prix."
+                  : "* Coût incomplet : le prix d'achat d'un fil de cette ligne n'est pas connu, sa valeur est sous-estimée."}
               </Text>
             ) : null}
           </View>
@@ -257,8 +265,10 @@ export function InventairePdf({ data }: { data: InventairePdfData }) {
       <View style={styles.bande}>
         <View style={styles.chiffres}>
           <View style={styles.chiffre}>
-            <Text style={styles.chiffreLabel}>Stock</Text>
-            <Text style={styles.chiffreValeur}>{kg(total.poids, 0)}</Text>
+            <Text style={styles.chiffreLabel}>{escrime ? 'Pistes' : 'Stock'}</Text>
+            <Text style={styles.chiffreValeur}>
+              {escrime ? nombre(data.lignes.filter((l) => l.unite === 'piste').length, 0) : kg(total.poids, 0)}
+            </Text>
           </View>
           <View style={styles.chiffre}>
             <Text style={styles.chiffreLabel}>Valeur d'achat</Text>

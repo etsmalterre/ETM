@@ -28,7 +28,7 @@ function pdfStrings(node: unknown, out: string[] = []): string[] {
 
 const ligne = (i: number, p: Partial<LigneInventaire> = {}): LigneInventaire => ({
   magasin: 'Ets Malterre', reference: `${String(100 + (i % 40)).padStart(3, '0')}A - ecru`, numero: `3157/${i + 1}`,
-  fournisseur: null, date: '2026-09-16', poids: 15.2, prixKg: 9.74, brut: 148.02, taux: 0, net: 148.02,
+  fournisseur: null, date: '2026-09-16', poids: 15.2, unite: null, prixKg: 9.74, brut: 148.02, taux: 0, net: 148.02,
   incomplete: false, tranche: "Moins d'un an", ...p,
 })
 

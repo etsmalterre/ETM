@@ -17,7 +17,7 @@
 //
 // ONE PER YEAR, LOCKED WHEN ITS YEAR IS OVER (Vincent, 2026-12-05). Until
 // then the year's inventory lists its PROBLEMS (read on its frozen lines);
-// each is corrected in the ERP and the inventory REGENERATED (`regenerer()`:
+// each is corrected in the ERP (MFProd for the escrime) and the inventory REGENERATED (`regenerer()`:
 // same date, same id, everything replaced in one transaction), or marked
 // « vérifié ». A verification belongs to the stock item, not to the
 // inventory: nothing here deletes one but `deverifier()`.
@@ -28,14 +28,16 @@ import { mpsPg } from './mps-pg.js'
 import { ecrireFichier } from './fichier-binaire.js'
 import { aujourdhuiParis } from './rh-depart.js'
 import {
-  valoriserStockDetail, libelleTranche, type ControleLigne, type LigneValorisation,
+  valoriserStockDetail, libelleTranche,
 } from './valorisation-stock.js'
+import { lignesEscrime } from './inventaire-escrime.js'
 import {
   DOCS_INVENTAIRE, DOCUMENTS, TYPES_INVENTAIRE, TYPE_STOCK, anneeDe, estVerrouille, etatDepuisLignes,
   jjmmaaaa, lignesDuDocument, lireCleProbleme, nomDocument, ordreImpression, problemesDesLignes, resteAVerifier,
   totalDesEtats, versLigneInventaire,
-  type DocInventaire, type EtatInventaire, type Inventaire, type LigneControlee, type LigneInventaire,
-  type Montants, type ProblemeInventaire, type TypeStock, type Verification,
+  type ControleInventaire, type DocInventaire, type EtatInventaire, type Inventaire, type LigneControlee,
+  type LigneInventaire, type LigneStock, type Montants, type ProblemeInventaire, type TypeInventaire,
+  type UniteEscrime, type Verification,
 } from './inventaire.js'
 import { rendreInventairePdf } from './inventaire-pdf.js'
 
@@ -63,23 +65,26 @@ async function verifications(db: Sql): Promise<Map<string, Verification>> {
 export interface Valorisation {
   inventaire: Inventaire
   /** Per état, in print order. */
-  lignes: Record<TypeStock, LigneValorisation[]>
+  lignes: Record<TypeInventaire, LigneStock[]>
 }
 
-/** The four états of the stock as it is now, ages counted from `date`
- *  ('YYYY-MM-DD'). Reads only. */
+/** The états of the stock as it is now, ages counted from `date`
+ *  ('YYYY-MM-DD'). Reads only. ⚠️ Fails when MFProd does not answer: an
+ *  inventory without its escrime would look complete and be wrong. */
 export async function valoriser(date: string): Promise<Valorisation> {
-  const [{ lignes: toutes }, verifs] = await Promise.all([
+  const [{ lignes: erp }, escrime, verifs] = await Promise.all([
     valoriserStockDetail(date.replace(/-/g, '')),
+    lignesEscrime(date),
     verifications(mpsPg()),
   ])
-  const lignes = {} as Record<TypeStock, LigneValorisation[]>
+  const toutes: LigneStock[] = [...erp, ...escrime]
+  const lignes = {} as Record<TypeInventaire, LigneStock[]>
   for (const type of TYPES_INVENTAIRE) lignes[type] = ordreImpression(toutes.filter((l) => l.type === type))
   const etats = TYPES_INVENTAIRE.map((type) => etatDepuisLignes(type, lignes[type].map(versLigneInventaire)))
   return {
     inventaire: {
       id: null, date, source: 'apercu', arreteLe: null, arretePar: null, aDesLignes: true,
-      etats, total: totalDesEtats(etats), documents: { fil: false, tm: false, fini: false },
+      etats, total: totalDesEtats(etats), documents: { fil: false, tm: false, fini: false, escrime: false },
       verrouille: false, aVerifier: resteAVerifier(problemesDesLignes(toutes, verifs)),
     },
     lignes,
@@ -112,7 +117,7 @@ interface ArreteRow {
 }
 interface EtatRow extends Montants {
   idarrete: number
-  type: TypeStock
+  type: TypeInventaire
   incompletes: number
 }
 interface DocRow {
@@ -121,7 +126,7 @@ interface DocRow {
 }
 interface MagasinRow extends Montants {
   idarrete: number
-  type: TypeStock
+  type: TypeInventaire
   magasin: string
 }
 
@@ -154,7 +159,7 @@ function assembler(
     aDesLignes: a.source === 'console',
     etats,
     total: totalDesEtats(etats),
-    documents: { fil: archive('fil'), tm: archive('tm'), fini: archive('fini') },
+    documents: { fil: archive('fil'), tm: archive('tm'), fini: archive('fini'), escrime: archive('escrime') },
     verrouille,
     aVerifier: verrouille ? 0 : aVerifier,
   }
@@ -205,7 +210,7 @@ export async function lireInventaire(id: number): Promise<Inventaire | null> {
 
 /** The frozen lines of an état, in print order; null when the arrêté does not
  *  exist ([] for a WinDev one: its lines were never stored). */
-export async function lignesInventaire(id: number, type: TypeStock): Promise<LigneInventaire[] | null> {
+export async function lignesInventaire(id: number, type: TypeInventaire): Promise<LigneInventaire[] | null> {
   const db = mpsPg()
   const [arrete] = await db`SELECT 1 FROM inventaire_arrete WHERE id = ${id} AND idsociete = ${SOCIETE}`
   if (!arrete) return null
@@ -213,10 +218,10 @@ export async function lignesInventaire(id: number, type: TypeStock): Promise<Lig
 }
 
 interface LigneGelee {
-  type: TypeStock; id: number
+  type: TypeInventaire; id: number
   magasin: string; reference: string; numero: string; fournisseur: string | null; date: string | null
-  poids: number; prix_kg: number; brut: number; tranche: string; taux: number; net: number; incomplete: boolean
-  controle: ControleLigne
+  poids: number; unite: UniteEscrime | null; prix_kg: number; brut: number; tranche: string; taux: number; net: number; incomplete: boolean
+  controle: ControleInventaire
 }
 
 const versLigne = (r: LigneGelee): LigneInventaire => ({
@@ -226,6 +231,7 @@ const versLigne = (r: LigneGelee): LigneInventaire => ({
   fournisseur: r.fournisseur,
   date: r.date,
   poids: r.poids,
+  unite: r.unite,
   prixKg: r.prix_kg,
   brut: r.brut,
   taux: r.taux,
@@ -235,10 +241,10 @@ const versLigne = (r: LigneGelee): LigneInventaire => ({
 })
 
 /** The frozen lines of `types`, each état in its print order. */
-function lignesGelees(db: Sql, id: number, types: readonly TypeStock[]): Promise<LigneGelee[]> {
+function lignesGelees(db: Sql, id: number, types: readonly TypeInventaire[]): Promise<LigneGelee[]> {
   return db<LigneGelee[]>`
     SELECT type, idobjet::float8 AS id, magasin, reference, numero, fournisseur,
-           to_char(date_entree, 'YYYY-MM-DD') AS date, poids, prix_kg, brut, tranche, taux, net, incomplete,
+           to_char(date_entree, 'YYYY-MM-DD') AS date, poids, unite, prix_kg, brut, tranche, taux, net, incomplete,
            controle
     FROM inventaire_arrete_ligne
     WHERE idarrete = ${id} AND type IN ${db([...types])}
@@ -249,7 +255,7 @@ function lignesGelees(db: Sql, id: number, types: readonly TypeStock[]): Promise
 async function lignesControlees(db: Sql, id: number): Promise<LigneControlee[]> {
   return (await lignesGelees(db, id, TYPES_INVENTAIRE)).map((r) => ({
     type: r.type, id: r.id, magasin: r.magasin, reference: r.reference, numero: r.numero, date: r.date,
-    poids: r.poids, prixKg: r.prix_kg, brut: r.brut, taux: r.taux, incomplete: r.incomplete,
+    poids: r.poids, unite: r.unite, prixKg: r.prix_kg, brut: r.brut, tranche: r.tranche, taux: r.taux, incomplete: r.incomplete,
     controle: r.controle ?? {},
   }))
 }
@@ -338,7 +344,7 @@ interface Preparation {
 }
 
 /** Values the stock as it is at the moment of the call (ages from `date`) and
- *  renders its three documents. Writes nothing. */
+ *  renders its documents. Writes nothing. */
 async function preparer(date: string): Promise<Preparation> {
   const valorisation = await valoriser(date)
   const toutes = TYPES_INVENTAIRE.flatMap((type) => valorisation.lignes[type])
@@ -364,14 +370,16 @@ async function ecrireContenu(tx: Sql, id: number, date: string, { valorisation, 
     await tx`INSERT INTO inventaire_arrete_document (idarrete, doc, ordre, idged) VALUES (${id}, ${doc}, 0, ${idged})`
   }
 
-  // The figures stay by four: états, compta rows, lines.
+  // The figures: états, compta rows (the four of the ERP), lines.
   for (const etat of valorisation.inventaire.etats) {
     await tx`
       INSERT INTO inventaire_arrete_etat (idarrete, type, lignes, incompletes, poids, brut, net)
       VALUES (${id}, ${etat.type}, ${etat.lignes}, ${etat.incompletes}, ${etat.poids}, ${etat.brut}, ${etat.net})`
-    await tx`
-      INSERT INTO inventaire_compta (idtype_stock, date, prix_achat, valeur_deprecie, quantite, unite)
-      VALUES (${TYPE_STOCK[etat.type]}, ${date}, ${etat.brut}, ${etat.net}, ${etat.poids}, 1)`
+    if (etat.type !== 'escrime') {
+      await tx`
+        INSERT INTO inventaire_compta (idtype_stock, date, prix_achat, valeur_deprecie, quantite, unite)
+        VALUES (${TYPE_STOCK[etat.type]}, ${date}, ${etat.brut}, ${etat.net}, ${etat.poids}, 1)`
+    }
 
     const rows = valorisation.lignes[etat.type].map((l, ordre) => ({
       idarrete: id,
@@ -385,6 +393,7 @@ async function ecrireContenu(tx: Sql, id: number, date: string, { valorisation, 
       fournisseur: l.fournisseur,
       date_entree: l.date,
       poids: l.poids,
+      unite: l.unite ?? null,
       prix_kg: l.prixKg,
       brut: l.brut,
       tranche: l.tranche,

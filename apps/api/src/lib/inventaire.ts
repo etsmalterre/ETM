@@ -28,16 +28,49 @@ import type { ControleLigne, LigneValorisation, TypeStock } from './valorisation
 
 export type { TypeStock }
 
-/** The four états, in the order of every list and of the documents. */
-export const TYPES_INVENTAIRE: readonly TypeStock[] = ['fil', 'tm_dispo', 'tm_en_cours', 'fini']
+// ESCRIME (Vincent, 2026-12-22: « fais-moi 4e onglet »): a fifth état and a
+// fourth document, the fencing stock of MFProd (its own database), read over
+// its API and depreciated here (lib/inventaire-escrime.ts). Its quantities are
+// pieces, not kilos (`unite`), and it is NOT written to `inventaire_compta`:
+// that series and variation-stock.ts compare the four ERP états with each
+// other from year to year, and the escrime was never in them.
 
-export function estTypeInventaire(v: unknown): v is TypeStock {
+/** The four états of the ERP and the escrime. */
+export type TypeInventaire = TypeStock | 'escrime'
+
+export type UniteEscrime = 'piste' | 'rouleau' | 'pièce'
+/** What a line of MFProd is: with the id, its identity over the years
+ *  (`achat` = the accessories of one purchase line, `article` = those of a
+ *  version without one). */
+export type ObjetEscrime = 'piste' | 'rouleau' | 'achat' | 'article'
+
+/** `ControleLigne`, plus what the checks read of an escrime line. */
+export interface ControleInventaire extends ControleLigne {
+  escrime?: { objet: ObjetEscrime; alerte: string | null }
+}
+
+/** A line about to be frozen: a valuation line, or an escrime one (`poids` is
+ *  then the quantity, `prixKg` the price of one). */
+export interface LigneStock extends Omit<LigneValorisation, 'type' | 'controle'> {
+  type: TypeInventaire
+  /** Escrime only; absent = kg. */
+  unite?: UniteEscrime | null
+  controle: ControleInventaire
+}
+
+/** The four états of the ERP: what the engine values, `inventaire_compta`
+ *  keeps and WinDev archived. */
+export const TYPES_ERP: readonly TypeStock[] = ['fil', 'tm_dispo', 'tm_en_cours', 'fini']
+/** Every état, in the order of every list and of the documents. */
+export const TYPES_INVENTAIRE: readonly TypeInventaire[] = [...TYPES_ERP, 'escrime']
+
+export function estTypeInventaire(v: unknown): v is TypeInventaire {
   return typeof v === 'string' && (TYPES_INVENTAIRE as readonly string[]).includes(v)
 }
 
 // ── JSON contract ────────────────────────────────────────────────────────
 
-/** kg, valeur d'achat (brut), valeur actuelle (net). */
+/** kg (pieces for the escrime), valeur d'achat (brut), valeur actuelle (net). */
 export interface Montants {
   lignes: number
   poids: number
@@ -46,15 +79,15 @@ export interface Montants {
 }
 
 export interface EtatInventaire extends Montants {
-  type: TypeStock
+  type: TypeInventaire
   /** Lines whose cost is incomplete (their value is underestimated). */
   incompletes: number
   /** Print order; [] for a WinDev arrêté (its lines were never stored). */
   magasins: Array<Montants & { magasin: string }>
 }
 
-/** The documents of an inventory: fil, tombé de métier (both états), fini. */
-export type DocInventaire = 'fil' | 'tm' | 'fini'
+/** The documents of an inventory: fil, tombé de métier (both états), fini, escrime. */
+export type DocInventaire = 'fil' | 'tm' | 'fini' | 'escrime'
 
 export interface Inventaire {
   /** null = the aperçu (the stock as it is now). */
@@ -67,7 +100,7 @@ export interface Inventaire {
   arretePar: { id: number; nom: string } | null
   /** false for WinDev arrêtés. */
   aDesLignes: boolean
-  /** Always the four, in the order of TYPES_INVENTAIRE. */
+  /** Always the five, in the order of TYPES_INVENTAIRE. */
   etats: EtatInventaire[]
   total: Montants
   /** Archived in the GED or not (all false for the aperçu). */
@@ -88,7 +121,11 @@ export interface LigneInventaire {
   fournisseur: string | null
   /** 'YYYY-MM-DD': date d'entrée (fil) or date de saisie (pieces). */
   date: string | null
+  /** Kilos, or the quantity in `unite`. */
   poids: number
+  /** Escrime only; null = kg. */
+  unite: UniteEscrime | null
+  /** Price of one kg, or of one `unite`. */
   prixKg: number
   brut: number
   /** 0..1 */
@@ -104,8 +141,8 @@ export interface LigneInventaire {
 /** The `inventaire_compta.idtype_stock` of each état's figures (1 to 4). */
 export const TYPE_STOCK: Record<TypeStock, number> = { fil: 1, tm_dispo: 2, tm_en_cours: 3, fini: 4 }
 
-/** The three documents, in their order. */
-export const DOCS_INVENTAIRE: readonly DocInventaire[] = ['fil', 'tm', 'fini']
+/** The documents, in their order. */
+export const DOCS_INVENTAIRE: readonly DocInventaire[] = ['fil', 'tm', 'fini', 'escrime']
 
 export function estDocInventaire(v: unknown): v is DocInventaire {
   return typeof v === 'string' && (DOCS_INVENTAIRE as readonly string[]).includes(v)
@@ -117,11 +154,12 @@ export function estDocInventaire(v: unknown): v is DocInventaire {
  *  de métier document has a type of its own, 34 « inventaire tm » (migration
  *  0103): types 10 and 11 keep meaning what WinDev filed under them. */
 export const DOCUMENTS: Record<DocInventaire, {
-  typeDoc: number; prefixe: string; sujet: string; types: readonly TypeStock[]
+  typeDoc: number; prefixe: string; sujet: string; types: readonly TypeInventaire[]
 }> = {
   fil: { typeDoc: 9, prefixe: 'Inventaire_Fil', sujet: 'Stock de fil', types: ['fil'] },
   tm: { typeDoc: 34, prefixe: 'Inventaire_tm', sujet: 'Stock tombé de métier', types: ['tm_dispo', 'tm_en_cours'] },
   fini: { typeDoc: 12, prefixe: 'Inventaire_fini', sujet: 'Stock fini', types: ['fini'] },
+  escrime: { typeDoc: 35, prefixe: 'Inventaire_escrime', sujet: 'Stock escrime', types: ['escrime'] },
 }
 
 /** What WinDev filed for each of its closings: one PDF per ÉTAT, the document
@@ -200,7 +238,7 @@ const fr = new Intl.Collator('fr', { numeric: true, sensitivity: 'base' })
 /** The order of the documents and of every list of lines: magasin by name,
  *  then fil by date d'entrée (newest first, as WinDev printed it) and pieces
  *  by reference then piece number. Returns a new array. */
-export function ordreImpression<T extends Pick<LigneValorisation, 'type' | 'magasin' | 'reference' | 'numero' | 'date' | 'id'>>(
+export function ordreImpression<T extends Pick<LigneStock, 'type' | 'magasin' | 'reference' | 'numero' | 'date' | 'id'>>(
   lignes: readonly T[],
 ): T[] {
   return [...lignes].sort((a, b) => {
@@ -246,7 +284,7 @@ export function parMagasin<T extends Valeurs & { magasin: string }>(
 }
 
 /** The état of `type` from its lines in print order. */
-export function etatDepuisLignes(type: TypeStock, lignes: readonly LigneInventaire[]): EtatInventaire {
+export function etatDepuisLignes(type: TypeInventaire, lignes: readonly LigneInventaire[]): EtatInventaire {
   return {
     type,
     ...sommer(lignes),
@@ -258,19 +296,19 @@ export function etatDepuisLignes(type: TypeStock, lignes: readonly LigneInventai
 /** The lines a document prints, in print order: those of its états, sorted
  *  TOGETHER. In the tombé de métier document a magasin present in both états
  *  is one group, and nothing tells disponible from en ennoblissement. */
-export function lignesDuDocument<T extends Pick<LigneValorisation, 'type' | 'magasin' | 'reference' | 'numero' | 'date' | 'id'>>(
+export function lignesDuDocument<T extends Pick<LigneStock, 'type' | 'magasin' | 'reference' | 'numero' | 'date' | 'id'>>(
   doc: DocInventaire, lignes: readonly T[],
 ): T[] {
   const types = DOCUMENTS[doc].types
   return ordreImpression(lignes.filter((l) => types.includes(l.type)))
 }
 
-/** The total of the four états. */
-export function totalDesEtats(etats: readonly Montants[]): Montants {
+/** The total of the états. `poids` is kilos: the escrime's pieces stay out. */
+export function totalDesEtats(etats: ReadonlyArray<Montants & { type?: TypeInventaire }>): Montants {
   const t: Montants = { lignes: 0, poids: 0, brut: 0, net: 0 }
   for (const e of etats) {
     t.lignes += e.lignes
-    t.poids += e.poids
+    if (e.type !== 'escrime') t.poids += e.poids
     t.brut += e.brut
     t.net += e.net
   }
@@ -278,7 +316,7 @@ export function totalDesEtats(etats: readonly Montants[]): Montants {
 }
 
 /** A valuation line as the screen and the documents read it. */
-export function versLigneInventaire(l: LigneValorisation): LigneInventaire {
+export function versLigneInventaire(l: LigneStock): LigneInventaire {
   return {
     magasin: l.magasin,
     reference: l.reference,
@@ -286,6 +324,7 @@ export function versLigneInventaire(l: LigneValorisation): LigneInventaire {
     fournisseur: l.fournisseur,
     date: l.date,
     poids: l.poids,
+    unite: l.unite ?? null,
     prixKg: l.prixKg,
     brut: l.brut,
     taux: l.taux,
@@ -332,20 +371,21 @@ export const NATURES_PROBLEME: readonly NatureProbleme[] = [
   'cout_incomplet', 'poids_nul', 'date_manquante', 'coloris_introuvable',
 ]
 
-export type ObjetStock = 'fil' | 'ecru' | 'fini'
+export type ObjetStock = 'fil' | 'ecru' | 'fini' | `mf_${ObjetEscrime}`
 
-export const OBJET_STOCK: Record<TypeStock, ObjetStock> = {
+const OBJET_STOCK: Record<TypeStock, ObjetStock> = {
   fil: 'fil', tm_dispo: 'ecru', tm_en_cours: 'ecru', fini: 'fini',
 }
 
 /** `ecru-27930-date_manquante`: stable for the item + nature, URL-safe. */
-export function cleProbleme(type: TypeStock, id: number, nature: NatureProbleme): string {
-  return `${OBJET_STOCK[type]}-${id}-${nature}`
+export function cleProbleme(l: Pick<LigneControlee, 'type' | 'id' | 'controle'>, nature: NatureProbleme): string {
+  const objet = l.type === 'escrime' ? `mf_${l.controle.escrime?.objet ?? 'piste'}` : OBJET_STOCK[l.type]
+  return `${objet}-${l.id}-${nature}`
 }
 
 export function lireCleProbleme(cle: unknown): { objet: ObjetStock; id: number; nature: NatureProbleme } | null {
   if (typeof cle !== 'string') return null
-  const m = /^(fil|ecru|fini)-([1-9]\d{0,14})-([a-z_]+)$/.exec(cle)
+  const m = /^(fil|ecru|fini|mf_piste|mf_rouleau|mf_achat|mf_article)-([1-9]\d{0,14})-([a-z_]+)$/.exec(cle)
   if (!m || !(NATURES_PROBLEME as readonly string[]).includes(m[3])) return null
   return { objet: m[1] as ObjetStock, id: Number(m[2]), nature: m[3] as NatureProbleme }
 }
@@ -359,14 +399,18 @@ export interface Verification {
 export interface ProblemeInventaire {
   cle: string
   nature: NatureProbleme
-  type: TypeStock
+  type: TypeInventaire
   magasin: string
   reference: string
   numero: string
   poids: number
+  /** Escrime only; null = kg. */
+  unite: UniteEscrime | null
   brut: number
   /** What is wrong, in one short French sentence. */
   detail: string
+  /** The MFProd route of the record (escrime only; its own app, not ETM's). */
+  lienMfprod: string | null
   /** The ETM route of the RECORD concerned (opened by the console's LienErp);
    *  null when no screen opens it. */
   lienErp: string | null
@@ -378,8 +422,8 @@ export interface ProblemeInventaire {
 
 /** What the checks read of a line (a valuation line, or a frozen one). */
 export interface LigneControlee {
-  type: TypeStock
-  /** The stock item: `stock_fil`, `stock_ecru` or `stock_fini` id. */
+  type: TypeInventaire
+  /** The stock item: `stock_fil`, `stock_ecru` or `stock_fini` id, or MFProd's. */
   id: number
   magasin: string
   reference: string
@@ -388,9 +432,11 @@ export interface LigneControlee {
   poids: number
   prixKg: number
   brut: number
+  tranche?: string
   taux: number
   incomplete: boolean
-  controle: ControleLigne
+  unite?: UniteEscrime | null
+  controle: ControleInventaire
 }
 
 /** The natures a line is under, in the list's order. */
@@ -398,7 +444,10 @@ export function naturesDe(l: LigneControlee): NatureProbleme[] {
   const natures: NatureProbleme[] = []
   if (l.incomplete) natures.push('cout_incomplet')
   if (!(l.poids > 0)) natures.push('poids_nul')
-  if (!l.date) natures.push('date_manquante')
+  // A downgraded piste loses 90 % whatever its age: its date changes nothing.
+  // A line worth 0 € neither.
+  const ageSansEffet = l.type === 'escrime' && (l.tranche === 'second_choix' || !(l.brut > 0))
+  if (!l.date && !ageSansEffet) natures.push('date_manquante')
   if (l.controle.colorisIntrouvable) natures.push('coloris_introuvable')
   return natures
 }
@@ -416,8 +465,26 @@ function fiche(type: TypeStock, id: number): string {
  *  case has its correcting gesture in ETM today (a yarn order line at 0 €):
  *  `corrigeable` says so, the others land on the record and are settled by
  *  « Vérifié » (or by a correction of the data outside the screens). */
-function decrire(l: LigneControlee, nature: NatureProbleme): Pick<ProblemeInventaire, 'detail' | 'lienErp' | 'corrigeable'> {
-  const ici = fiche(l.type, l.id)
+function decrire(l: LigneControlee, nature: NatureProbleme): Pick<ProblemeInventaire, 'detail' | 'lienErp' | 'lienMfprod' | 'corrigeable'> {
+  if (l.type === 'escrime') return decrireEscrime(l, nature)
+  return { ...decrireErp(l, l.type, nature), lienMfprod: null }
+}
+
+/** MFProd says what is wrong with a price; the age is ours to judge. */
+function decrireEscrime(l: LigneControlee, nature: NatureProbleme): Pick<ProblemeInventaire, 'detail' | 'lienErp' | 'lienMfprod' | 'corrigeable'> {
+  const objet = l.controle.escrime?.objet
+  return {
+    detail: nature === 'date_manquante'
+      ? `${objet === 'piste' ? 'Commande de contre-collage' : 'Commande fournisseur'} inconnue : âge inconnu, dépréciation appliquée de ${Math.round(l.taux * 100)} %.`
+      : l.controle.escrime?.alerte ?? "Prix d'achat inconnu.",
+    lienErp: null,
+    lienMfprod: objet === 'piste' ? `/stock/pistes/${l.id}` : objet === 'rouleau' ? `/stock/composants/${l.id}` : null,
+    corrigeable: false,
+  }
+}
+
+function decrireErp(l: LigneControlee, type: TypeStock, nature: NatureProbleme): Pick<ProblemeInventaire, 'detail' | 'lienErp' | 'corrigeable'> {
+  const ici = fiche(type, l.id)
   if (nature === 'cout_incomplet') {
     const lots = l.controle.lots ?? []
     if (l.type === 'fil') {
@@ -482,10 +549,10 @@ export function problemesDesLignes(
   const problemes: ProblemeInventaire[] = []
   for (const l of lignes) {
     for (const nature of naturesDe(l)) {
-      const cle = cleProbleme(l.type, l.id, nature)
+      const cle = cleProbleme(l, nature)
       problemes.push({
         cle, nature, type: l.type, magasin: l.magasin, reference: l.reference, numero: l.numero,
-        poids: l.poids, brut: l.brut, ...decrire(l, nature), verifie: verifications.get(cle) ?? null,
+        poids: l.poids, unite: l.unite ?? null, brut: l.brut, ...decrire(l, nature), verifie: verifications.get(cle) ?? null,
       })
     }
   }

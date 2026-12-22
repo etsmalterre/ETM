@@ -259,6 +259,14 @@ function bucketPiece(secondChoix: boolean, dateSaisie: string, asOf: string): ke
   return 'plus_2_ans'
 }
 
+/** Le barème des pièces, pour un stock que ce module ne lit pas : l'escrime de
+ *  MFProd (lib/inventaire-escrime.ts). `date` et `asOf` en YYYYMMDD, '' = âge
+ *  inconnu (tranche la plus ancienne). */
+export function depreciationPiece(declasse: boolean, date: string, asOf: string): { tranche: string; taux: number } {
+  const tranche = bucketPiece(declasse, date, asOf)
+  return { tranche, taux: BAREME_PIECE[tranche].taux }
+}
+
 // ── Barème « fil » — son propre jeu, plus riche ───────────────────────────
 // Règles imprimées sur l'inventaire fil, DANS CET ORDRE (il est signifiant) :
 //   1) 100 % Élasthanne          →   0 %   ← prime sur tout le reste
@@ -303,7 +311,7 @@ function tauxImprime(taux: number): string {
  *  avec les taux du barème ci-dessus : l'état d'inventaire imprime ce que le
  *  code applique, jamais un texte recopié (le fini de plus de 2 ans est à 90 %
  *  depuis 2023, les états WinDev plus anciens disaient autre chose). */
-export function reglesDepreciation(type: TypeStock): string[] {
+export function reglesDepreciation(type: TypeStock | 'escrime'): string[] {
   if (type === 'fil') {
     const b = BAREME_FIL
     return [
@@ -317,7 +325,7 @@ export function reglesDepreciation(type: TypeStock): string[] {
   }
   const b = BAREME_PIECE
   return [
-    `Pièces second choix : ${tauxImprime(b.second_choix.taux)}`,
+    `${type === 'escrime' ? 'Pistes déclassées ou d\'occasion' : 'Pièces second choix'} : ${tauxImprime(b.second_choix.taux)}`,
     `Pièces de moins d'un an : ${tauxImprime(b.moins_1_an.taux)}`,
     `Pièces entre 1 et 2 ans : ${tauxImprime(b.de_1_a_2_ans.taux)}`,
     `Pièces de plus de 2 ans : ${tauxImprime(b.plus_2_ans.taux)}`,
@@ -335,7 +343,8 @@ const BAREMES: Record<TypeStock, { ordre: readonly string[]; bareme: Record<stri
 const TYPES: readonly TypeStock[] = ['fil', 'tm_dispo', 'tm_en_cours', 'fini']
 
 /** Libellé de la tranche `key` du barème de `type`. */
-export function libelleTranche(type: TypeStock, key: string): string {
+export function libelleTranche(type: TypeStock | 'escrime', key: string): string {
+  if (type === 'escrime') return key === 'second_choix' ? 'Déclassé ou occasion' : libelleTranche('fini', key)
   return BAREMES[type].bareme[key]?.label ?? key
 }
 

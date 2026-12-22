@@ -17,14 +17,14 @@
 //   GET    /:id/problemes         its lines to check ([] once locked)
 //   PUT    /:id/problemes/:cle/verifie     « vérifié », who and when
 //   DELETE /:id/problemes/:cle/verifie     taken back
-//   GET    /:id/document/:doc     doc = fil | tm | fini: ONE PDF (a WinDev
+//   GET    /:id/document/:doc     doc = fil | tm | fini | escrime: ONE PDF (a WinDev
 //                                 closing's two tombé de métier prints come
 //                                 one after the other). No file extension in
 //                                 an /api path: the prod nginx would 404 it
 //
 // An inventory is LOCKED once its year is over (and WinDev's always are): no
 // delete, no regeneration, no verification change, 409 each.
-// Figures by four états, documents by three (lib/inventaire.ts). The console
+// Figures by five états, documents by four (lib/inventaire.ts). The console
 // screen shows the documents only since 2026-12-05; the aperçu and the line
 // routes stay (the guard and a later detail view read them).
 //
@@ -37,20 +37,31 @@ import { isEffectiveAdmin } from '../lib/auth.js'
 import { userHasPermission } from '../lib/permissions.js'
 import { aujourdhuiParis } from '../lib/rh-depart.js'
 import {
-  estDocInventaire, estTypeInventaire, refusDateArrete, versLigneInventaire, type TypeStock,
+  estDocInventaire, estTypeInventaire, refusDateArrete, versLigneInventaire, type TypeInventaire,
 } from '../lib/inventaire.js'
 import {
   ArreteExistant, apercu, arreter, documentInventaire, lignesInventaire, lireInventaire, listerInventaires,
   marquerVerifie, problemesInventaire, regenerer, supprimerInventaire, type Refus,
 } from '../lib/inventaire-arrete.js'
+import { MfprodInjoignable } from '../lib/inventaire-escrime.js'
 import { auteur } from './agents-ia.js'
 
 export const inventaireRouter: RouterType = Router()
 
 const INTROUVABLE = 'Inventaire introuvable.'
 
+const MFPROD = 'MFProd ne répond pas : son stock escrime fait partie de l’inventaire. Réessayez dans un instant.'
+
+/** 503 sent, true, when the stock could not be read because of MFProd. */
+function sansMfprod(res: Response, err: unknown): boolean {
+  if (!(err instanceof MfprodInjoignable)) return false
+  res.status(503).json({ error: MFPROD })
+  return true
+}
+
 function echec(res: Response, err: unknown, quoi: string): void {
   console.error(`inventaire: ${quoi}`, err)
+  if (sansMfprod(res, err)) return
   res.status(500).json({ error: 'L’inventaire n’a pas pu être lu. Réessayez dans un instant.' })
 }
 
@@ -95,7 +106,7 @@ function refuse(res: Response, issue: unknown, geste: 'supprimer' | 'regenerer' 
 }
 
 /** The `:type` of an état, or null after a 404. */
-function typeDe(req: Request, res: Response): TypeStock | null {
+function typeDe(req: Request, res: Response): TypeInventaire | null {
   const type = req.params.type
   if (!estTypeInventaire(type)) {
     res.status(404).json({ error: 'État d’inventaire inconnu.' })
@@ -230,6 +241,7 @@ inventaireRouter.post('/', async (req, res) => {
       return
     }
     console.error('inventaire: arrêté', err)
+    if (sansMfprod(res, err)) return
     res.status(500).json({ error: 'L’inventaire n’a pas pu être arrêté : rien n’a été enregistré.' })
   }
 })
@@ -245,6 +257,7 @@ inventaireRouter.post('/:id/regenerer', async (req, res) => {
     res.json(issue)
   } catch (err) {
     console.error(`inventaire: régénération de l’arrêté ${id}`, err)
+    if (sansMfprod(res, err)) return
     res.status(500).json({ error: 'L’inventaire n’a pas pu être régénéré : il est resté tel qu’il était.' })
   }
 })
