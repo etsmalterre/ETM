@@ -9,7 +9,8 @@
 //     attente_fil, tricotage), and free finished rolls do not cover it (it would be served from stock);
 //   • joining costs the invited client less than dyeing alone. A line already at the dyer's best price
 //     (301 kg and more) counts too: it gains nothing itself, but it is the best pass for a small buyer;
-//   • waiting for an answer keeps the line's « Prête le » (routes/teinture-groupee.ts);
+//     The card then stays until the dyeing is launched and goes by itself, with no way to dismiss it
+//     (Vincent 2026-12-22). A délai too tight to wait only shortens the answer date, and the line is not held;
 //   • a client is proposed when it bought the same reference AND coloris in the last 18 months, usually
 //     PLUS_PETITE_TEINTURE_KG or more (a 3-metre cut changes nothing to a pass), is not under contract
 //     prices, has the article in its catalogue, has none already on order, and was not written to in the
@@ -256,22 +257,19 @@ export interface Invitation {
   commande: number | null
 }
 
-export async function faitsLignes(ligneIds: readonly number[]): Promise<{ invitations: Invitation[]; ecartees: Set<number> }> {
-  if (ligneIds.length === 0) return { invitations: [], ecartees: new Set() }
-  const rows = await mpsPg().unsafe<{ geste: string; idligne: number; idclient: number; le: Date; par: string | null; r: string | null; commande: number | null }[]>(
-    `SELECT t.geste, t.idligne_commande_client AS idligne, t.idclient, t.le, t.par, to_char(t.reponse_le, 'YYYYMMDD') AS r,
+export async function invitationsLignes(ligneIds: readonly number[]): Promise<Invitation[]> {
+  if (ligneIds.length === 0) return []
+  const rows = await mpsPg().unsafe<{ idligne: number; idclient: number; le: Date; par: string | null; r: string; commande: number | null }[]>(
+    `SELECT t.idligne_commande_client AS idligne, t.idclient, t.le, t.par, to_char(t.reponse_le, 'YYYYMMDD') AS r,
             (SELECT max(c.numero) FROM commande_client c JOIN ligne_commande_client l ON l.idcommande_client = c.idcommande_client
-              WHERE t.geste = 'invitation' AND c.idclient = t.idclient AND c.idsociete = 1 AND c.date_commande >= t.le::date
+              WHERE c.idclient = t.idclient AND c.idsociete = 1 AND c.date_commande >= t.le::date
                 AND l.type = 2 AND l.idreference = o.idreference AND l.idcolori = o.idcolori) AS commande
        FROM teinture_groupee t JOIN ligne_commande_client o ON o.idligne_commande_client = t.idligne_commande_client
       WHERE t.idligne_commande_client = ANY($1::bigint[]) ORDER BY t.le, t.id`, [ligneIds as any])
-  return {
-    invitations: rows.filter((r) => r.geste === 'invitation').map((r) => ({
-      idligne: Number(r.idligne), idclient: Number(r.idclient), le: new Date(r.le).toISOString(), par: r.par,
-      reponse_le: r.r ?? '', commande: r.commande == null ? null : Number(r.commande),
-    })),
-    ecartees: new Set(rows.filter((r) => r.geste === 'ecartee').map((r) => Number(r.idligne))),
-  }
+  return rows.map((r) => ({
+    idligne: Number(r.idligne), idclient: Number(r.idclient), le: new Date(r.le).toISOString(), par: r.par,
+    reponse_le: r.r, commande: r.commande == null ? null : Number(r.commande),
+  }))
 }
 
 /** Clients written to in the last DELAI_ENTRE_SOLLICITATIONS_J days, whatever the line. */
@@ -279,18 +277,13 @@ export async function clientsSollicites(clients: readonly number[]): Promise<Set
   if (clients.length === 0) return new Set()
   const rows = await mpsPg().unsafe<{ idclient: number }[]>(
     `SELECT DISTINCT idclient FROM teinture_groupee
-      WHERE geste = 'invitation' AND idclient = ANY($1::bigint[]) AND le > now() - make_interval(days => $2)`,
+      WHERE idclient = ANY($1::bigint[]) AND le > now() - make_interval(days => $2)`,
     [clients as any, DELAI_ENTRE_SOLLICITATIONS_J])
   return new Set(rows.map((r) => Number(r.idclient)))
 }
 
 export async function noterInvitation(p: { ligneId: number; idclient: number; reponseLe: string; adresses: string[]; parId: number; par: string | null }): Promise<void> {
   await mpsPg()`
-    INSERT INTO teinture_groupee (geste, idligne_commande_client, idclient, reponse_le, adresses, par_id, par)
-    VALUES ('invitation', ${p.ligneId}, ${p.idclient}, to_date(${p.reponseLe}, 'YYYYMMDD'), ${p.adresses.join(', ')}, ${p.parId}, ${p.par})`
-}
-
-/** « Pas cette fois »: the line proposes nobody any more. */
-export async function noterEcartee(p: { ligneId: number; parId: number; par: string | null }): Promise<void> {
-  await mpsPg()`INSERT INTO teinture_groupee (geste, idligne_commande_client, par_id, par) VALUES ('ecartee', ${p.ligneId}, ${p.parId}, ${p.par})`
+    INSERT INTO teinture_groupee (idligne_commande_client, idclient, reponse_le, adresses, par_id, par)
+    VALUES (${p.ligneId}, ${p.idclient}, to_date(${p.reponseLe}, 'YYYYMMDD'), ${p.adresses.join(', ')}, ${p.parId}, ${p.par})`
 }

@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Droplets, Loader2, Mail, X } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Check, Droplets, Mail } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { SendEmailDialog } from '@/components/email/SendEmailDialog'
 import { useHasPermission } from '@/contexts/PermissionsContext'
@@ -36,8 +36,8 @@ interface LigneAGrouper {
 
 /** Info tab of a validated order: the other clients who already bought the fabric it is about to dye, to
  *  invite by mail to join the dyeing (API lib/teinture-groupee.ts, Vincent 2026-12-22). Amber = we could do
- *  it now and nothing is lost if we don't; neutral once written, while the client answers. Nothing at all
- *  when there is nobody to propose. */
+ *  it now and nothing is lost if we don't; neutral once written, while the client answers. It stays until
+ *  the dyeing is launched, then goes by itself. Nothing at all when there is nobody to propose. */
 export function TeintureGroupee({ commandeId }: { commandeId: number }) {
   const { data } = useQuery<{ lignes: LigneAGrouper[] }>({
     queryKey: ['commande-client', commandeId, 'teinture-groupee'],
@@ -59,26 +59,16 @@ function Carte({ commandeId, ligne }: { commandeId: number; ligne: LigneAGrouper
     invalidateCommandeClientCaches(queryClient)
     queryClient.invalidateQueries({ queryKey: ['commande-client', commandeId] })
   }
-  const ecarter = useMutation({ mutationFn: () => apiFetch(`${base}/ecarter`, { method: 'POST' }), onSuccess: rafraichir })
 
   // Between two tries Vincent turned down (2026-12-22): a filled orange band (« trop différent de ce qu'on
   // voit d'habitude ») and a white card with the liseré alone (« plus assez flashy »).
   return (
     <div className={cn('p-3 rounded-lg border space-y-2', p ? 'border-amber-500/60 bg-amber-100/70 shadow-[inset_4px_0_0_0_rgb(245_158_11)] pl-4' : 'bg-card shadow-sm')}>
-      <div className="flex items-start gap-2">
-        <div className="min-w-0 flex-1">
-          <p className={cn('font-semibold flex items-center gap-1.5', p ? 'text-sm text-amber-800' : 'text-xs text-muted-foreground')}>
-            <Droplets className={cn('flex-shrink-0', p ? 'h-4 w-4' : 'h-3.5 w-3.5')} />Teinture à grouper
-          </p>
-          <p className="mt-1 text-sm truncate" title={p ? `${ligne.article}, ${fmtNum(p.kg, 0)} kg à teindre` : ligne.article}>{ligne.article}</p>
-        </div>
-        {p && canEdit && (
-          <button type="button" onClick={() => ecarter.mutate()} disabled={ecarter.isPending}
-            aria-label="Pas cette fois" title="Pas cette fois : ne plus proposer de grouper cette ligne"
-            className="rounded p-0.5 text-amber-800/70 hover:text-amber-900 hover:bg-amber-500/20 disabled:opacity-50 flex-shrink-0">
-            {ecarter.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <X className="h-3.5 w-3.5" />}
-          </button>
-        )}
+      <div>
+        <p className={cn('font-semibold flex items-center gap-1.5', p ? 'text-sm text-amber-800' : 'text-xs text-muted-foreground')}>
+          <Droplets className={cn('flex-shrink-0', p ? 'h-4 w-4' : 'h-3.5 w-3.5')} />Teinture à grouper
+        </p>
+        <p className="mt-1 text-sm truncate" title={p ? `${ligne.article}, ${fmtNum(p.kg, 0)} kg à teindre` : ligne.article}>{ligne.article}</p>
       </div>
 
       {ligne.invitations.map((i) => (
@@ -110,7 +100,6 @@ function Carte({ commandeId, ligne }: { commandeId: number; ligne: LigneAGrouper
           )}
         </div>
       ))}
-      {ecarter.isError && <p className="text-xs text-destructive">L’enregistrement a échoué, réessayez.</p>}
 
       {cible && (
         <SendEmailDialog

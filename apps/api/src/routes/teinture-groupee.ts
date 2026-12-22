@@ -3,7 +3,6 @@
 //   GET  /:id/teinture-groupee                                          the card
 //   GET  /:id/teinture-groupee/:ligneId/clients/:idclient/email-defaults the invitation, ?reponse=YYYY-MM-DD
 //   POST /:id/teinture-groupee/:ligneId/clients/:idclient/email          sends it, notes it, holds the dyeing
-//   POST /:id/teinture-groupee/:ligneId/ecarter                          « Pas cette fois »
 
 import { Router, type Request, type Response, type Router as RouterType } from 'express'
 import { z } from 'zod'
@@ -19,8 +18,8 @@ import { faitsLignesClient, statutLigneClient, SEUIL_EXPEDIE, type FaitsLigneCli
 import { nomUtilisateur } from '../lib/stock-fini-mesures.js'
 import { resolveLigneTarifMode } from '../lib/tarif-client.js'
 import {
-  achatsArticle, articleTeint, candidatsDe, clientsSollicites, exemplePrix, faitsLignes, finiLibre, lignesOuvertes, mailInvitation,
-  noterEcartee, noterInvitation, prochainPalier, REPONSE_MAX_J, REPONSE_MIN_J, REPONSE_PROPOSEE_J, type Candidat, type Invitation,
+  achatsArticle, articleTeint, candidatsDe, clientsSollicites, exemplePrix, finiLibre, invitationsLignes, lignesOuvertes, mailInvitation,
+  noterInvitation, prochainPalier, REPONSE_MAX_J, REPONSE_MIN_J, REPONSE_PROPOSEE_J, type Candidat, type Invitation,
 } from '../lib/teinture-groupee.js'
 import {
   ALLOW_DEV_SKIP_SEND, dernierJourReponse, destinatairesClient, emailBody, requireEditCommandes, resolveClientNames,
@@ -91,10 +90,11 @@ async function proposition(l: LigneRow, f: FaitsLigneClient, idclient: number): 
   if (candidats.length === 0) return null
 
   const ecruPret = f.nbEcruLibre > 0 && f.expedie + f.pret + f.ecruLibre >= l.quantite * SEUIL_EXPEDIE
-  const max = await dernierJourReponse(
+  const attente = await dernierJourReponse(
     { id: l.id, typeKind: 2, refId: l.ref, coloriId: l.coloris, unite: l.unite, quantite: l.quantite },
     { delai: l.delai, ecruPret, minJ: REPONSE_MIN_J, maxJ: REPONSE_MAX_J })
-  if (!max) return null
+  // No time to wait: the client may still answer fast, but the line's dyeing is not held for it.
+  const max = attente ?? ajouterJoursOuvres(aujourdhuiYmd(), REPONSE_MIN_J)
   const proposee = ajouterJoursOuvres(aujourdhuiYmd(), REPONSE_PROPOSEE_J)
 
   const [labels, noms] = await Promise.all([
@@ -105,7 +105,7 @@ async function proposition(l: LigneRow, f: FaitsLigneClient, idclient: number): 
     article: [resolveRefLabel(labels, l.ref, 2).label, resolveColorisLabel(labels, l.coloris, 2, l.ref)].filter(Boolean).join(' - '),
     kg, palier,
     // While its yarn is still to come, a date on the dyeing would also hide « to knit » once it is in.
-    tenable: ecruPret || statutLigneClient(f, '').etat === 'tricotage',
+    tenable: !!attente && (ecruPret || statutLigneClient(f, '').etat === 'tricotage'),
     reponse_proposee: proposee < max ? proposee : max,
     reponse_max: max,
     candidats: candidats.map((c) => ({ ...c, nom: noms.get(c.idclient) ?? `Client ${c.idclient}` })),
@@ -118,7 +118,7 @@ teintureGroupeeRouter.get('/:id/teinture-groupee', async (req: Request, res: Res
     if (isNaN(id)) { res.status(400).json({ error: 'Invalid ID' }); return }
     const cmd = await commandeAGrouper(id)
     if (!cmd || cmd.lignes.length === 0) { res.json({ lignes: [] }); return }
-    const [faits, { invitations, ecartees }] = await Promise.all([faitsDe(cmd.lignes), faitsLignes(cmd.lignes.map((l) => l.id))])
+    const [faits, invitations] = await Promise.all([faitsDe(cmd.lignes), invitationsLignes(cmd.lignes.map((l) => l.id))])
     const avant = cmd.lignes.filter((l) => AVANT_TEINTURE.has(statutLigneClient(faits.get(l.id)!, '').etat))
     const invitees = (ligneId: number) => invitations.filter((i) => i.idligne === ligneId)
     // One proposal per article: an order split over several dates proposes its earliest line only.
@@ -127,7 +127,7 @@ teintureGroupeeRouter.get('/:id/teinture-groupee', async (req: Request, res: Res
     for (const l of avant) {
       const cle = `${l.ref}-${l.coloris}`
       const deja = invitees(l.id)
-      const p = vus.has(cle) || ecartees.has(l.id) ? null : await proposition(l, faits.get(l.id)!, cmd.idclient)
+      const p = vus.has(cle) ? null : await proposition(l, faits.get(l.id)!, cmd.idclient)
       vus.add(cle)
       if (!p && deja.length === 0) continue
       out.push({ ligne_id: l.id, proposition: p, invitations: deja, article: p?.article ?? '' })
@@ -162,8 +162,7 @@ async function invitable(req: Request, res: Response, reponse: unknown): Promise
   const cmd = await commandeAGrouper(id)
   const l = cmd?.lignes.find((x) => x.id === ligneId)
   const f = l && (await faitsDe([l])).get(l.id)
-  const { ecartees } = await faitsLignes([ligneId])
-  const p = l && f && !ecartees.has(ligneId) && AVANT_TEINTURE.has(statutLigneClient(f, '').etat) ? await proposition(l, f, cmd!.idclient) : null
+  const p = l && f && AVANT_TEINTURE.has(statutLigneClient(f, '').etat) ? await proposition(l, f, cmd!.idclient) : null
   const c = p?.candidats.find((x) => x.idclient === idclient)
   if (!p || !c) { res.status(409).json({ error: 'plus_propose', message: PLUS_PROPOSE }); return null }
   const reponseLe = reponse.replace(/-/g, '')
@@ -236,19 +235,5 @@ teintureGroupeeRouter.post('/:id/teinture-groupee/:ligneId/clients/:idclient/ema
   } catch (err) {
     console.error('Error sending a grouped dyeing invitation:', err)
     res.status(500).json({ error: 'send_failed', message: err instanceof Error ? err.message : 'Internal server error' })
-  }
-})
-
-teintureGroupeeRouter.post('/:id/teinture-groupee/:ligneId/ecarter', async (req: Request, res: Response) => {
-  try {
-    if (!(await requireEditCommandes(req, res))) return
-    const ligneId = parseInt(req.params.ligneId, 10)
-    const cmd = await commandeAGrouper(parseInt(req.params.id, 10) || 0)
-    if (!cmd?.lignes.some((l) => l.id === ligneId)) { res.status(404).json({ error: 'Line not found or does not belong to commande' }); return }
-    await noterEcartee({ ligneId, parId: req.userId!, par: await nomUtilisateur(req.userId!) })
-    res.json({ ok: true })
-  } catch (err) {
-    console.error('Error setting a grouped dyeing aside:', err)
-    res.status(500).json({ error: 'Internal server error' })
   }
 })
