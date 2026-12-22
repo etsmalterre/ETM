@@ -3715,6 +3715,30 @@ ${grantApi('SELECT, INSERT, DELETE', 'tricobot_fil_message, tricobot_souvenir')}
 ${grantApi('USAGE, SELECT', 'SEQUENCE tricobot_fil_id_seq, tricobot_fil_message_id_seq, tricobot_souvenir_id_seq')}
 `,
   },
+  {
+    // « Teinture à grouper » (feature mutualisation-cmd, Vincent 2026-12-22,
+    // lib/teinture-groupee.ts): the clients invited by mail to join a line's
+    // dyeing, and the lines set aside (« Pas cette fois »). Append-only.
+    name: '0134_teinture_groupee',
+    sql: `
+CREATE TABLE teinture_groupee (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  le timestamptz NOT NULL DEFAULT now(),
+  geste text NOT NULL CHECK (geste IN ('invitation', 'ecartee')),
+  idligne_commande_client bigint NOT NULL,
+  idclient bigint NOT NULL DEFAULT 0,
+  reponse_le date,
+  adresses text NOT NULL DEFAULT '',
+  par_id bigint NOT NULL DEFAULT 0,
+  par text,
+  CHECK (geste = 'ecartee' OR (idclient > 0 AND reponse_le IS NOT NULL))
+);
+CREATE INDEX teinture_groupee_ligne ON teinture_groupee (idligne_commande_client);
+CREATE INDEX teinture_groupee_client ON teinture_groupee (idclient, le);
+${grantApi('SELECT, INSERT', 'teinture_groupee')}
+${grantApi('USAGE, SELECT', 'SEQUENCE teinture_groupee_id_seq')}
+`,
+  },
 ]
 
 export interface MigrationStatus {

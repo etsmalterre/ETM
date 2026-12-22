@@ -94,6 +94,7 @@ import { AffecteGauge, CartePoids, type PartPoids } from '@/components/commandes
 import { EcruLigneZone, PieceEcruLigne, PiecesEcruCarte, ecruAEnnoblir, ecruATransferer, lieuxAEnnoblir, matiereEcruQueryKey, useMatiereEcru, type LieuEnnoblisseur } from '@/components/commandes/EcruLigneZone'
 import { BoutonsCommande, ZoneLigne, zoneActionClass } from '@/components/commandes/ZonesLigne'
 import { GESTES_TROP_TARD, LancementLabel, PlanifierBouton, UrgencePrevueBouton, UrgencePrevueLabel, type EtapeLancement, type UrgenceApresTricotage, type UrgencePrevue } from '@/components/commandes/LancementLigne'
+import { TeintureGroupee } from '@/components/commandes/TeintureGroupee'
 import { LotsFilPicker, LotsFilLecture, couvertureFils, avecLignesJointes, type ChoixLots, type FilALancer } from '@/components/fils/LotsFilPicker'
 import { RappelButton } from '@/components/rappels/RappelButton'
 import { useSujetTricobot } from '@/components/tricobot/sujet-ouvert'
@@ -8324,6 +8325,9 @@ function InfoTab({
   const smallInput = 'h-7 px-2 text-sm rounded-md border border-input bg-white focus:outline-none focus:ring-2 focus:ring-ring text-right w-[120px]'
   return (
     <div className="space-y-3">
+      {!isEditing && !commande.en_preparation && commande.est_soldee !== 1 && commande.donation !== 1 && (
+        <TeintureGroupee commandeId={commande.IDcommande_client} />
+      )}
       {commande.donation !== 1 && expeditionVisible(commande, isEditing, editExpedition) && (
         <ExpeditionSection commande={commande} isEditing={isEditing} expedition={isEditing ? editExpedition : expeditionDe(commande)}
           onChange={onEditExpeditionChange} />

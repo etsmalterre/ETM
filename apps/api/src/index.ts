@@ -21,6 +21,7 @@ import { tricobotRouter } from './routes/tricobot.js'
 import { achatsDiversRouter } from './routes/achats-divers.js'
 import { tricobotSaisiesRouter } from './routes/tricobot-saisies.js'
 import { commandesClientRouter } from './routes/commandes-client.js'
+import { teintureGroupeeRouter } from './routes/teinture-groupee.js'
 import { etiquettesSpRouter } from './routes/etiquettes-sp.js'
 import { commandesTrmRouter } from './routes/commandes-trm.js'
 import { facturesRouter, facturesTrmRouter } from './routes/factures.js'
@@ -209,6 +210,8 @@ app.use('/api/tricobot/saisies', tricobotSaisiesRouter)
 app.use('/api/tricobot', tricobotRouter)
 app.use('/api/achats-divers', achatsDiversRouter)
 app.use('/api/commandes-client', commandesClientRouter)
+// « Teinture à grouper » (Info tab of an order), its own file.
+app.use('/api/commandes-client', teintureGroupeeRouter)
 // Simone Pérèle roll labels (LIVA #1200) — the « Étiquettes » tab of an order line.
 app.use('/api/etiquettes-sp', etiquettesSpRouter)
 // TRM client ledger (IDsociete = 2) — served to the sister TRM app, which has

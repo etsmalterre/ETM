@@ -462,7 +462,7 @@ function departDe(dates: (string | null)[]): string | null {
 
 // ── Client name resolution (batched, flat — never SELECT *) ──
 
-async function resolveClientNames(clientIds: number[]): Promise<Map<number, string>> {
+export async function resolveClientNames(clientIds: number[]): Promise<Map<number, string>> {
   const out = new Map<number, string>()
   const ids = Array.from(new Set(clientIds.filter((x) => x > 0)))
   if (ids.length === 0) return out
@@ -2201,7 +2201,7 @@ commandesClientRouter.get('/:id', async (req: Request, res: Response) => {
  *  CRUD (edit_commandes_client permission). View-mode workflows (état pill,
  *  affectation, expédier, observations, documents, email) stay open.
  *  Sends the 401/403 itself and returns false when the caller is not allowed. */
-async function requireEditCommandes(req: Request, res: Response): Promise<boolean> {
+export async function requireEditCommandes(req: Request, res: Response): Promise<boolean> {
   if (req.userId === undefined) {
     res.status(401).json({ error: 'not authenticated' })
     return false
@@ -6017,6 +6017,35 @@ async function calculsAuPlusTot(lignes: LigneAuPlusTot[]): Promise<Map<number, C
   }))
 }
 
+/** The last day a client invited to join a line's dyeing can answer (lib/teinture-groupee.ts), YYYYMMDD,
+ *  null when waiting is not possible: the line's « Prête le » must hold with the dyeing launched that day.
+ *  `ecruPret` = only the dyeing is left to launch: it can start on any of those days. Otherwise the yarn /
+ *  knitting goes on meanwhile: the dyeing starts when it ends, plus the line's margin (order 3975). */
+export async function dernierJourReponse(l: LigneAuPlusTot, p: { delai: string | null; ecruPret: boolean; minJ: number; maxJ: number }): Promise<string | null> {
+  const c = (await calculsAuPlusTot([l])).get(l.id)
+  if (!c) return null
+  const today = aujourdhuiYmd()
+  const trop = (a: DelaiAuPlusTot | null) => !a || (!!p.delai && a.date > p.delai)
+  const plusTot = ajouterJoursOuvres(today, p.minJ)
+  if (!p.ecruPret) {
+    const a = c.calc(today)
+    const pas = etapeALancer(a, 'Ennoblissement')
+    if (!a || trop(a) || !pas) return null
+    const marge = p.delai ? joursOuvresEntre(a.date, p.delai, c.partenaires.ennoblisseur.fermetures) : p.maxJ
+    const limite = ajouterJoursOuvres(pas.du, marge)
+    const plafond = ajouterJoursOuvres(today, p.maxJ)
+    const max = limite < plafond ? limite : plafond
+    return max < plusTot ? null : max
+  }
+  let dernier: string | null = null
+  for (let j = p.minJ; j <= p.maxJ; j++) {
+    const jour = ajouterJoursOuvres(today, j)
+    if (trop(c.calc(jour, { attenteDepuis: today }))) break
+    dernier = jour
+  }
+  return dernier
+}
+
 /** The urgency asked of a partner on a step of the earliest date still without a délai (the knitting). */
 function urgenceEtapeDe(a: DelaiAuPlusTot | null | undefined): UrgenceEtape | null {
   return a?.etapes.find((e) => e.urgence)?.urgence ?? null
@@ -7787,24 +7816,11 @@ interface EmailDefaultsPayload {
   numero: string
 }
 
-async function buildEmailDefaults(
-  id: number,
-  variant: 'confirmation' | 'proforma' | 'donation-valeur' = 'confirmation',
-): Promise<EmailDefaultsPayload | null> {
-  const rows = await query<{ IDclient: number; numero: number | null }>(
-    `SELECT IDclient, numero FROM commande_client WHERE IDcommande_client = ${id}`,
+/** The client's visible contacts with a mail address: those ticked « commandes » selected, the others suggested. */
+export async function destinatairesClient(IDclient: number): Promise<{ selected: EmailRecipientPayload[]; suggestions: EmailRecipientPayload[] }> {
+  const contactRows = await query<{ IDcontact: number; nom: string | null; prenom: string | null; mail: string | null; envoi_commande: number | null; est_visible: number | null }>(
+    `SELECT IDcontact, nom, prenom, mail, envoi_commande, est_visible FROM contact WHERE IDclient = ${IDclient}`,
   )
-  if (rows.length === 0) return null
-  const IDclient = Number(rows[0].IDclient) || 0
-  const numero = String(rows[0].numero ?? id)
-
-  const [clientNames, contactRows] = await Promise.all([
-    resolveClientNames([IDclient]),
-    query<{ IDcontact: number; nom: string | null; prenom: string | null; mail: string | null; envoi_commande: number | null; est_visible: number | null }>(
-      `SELECT IDcontact, nom, prenom, mail, envoi_commande, est_visible FROM contact WHERE IDclient = ${IDclient}`,
-    ),
-  ])
-  const clientNom = clientNames.get(IDclient) ?? ''
   const fixedContacts = await fixEncoding(contactRows, 'contact', 'IDcontact', ['nom', 'prenom', 'mail'])
 
   const selected: EmailRecipientPayload[] = []
@@ -7823,6 +7839,22 @@ async function buildEmailDefaults(
     if (c.envoi_commande === 1) selected.push(recipient)
     else suggestions.push(recipient)
   }
+  return { selected, suggestions }
+}
+
+async function buildEmailDefaults(
+  id: number,
+  variant: 'confirmation' | 'proforma' | 'donation-valeur' = 'confirmation',
+): Promise<EmailDefaultsPayload | null> {
+  const rows = await query<{ IDclient: number; numero: number | null }>(
+    `SELECT IDclient, numero FROM commande_client WHERE IDcommande_client = ${id}`,
+  )
+  if (rows.length === 0) return null
+  const IDclient = Number(rows[0].IDclient) || 0
+  const numero = String(rows[0].numero ?? id)
+
+  const [clientNames, { selected, suggestions }] = await Promise.all([resolveClientNames([IDclient]), destinatairesClient(IDclient)])
+  const clientNom = clientNames.get(IDclient) ?? ''
 
   if (variant === 'donation-valeur') {
     const subject = `Calcul de la valeur - Donation N°${numero} - ETS Malterre`
@@ -7919,7 +7951,7 @@ const extraAttachmentSchema = z.object({
   content_base64: z.string().min(1),
   content_type: z.string().min(1).max(100),
 })
-const emailBody = z.object({
+export const emailBody = z.object({
   to: z.array(z.string().email()).min(1, 'At least one recipient is required'),
   cc: z.array(z.string().email()).optional(),
   bcc: z.array(z.string().email()).optional(),
@@ -7929,7 +7961,7 @@ const emailBody = z.object({
   extra_attachments: z.array(extraAttachmentSchema).optional(),
   dev_skip_send: z.boolean().optional(),
 })
-const ALLOW_DEV_SKIP_SEND = process.env.NODE_ENV !== 'production'
+export const ALLOW_DEV_SKIP_SEND = process.env.NODE_ENV !== 'production'
 
 async function logEnvoiEmails(idTypeDoc: number, idReference: number, recipients: string[], societe: string, notes = ''): Promise<void> {
   if (recipients.length === 0) return
