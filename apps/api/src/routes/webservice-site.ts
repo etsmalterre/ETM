@@ -26,6 +26,7 @@ import { getSiteSnapshot, siteSnapshotStatus } from '../lib/webservice-site-stor
 import { buildFicheTechniquePdfData, renderFicheTechniquePdfBuffer } from './references-fini.js'
 import { insertProspect, type ProspectFields } from './prospects.js'
 import { enregistrerActivite, EspaceIndisponible, listeAcces } from '../lib/espace-client-acces.js'
+import { destockageClient } from '../lib/espace-destockage.js'
 import { ficheClient } from '../lib/espace-fiche.js'
 import { changerNotifications, notificationsContact, RefusNotifications } from '../lib/espace-notifications.js'
 import { bonLivraisonPdfCommande, commandeClient, confirmationCommandePdf, facturePdfCommande, listeCommandesClient } from '../lib/espace-commandes.js'
@@ -407,6 +408,13 @@ webserviceSiteRouter.put('/espace/clients/:id/contacts/:idContact/notifications'
   const body = notificationsSchema.safeParse(req.body)
   if (!id || !idContact || !body.success) { fault(res, 400, 'Requête invalide'); return }
   res.json({ notifications: await changerNotifications(id, idContact, body.data.notifications, body.data.par) })
+}))
+
+/** The rolls in déstockage this client may see, by article, with its own price grid (lib/espace-destockage.ts). */
+webserviceSiteRouter.get('/espace/clients/:id/destockage', handle(async (req, res) => {
+  const id = idParam(req.params.id)
+  if (!id) { fault(res, 400, 'Identifiant client invalide'); return }
+  res.json({ articles: await destockageClient(id) })
 }))
 
 /** The client's orders, newest first (lib/espace-commandes.ts: only what the customer may see). The portal decides
