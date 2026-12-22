@@ -68,6 +68,10 @@ export interface MessageComplet extends MessageInfo {
   libelles: string[]
   /** Plain text of the body (text/plain part, else stripped text/html). */
   texte: string
+  /** RFC Message-ID, angle brackets included: what an answer refers to. */
+  messageId?: string
+  /** Reply-To header, when the sender asks for answers elsewhere. */
+  repondreA?: string
 }
 
 /** Message ids matching a Gmail search, newest first (at most `max`). */
@@ -182,6 +186,8 @@ function complet(m: gmail_v1.Schema$Message): MessageComplet {
     date: new Date(Number(m.internalDate ?? 0)).toISOString(),
     envoye: (m.labelIds ?? []).includes('SENT'),
     libelles: m.labelIds ?? [],
+    messageId: h('message-id'),
+    repondreA: h('reply-to'),
     // Some webmails (Orange forwards) put references in the text/plain part too.
     texte: (acc.plain ? decoderEntites(acc.plain) : htmlVersTexte(acc.html)).trim(),
     piecesJointes,
@@ -212,6 +218,52 @@ export async function lirePieceJointe(mailbox: string, messageId: string, attach
   if (gmailDevActif()) { const [nom, mime] = attachmentId.split('|'); return pieceJointeDev(nom ?? '', mime ?? '') }
   const r = await client(mailbox).users.messages.attachments.get({ userId: 'me', messageId, id: attachmentId })
   return Buffer.from(r.data.data ?? '', 'base64url')
+}
+
+// ── Drafts (Tricobot chatbot, lib/tricobot-conversation/brouillons.ts) ──
+// A draft only: this file has no send, and must never get one (gmail.modify
+// would allow it).
+
+export interface BrouillonGmail {
+  /** The draft's id, stable while it is a draft. */
+  id: string
+  /** The message inside: Gmail gives a new id at every save, a person's too. */
+  messageId: string
+  threadId: string
+}
+
+const enBrouillon = (d: gmail_v1.Schema$Draft): BrouillonGmail => ({
+  id: d.id ?? '',
+  messageId: d.message?.id ?? '',
+  threadId: d.message?.threadId ?? '',
+})
+
+export async function creerBrouillonGmail(mailbox: string, mime: Buffer, threadId?: string): Promise<BrouillonGmail> {
+  const r = await client(mailbox).users.drafts.create({
+    userId: 'me',
+    requestBody: { message: { raw: mime.toString('base64url'), ...(threadId ? { threadId } : {}) } },
+  })
+  return enBrouillon(r.data)
+}
+
+/** Null when the draft is gone (sent or deleted). */
+export async function lireBrouillonGmail(mailbox: string, id: string): Promise<BrouillonGmail | null> {
+  try {
+    const r = await client(mailbox).users.drafts.get({ userId: 'me', id, format: 'minimal' })
+    return enBrouillon(r.data)
+  } catch (err) {
+    if ((err as { code?: number | string; status?: number }).status === 404 || Number((err as { code?: number | string }).code) === 404) return null
+    throw err
+  }
+}
+
+export async function remplacerBrouillonGmail(mailbox: string, id: string, mime: Buffer, threadId?: string): Promise<BrouillonGmail> {
+  const r = await client(mailbox).users.drafts.update({
+    userId: 'me',
+    id,
+    requestBody: { message: { raw: mime.toString('base64url'), ...(threadId ? { threadId } : {}) } },
+  })
+  return enBrouillon(r.data)
 }
 
 const libelles = new Map<string, string>()

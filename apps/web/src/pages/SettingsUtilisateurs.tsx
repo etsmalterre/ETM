@@ -1477,10 +1477,10 @@ function TricobotBoitesEditor({ userId }: { userId: number }) {
 
   return (
     <div className="px-4 py-3">
-      <p className="text-sm font-medium text-foreground">Boîtes mail lues par Tricobot</p>
+      <p className="text-sm font-medium text-foreground">Boîtes mail ouvertes à Tricobot</p>
       <p className="text-xs text-muted-foreground mt-0.5">
-        Tricobot peut y chercher et lire les mails pour répondre à cette personne, sans jamais rien envoyer, classer ni
-        archiver. Aucune boîte par défaut.
+        Tricobot peut y lire les mails pour répondre à cette personne, et y préparer un brouillon quand elle le demande.
+        Il n’envoie, ne classe et n’archive jamais rien. Aucune boîte par défaut.
       </p>
       <div className="ml-8 mt-2 border-l-2 border-accent/25 pl-3 space-y-0.5">
         {!possibles || !cochees ? (

@@ -3657,6 +3657,25 @@ CREATE TABLE tricobot_boite (
 ${grantApi('SELECT, INSERT, DELETE', 'tricobot_boite')}
 `,
   },
+  {
+    // The drafts the Tricobot chatbot wrote in a mailbox, for whom: the only
+    // ones it may rewrite, and only while nobody touched them in Gmail (Gmail
+    // renews message_id at every save). Never a subject, an address nor a
+    // text. lib/tricobot-conversation/brouillons.ts.
+    name: '0131_tricobot_brouillon',
+    sql: `
+CREATE TABLE tricobot_brouillon (
+  boite text NOT NULL,
+  brouillon_id text NOT NULL,
+  message_id text NOT NULL,
+  idutilisateur bigint NOT NULL,
+  cree_le timestamptz NOT NULL DEFAULT now(),
+  modifie_le timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (boite, brouillon_id)
+);
+${grantApi('SELECT, INSERT, UPDATE', 'tricobot_brouillon')}
+`,
+  },
 ]
 
 export interface MigrationStatus {

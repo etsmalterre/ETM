@@ -20,7 +20,8 @@ export function mpsPg(): Sql {
   if (sql) return sql
   const url = process.env.PG_CONNECTION_STRING
   if (!url) throw new MpsPgIndisponible()
-  sql = postgres(url, {
+  // The cast: whether tsc accepts Sql<{ int8 }> as Sql depends on the order it reads the files.
+  const ouverte = postgres(url, {
     max: 3,
     idle_timeout: 60,
     connect_timeout: 10,
@@ -29,8 +30,9 @@ export function mpsPg(): Sql {
     types: {
       int8: { to: 20, from: [20], serialize: (x: number) => String(x), parse: (x: string) => Number(x) },
     },
-  })
-  return sql
+  }) as unknown as Sql
+  sql = ouverte
+  return ouverte
 }
 
 export async function closeMpsPg(): Promise<void> {

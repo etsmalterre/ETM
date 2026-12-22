@@ -116,6 +116,9 @@ export interface SendMailOptions {
    *  so the recipient's client threads it too) and, in the sender's own
    *  mailbox, its Gmail thread id. The subject should keep the thread's. */
   inReplyTo?: string
+  /** The answered mail, quoted UNDER the signature in both parts, as Gmail
+   *  does (Tricobot's drafts). HTML already escaped by the caller. */
+  citation?: { texte: string; html: string }
   threadId?: string | null
   /** Who wrote this mail, when no person did (console › Charge opérationnelle,
    *  lib/charge-ops/envois.ts). Absent = a person composed it (the send dialog:
@@ -211,7 +214,8 @@ export function buildMimeMessage(opts: SendMailOptions): Buffer {
 
   const headers: string[] = []
   headers.push(`From: ${formatFrom(opts.from, opts.fromName)}`)
-  headers.push(`To: ${opts.to.join(', ')}`)
+  // A draft may have no recipient yet; sendMail() refuses it before this.
+  if (opts.to.length > 0) headers.push(`To: ${opts.to.join(', ')}`)
   if (opts.cc && opts.cc.length > 0) headers.push(`Cc: ${opts.cc.join(', ')}`)
   if (opts.bcc && opts.bcc.length > 0) headers.push(`Bcc: ${opts.bcc.join(', ')}`)
   headers.push(`Subject: ${encodeHeader(opts.subject)}`)
@@ -226,10 +230,12 @@ export function buildMimeMessage(opts: SendMailOptions): Buffer {
   // trusted admin-entered markup), converted to text for the plain part.
   const sig = opts.signatureHtml?.trim() ? opts.signatureHtml : null
   const plainBody =
-    bodyToPlain(opts.body) + (sig ? `${crlf}${crlf}${signatureToPlain(sig)}` : '')
+    bodyToPlain(opts.body) + (sig ? `${crlf}${crlf}${signatureToPlain(sig)}` : '') +
+    (opts.citation ? `${crlf}${crlf}${opts.citation.texte}` : '')
   const htmlBody =
     (opts.bodyHtml ?? bodyToHtml(opts.body)) +
-    (sig ? `<br><br>${crlf}<div class="mps-signature">${sig}</div>` : '')
+    (sig ? `<br><br>${crlf}<div class="mps-signature">${sig}</div>` : '') +
+    (opts.citation ? `<br>${crlf}${opts.citation.html}` : '')
 
   const altPart =
     `--${altBoundary}${crlf}` +

@@ -109,6 +109,32 @@ export async function ocrPdf(pdf: Buffer): Promise<OcrResult> {
   return { text, pages, usd: pages * OCR_PAGE_USD }
 }
 
+// ── Dictation ────────────────────────────────────────────
+
+/** Speech to text. `voxtral-mini-transcribe-latest`, the alias of the docs, was
+ *  refused by the API on 2026-12-22: this one answers. */
+export const DICTEE_MODEL = 'voxtral-mini-latest'
+
+/** One recording to text. `mots`: trade words to help the spelling, at most
+ *  100, each WITHOUT a space or a comma (the API refuses the whole request). */
+export async function transcrire(audio: Buffer, type: string, mots: readonly string[]): Promise<{ texte: string; secondes: number }> {
+  const fd = new FormData()
+  fd.append('model', DICTEE_MODEL)
+  fd.append('language', 'fr')
+  if (mots.length) fd.append('context_bias', mots.join(','))
+  fd.append('file', new Blob([new Uint8Array(audio)], { type }), `dictee.${type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm'}`)
+  const r = await fetch(`${BASE}/audio/transcriptions`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiKey()}` },
+    body: fd,
+    signal: AbortSignal.timeout(60_000),
+  })
+  const brut = await r.text()
+  if (!r.ok) throw new Error(`Mistral audio HTTP ${r.status}: ${brut.slice(0, 300)}`)
+  const j = JSON.parse(brut) as { text?: string; usage?: { prompt_audio_seconds?: number | null } }
+  return { texte: (j.text ?? '').trim(), secondes: j.usage?.prompt_audio_seconds ?? 0 }
+}
+
 // ── Structured chat ──────────────────────────────────────
 
 /** A string, or blocks on a reasoning model (« thinking » first, then « text »):

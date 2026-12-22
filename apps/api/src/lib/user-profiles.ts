@@ -344,17 +344,21 @@ export async function getSignatureForEmail(email: string): Promise<ResolvedSigna
   if (!target) return null
   const allEmails = await getAllUserEmails()
   for (const [idStr, addr] of Object.entries(allEmails)) {
-    if (addr.trim().toLowerCase() === target) {
-      const effective = await getEffectiveSignature(Number(idStr))
-      if (!effective) return null
-      if (effective.fields) {
-        return {
-          html: renderSignatureHtml(effective.fields, `cid:${SIGNATURE_LOGO_CID}`),
-          inlineImages: [signatureLogoInlineImage()],
-        }
-      }
-      return { html: effective.legacyHtml ?? '', inlineImages: [] }
-    }
+    if (addr.trim().toLowerCase() === target) return getSignatureForUser(Number(idStr))
   }
   return null
+}
+
+/** A person's signature, whatever address the mail leaves from (Tricobot's
+ *  drafts: Isabelle answering from contact@ signs as Isabelle). */
+export async function getSignatureForUser(userId: number): Promise<ResolvedSignature | null> {
+  const effective = await getEffectiveSignature(userId)
+  if (!effective) return null
+  if (effective.fields) {
+    return {
+      html: renderSignatureHtml(effective.fields, `cid:${SIGNATURE_LOGO_CID}`),
+      inlineImages: [signatureLogoInlineImage()],
+    }
+  }
+  return { html: effective.legacyHtml ?? '', inlineImages: [] }
 }

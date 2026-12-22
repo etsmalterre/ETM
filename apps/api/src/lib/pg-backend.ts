@@ -632,10 +632,12 @@ function schemaFor(connectionString: string): string {
 export function createPgClient(connectionString: string = process.env.HFSQL_CONNECTION_STRING ?? ''): HfsqlClient {
   const schema = schemaFor(connectionString)
   let sql: postgres.Sql | null = null
-  const db = () => {
+  const db = (): postgres.Sql => {
+    if (sql) return sql
     const url = process.env.PG_CONNECTION_STRING
     if (!url) throw new Error('DB_BACKEND=pg but PG_CONNECTION_STRING is not set')
-    sql ??= postgres(url, {
+    // The cast: whether tsc accepts Sql<{ int8 }> as Sql depends on the order it reads the files.
+    const ouverte = postgres(url, {
       max: 5,
       idle_timeout: 60,
       connection: { search_path: schema === 'public' ? 'public' : `${schema},public`, application_name: 'mps-api' },
@@ -645,8 +647,9 @@ export function createPgClient(connectionString: string = process.env.HFSQL_CONN
         date: { to: 1082, from: [1082], serialize: (x: string) => x, parse: pgDateToHfsql },
         timestamp: { to: 1114, from: [1114], serialize: (x: string) => x, parse: pgTimestampToHfsql },
       },
-    })
-    return sql
+    }) as unknown as postgres.Sql
+    sql = ouverte
+    return ouverte
   }
 
   async function run(text: string): Promise<Record<string, unknown>[]> {

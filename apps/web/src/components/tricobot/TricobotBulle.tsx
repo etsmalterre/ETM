@@ -13,21 +13,29 @@
 // this component's state: it survives a change of screen (the shell stays
 // mounted), not a reload.
 //
+// A question may carry documents (dropped anywhere on the window, picked, or
+// pasted: fichiers.ts) and be dictated (useDictee.ts); an answer may carry the
+// mail drafts it wrote (BrouillonCarte.tsx).
+//
 // API: /api/tricobot-conversation (routes/tricobot-conversation.ts).
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
 import { useLocation } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Loader2, MonitorSmartphone, RotateCcw, SendHorizontal, X } from 'lucide-react'
+import { Loader2, Mic, MonitorSmartphone, Paperclip, RotateCcw, SendHorizontal, Square, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { TricobotMascot } from '@/components/icons/TricobotMascot'
 import { apiFetch } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { screenAccessMenus } from '@/config/navigation'
+import { FileDropZone } from '@/components/shared/FileDropZone'
 import { useSujetOuvert, type SujetTricobot } from './sujet-ouvert'
+import { BrouillonCarte, PuceFichier, type Brouillon } from './BrouillonCarte'
+import { ACCEPTES, FICHIERS_MAX, FichierRefuse, POIDS_MAX, poids, preparerFichier, type FichierJoint } from './fichiers'
+import { dicteePossible, useDictee } from './useDictee'
 
-type Message = { role: 'personne' | 'tricobot'; texte: string }
+type Message = { role: 'personne' | 'tricobot'; texte: string; fichiers?: FichierJoint[]; brouillons?: Brouillon[] }
 type Etat = { autorise: boolean; branche: boolean }
 type Ecran = { chemin: string; titre: string; sujet?: SujetTricobot }
 
@@ -35,6 +43,14 @@ const ACCUEIL: Message = {
   role: 'tricobot',
   texte: 'Bonjour ! Pose-moi une question sur l’usine : une commande, un stock, un délai, un sous-traitant…',
 }
+
+/** What the API takes of a message. */
+function pourApi(m: Message) {
+  if (m.role === 'personne') return { role: m.role, texte: m.texte, fichiers: m.fichiers?.map(({ nom, type, contenu }) => ({ nom, type, contenu })) }
+  return { role: m.role, texte: m.texte, brouillons: m.brouillons?.map(({ lien: _lien, ...b }) => b) }
+}
+
+const minutes = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 
 /** The open screen, named as the menu names it (« Clients › Commandes »). */
 export function nomEcran(chemin: string): string {
@@ -55,8 +71,27 @@ export function TricobotBulle() {
   const [saisie, setSaisie] = useState('')
   const [envoi, setEnvoi] = useState(false)
   const [erreur, setErreur] = useState<string | null>(null)
+  const [joints, setJoints] = useState<FichierJoint[]>([])
+  const [lecture, setLecture] = useState(false)
+  // « Nouvelle conversation » drops the answer still on its way to the old one.
+  const conversation = useRef(0)
   const fil = useRef<HTMLDivElement>(null)
   const champ = useRef<HTMLTextAreaElement>(null)
+  const choix = useRef<HTMLInputElement>(null)
+
+  const dictee = useDictee({
+    surTexte: (t) => {
+      setErreur(null)
+      setSaisie((s) => (s.trim() ? `${s.trimEnd()} ${t}` : t).slice(0, 4000))
+      champ.current?.focus()
+    },
+    surErreur: setErreur,
+  })
+  const { annuler: annulerDictee } = dictee
+  // Closing the window cuts the microphone.
+  useEffect(() => {
+    if (!ouvert) annulerDictee()
+  }, [ouvert, annulerDictee])
 
   const { data: etat } = useQuery({
     queryKey: ['tricobot-conversation', 'etat'],
@@ -79,6 +114,14 @@ export function TricobotBulle() {
     if (ouvert) champ.current?.focus()
   }, [ouvert])
 
+  // The field grows with its text, up to its max height (then it scrolls).
+  useLayoutEffect(() => {
+    const c = champ.current
+    if (!c) return
+    c.style.height = 'auto'
+    c.style.height = `${c.scrollHeight}px`
+  }, [saisie, ouvert])
+
   // Alt+T opens / closes the window from anywhere.
   const autorise = !!etat?.autorise
   useEffect(() => {
@@ -95,26 +138,73 @@ export function TricobotBulle() {
 
   if (!etat || !autorise) return null
 
+  const ajouter = async (fichiers: File[]) => {
+    if (!fichiers.length || lecture) return
+    const moi = conversation.current
+    setErreur(null)
+    setLecture(true)
+    const deja = messages.flatMap((m) => m.fichiers ?? [])
+    const suite = [...joints]
+    try {
+      for (const f of fichiers) {
+        if (deja.length + suite.length >= FICHIERS_MAX)
+          throw new FichierRefuse(`Je lis au plus ${FICHIERS_MAX} documents par conversation. Ouvre une nouvelle conversation pour les suivants.`)
+        const j = await preparerFichier(f)
+        if (poids([...deja, ...suite, j]) > POIDS_MAX) throw new FichierRefuse(`« ${j.nom} » est trop lourd : 16 Mo au plus par conversation.`)
+        suite.push(j)
+      }
+    } catch (err) {
+      if (moi === conversation.current) setErreur(err instanceof FichierRefuse ? err.message : 'Je n’arrive pas à lire ce fichier.')
+    } finally {
+      setLecture(false)
+      if (moi === conversation.current) setJoints(suite)
+      champ.current?.focus()
+    }
+  }
+
+  // A capture (Win+Shift+S) pasted in the field. Text copied from Excel or Word
+  // comes with a picture of itself: the text wins.
+  const surColler = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const fichiers = Array.from(e.clipboardData.files)
+    if (!fichiers.length || e.clipboardData.types.includes('text/plain')) return
+    e.preventDefault()
+    void ajouter(fichiers)
+  }
+
+  const occupe = envoi || lecture || dictee.etat !== 'repos'
+  const pret = (!!saisie.trim() || joints.length > 0) && !occupe
+
   const envoyer = async () => {
-    const texte = saisie.trim()
-    if (!texte || envoi) return
+    if (!pret) return
+    const texte = saisie.trim() || (joints.length > 1 ? 'Voici des documents.' : 'Voici un document.')
+    const moi = conversation.current
+    const envoyes = joints
     // The welcome line is the window's, not part of what was said.
-    const suite: Message[] = [...messages, { role: 'personne', texte }]
+    const suite: Message[] = [...messages, { role: 'personne', texte, ...(envoyes.length ? { fichiers: envoyes } : {}) }]
     setMessages(suite)
     setSaisie('')
+    setJoints([])
     setErreur(null)
     setEnvoi(true)
     try {
-      const r = await apiFetch<{ reponse: string }>('/tricobot-conversation/message', {
+      const r = await apiFetch<{ reponse: string; brouillons?: Brouillon[] }>('/tricobot-conversation/message', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: suite.filter((m) => m !== ACCUEIL), ecran }),
+        body: JSON.stringify({ messages: suite.filter((m) => m !== ACCUEIL).map(pourApi), ecran }),
       })
-      setMessages((m) => [...m, { role: 'tricobot', texte: r.reponse }])
-    } catch {
-      setErreur('Tricobot n’a pas pu répondre. Réessaie dans un instant.')
+      if (moi !== conversation.current) return
+      setMessages((m) => [...m, { role: 'tricobot', texte: r.reponse, brouillons: r.brouillons }])
+    } catch (err) {
+      if (moi !== conversation.current) return
+      const refus = (err as { body?: { error?: string; message?: string } }).body
+      if (refus?.error === 'fichier_refuse') {
+        // The question comes back in the field, without the documents refused.
+        setMessages(messages)
+        setSaisie(saisie)
+        setErreur(refus.message ?? 'Je n’arrive pas à lire ce document.')
+      } else setErreur('Tricobot n’a pas pu répondre. Réessaie dans un instant.')
     } finally {
-      setEnvoi(false)
+      if (moi === conversation.current) setEnvoi(false)
       champ.current?.focus()
     }
   }
@@ -127,6 +217,10 @@ export function TricobotBulle() {
   }
 
   const recommencer = () => {
+    conversation.current++
+    annulerDictee()
+    setEnvoi(false)
+    setJoints([])
     setMessages([ACCUEIL])
     setErreur(null)
     champ.current?.focus()
@@ -139,6 +233,12 @@ export function TricobotBulle() {
           aria-label="Conversation avec Tricobot"
           className="flex h-[min(80dvh,900px)] max-w-[720px] flex-col overflow-hidden border-0 bg-primary p-0 shadow-2xl"
         >
+          <FileDropZone
+            enabled={!envoi && !lecture}
+            message="Déposer pour donner le document à Tricobot"
+            onFiles={(f) => void ajouter(f)}
+            className="flex min-h-0 flex-1 flex-col"
+          >
           {/* Band — mps_designer §43 */}
           <div className="flex flex-shrink-0 items-center gap-2.5 rounded-t-lg border-b-2 border-gold bg-primary px-4 py-2.5">
             <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-white shadow-sm">
@@ -147,7 +247,7 @@ export function TricobotBulle() {
             <div className="min-w-0 flex-1">
               <h2 className="truncate text-base font-heading font-bold tracking-tight text-primary-foreground">Tricobot</h2>
               <p className="truncate text-xs text-white/70">
-                {etat.branche ? 'Je lis les données de l’usine, sans rien modifier' : 'Pas encore branché'}
+                {etat.branche ? 'Je lis l’usine, tes documents et tes mails ; je n’envoie jamais rien' : 'Pas encore branché'}
               </p>
             </div>
             <div className="flex flex-shrink-0 items-center gap-1.5">
@@ -178,12 +278,20 @@ export function TricobotBulle() {
               m.role === 'tricobot' ? (
                 <div key={i} className="flex items-end gap-2">
                   <TricobotMascot className="h-7 w-7" />
-                  <div className="max-w-[85%] whitespace-pre-wrap rounded-lg rounded-bl-sm border border-border/60 bg-card px-3 py-2 text-sm shadow-sm">
-                    {m.texte}
+                  <div className="min-w-0 max-w-[85%] space-y-2">
+                    <div className="whitespace-pre-wrap rounded-lg rounded-bl-sm border border-border/60 bg-card px-3 py-2 text-sm shadow-sm">
+                      {m.texte}
+                    </div>
+                    {m.brouillons?.map((b) => <BrouillonCarte key={b.id} b={b} />)}
                   </div>
                 </div>
               ) : (
-                <div key={i} className="flex justify-end">
+                <div key={i} className="flex flex-col items-end gap-1">
+                  {!!m.fichiers?.length && (
+                    <div className="flex max-w-[85%] flex-wrap justify-end gap-1">
+                      {m.fichiers.map((f) => <PuceFichier key={f.cle} nom={f.nom} />)}
+                    </div>
+                  )}
                   <div className="max-w-[85%] whitespace-pre-wrap rounded-lg rounded-br-sm bg-primary px-3 py-2 text-sm text-primary-foreground shadow-sm">
                     {m.texte}
                   </div>
@@ -200,32 +308,102 @@ export function TricobotBulle() {
             )}
           </div>
 
-          {/* Footer — what Tricobot sees, then the input */}
-          <div className="flex-shrink-0 space-y-2 rounded-b-lg border-t border-border/60 bg-zinc-200 px-3 py-2.5">
-            <div className="flex items-center gap-1.5 text-xs text-muted-foreground" title="Tricobot sait quel écran est ouvert">
-              <MonitorSmartphone className="h-3.5 w-3.5 flex-shrink-0" />
-              <span className="truncate">
-                Écran ouvert : {ecran.titre}
-                {sujet && ` · ${sujet.libelle ?? `${sujet.quoi} ${sujet.id}`}`}
-              </span>
-            </div>
-            {erreur && <p className="text-xs text-destructive">{erreur}</p>}
-            <div className="flex items-end gap-2">
+          {/* Footer — ONE field (Vincent 2026-12-22: buttons beside a taller
+              field looked odd): the documents, the text, then a single line of
+              controls, all in the same white box. */}
+          <div className="flex-shrink-0 space-y-2 rounded-b-lg border-t border-border/60 bg-zinc-200 p-3">
+            {erreur && <p className="px-1 text-xs text-destructive">{erreur}</p>}
+            <div className="rounded-xl border border-input bg-white shadow-sm transition-colors focus-within:border-primary/40">
+              {(joints.length > 0 || lecture) && (
+                <div className="flex flex-wrap items-center gap-1 px-3 pt-3">
+                  {joints.map((f) => (
+                    <PuceFichier key={f.cle} nom={f.nom}>
+                      <button
+                        type="button"
+                        title="Retirer"
+                        aria-label={`Retirer ${f.nom}`}
+                        className="-mr-1 rounded-full p-0.5 text-muted-foreground hover:bg-destructive/20 hover:text-destructive"
+                        onClick={() => setJoints((l) => l.filter((x) => x.cle !== f.cle))}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </PuceFichier>
+                  ))}
+                  {lecture && <Loader2 className="h-4 w-4 animate-spin text-accent" />}
+                </div>
+              )}
               <textarea
                 ref={champ}
                 value={saisie}
                 onChange={(e) => setSaisie(e.target.value)}
                 onKeyDown={surTouche}
-                rows={2}
+                onPaste={surColler}
+                rows={1}
                 maxLength={4000}
-                placeholder="Ta question…"
-                className="min-h-[2.5rem] flex-1 resize-none rounded-md border border-input bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+                placeholder={dictee.etat === 'ecoute' ? 'Je t’écoute…' : dictee.etat === 'transcription' ? 'J’écris ce que tu as dit…' : 'Ta question…'}
+                className="block max-h-40 min-h-[2.75rem] w-full resize-none overflow-y-auto bg-transparent px-4 pb-1 pt-3 text-sm scrollbar-transparent focus:outline-none focus-visible:!shadow-none focus-visible:!outline-none focus-visible:!ring-0 focus-visible:!ring-offset-0"
               />
-              <Button size="icon" className="h-10 w-10 flex-shrink-0" title="Envoyer" disabled={!saisie.trim() || envoi} onClick={() => void envoyer()}>
-                <SendHorizontal className="h-4 w-4" />
-              </Button>
+              <div className="flex items-center gap-1 px-2 pb-2">
+                <input
+                  ref={choix}
+                  type="file"
+                  multiple
+                  accept={ACCEPTES}
+                  className="hidden"
+                  onClick={(e) => { e.currentTarget.value = '' }}
+                  onChange={(e) => void ajouter(Array.from(e.target.files ?? []))}
+                />
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-9 w-9 flex-shrink-0 text-muted-foreground hover:text-foreground"
+                  title="Joindre un document (ou le glisser dans la fenêtre)"
+                  aria-label="Joindre un document"
+                  disabled={envoi || lecture}
+                  onClick={() => choix.current?.click()}
+                >
+                  <Paperclip className="h-[18px] w-[18px]" />
+                </Button>
+                <div
+                  className="flex min-w-0 flex-1 items-center gap-1.5 px-1 text-xs text-muted-foreground"
+                  title="Tricobot sait quel écran est ouvert"
+                >
+                  <MonitorSmartphone className="h-3.5 w-3.5 flex-shrink-0" />
+                  <span className="truncate">
+                    {ecran.titre}
+                    {sujet && ` · ${sujet.libelle ?? `${sujet.quoi} ${sujet.id}`}`}
+                  </span>
+                </div>
+                {dicteePossible() && (dictee.etat === 'ecoute' ? (
+                  <Button
+                    variant="ghost"
+                    className="h-9 flex-shrink-0 gap-1.5 bg-primary/10 px-3 text-sm tabular-nums text-primary hover:bg-primary/20 hover:text-primary"
+                    title="Arrêter la dictée"
+                    onClick={dictee.arreter}
+                  >
+                    <Square className="h-3.5 w-3.5 animate-pulse fill-current" />
+                    {minutes(dictee.secondes)}
+                  </Button>
+                ) : (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-9 w-9 flex-shrink-0 text-muted-foreground hover:text-foreground"
+                    title="Dicter"
+                    aria-label="Dicter"
+                    disabled={envoi || dictee.etat !== 'repos'}
+                    onClick={() => { setErreur(null); void dictee.demarrer() }}
+                  >
+                    {dictee.etat === 'repos' ? <Mic className="h-[18px] w-[18px]" /> : <Loader2 className="h-4 w-4 animate-spin" />}
+                  </Button>
+                ))}
+                <Button size="icon" className="h-9 w-9 flex-shrink-0 rounded-lg" title="Envoyer" disabled={!pret} onClick={() => void envoyer()}>
+                  <SendHorizontal className="h-4 w-4" />
+                </Button>
+              </div>
             </div>
           </div>
+          </FileDropZone>
         </DialogContent>
       </Dialog>
 

@@ -702,7 +702,7 @@ export const PERMISSION_KEYS = [
     key: 'tricobot_conversation',
     label: 'Parler à Tricobot',
     description:
-      'Affiche Tricobot dans l’en-tête d’ETM : une conversation où la personne pose ses questions sur l’usine (commandes, stocks, délais, sous-traitants…). Tricobot lit les données sans jamais rien modifier.',
+      'Affiche Tricobot dans l’en-tête d’ETM : une conversation où la personne pose ses questions sur l’usine (commandes, stocks, délais, sous-traitants…). Tricobot lit les données d’ETM sans jamais rien y modifier ; dans les boîtes mail cochées, il peut préparer un brouillon, jamais envoyer.',
     category: 'Tricobot',
   },
 ] as const

@@ -4,19 +4,22 @@
 //
 //   GET  /etat     whether the caller may talk to Tricobot, and whether the
 //                  model is plugged in yet
-//   POST /message  { messages: [{ role, texte }], ecran: { chemin, titre, sujet? } }
-//                  → { reponse, branche }
+//   POST /message  { messages: [{ role, texte, fichiers?, brouillons? }],
+//                    ecran: { chemin, titre, sujet? } }
+//                  → { reponse, branche, brouillons }
+//   POST /dictee   a recording (raw body, audio/*) → { texte }; never kept
 //
 // The model (lib/tricobot-conversation/cerveau.ts) runs once ANTHROPIC_API_KEY
 // is set — the company's Claude API account (Vincent 2026-12-22: never a
 // personal subscription); until then the route answers that Tricobot is not
 // connected yet. Tricobot reads ETM through the API's own GET routes, as the
-// person (lib/tricobot-conversation/lecture.ts). Its one write is the journal
-// row of each question (table tricobot_conversation).
+// person (lib/tricobot-conversation/lecture.ts). It writes the journal row of each
+// question (tricobot_conversation) and, asked for one, a mail DRAFT in a mailbox
+// ticked for the person (lib/tricobot-conversation/brouillons.ts).
 //
 // Guard: a session, then the key `tricobot_conversation` (admins always pass).
 
-import { Router, type Request, type Response, type Router as RouterType } from 'express'
+import express, { Router, type Request, type Response, type Router as RouterType } from 'express'
 import { z } from 'zod'
 import { isEffectiveAdmin } from '../lib/auth.js'
 import { userHasPermission } from '../lib/permissions.js'
@@ -24,6 +27,8 @@ import { mpsPg } from '../lib/mps-pg.js'
 import { repondre } from '../lib/tricobot-conversation/cerveau.js'
 import { lireEtm } from '../lib/tricobot-conversation/lecture.js'
 import { BoiteRefusee, boitesCochees, boitesLisibles, boitesPossibles, cocherBoites } from '../lib/tricobot-conversation/boites.js'
+import { FichierRefuse, TYPES_FICHIER, verifierFichiers } from '../lib/tricobot-conversation/fichiers.js'
+import { dicter } from '../lib/tricobot-conversation/dictee.js'
 import { requireAdmin } from '../lib/auth.js'
 
 export const tricobotConversationRouter: RouterType = Router()
@@ -31,10 +36,27 @@ export const tricobotConversationRouter: RouterType = Router()
 /** A whole conversation is sent each time: keep it bounded. */
 const MESSAGES_MAX = 40
 const TEXTE_MAX = 4000
+/** Tricobot's own answers come back too, and may be longer than a question. */
+const REPONSE_MAX = 40_000
 
 const corpsMessage = z.object({
   messages: z
-    .array(z.object({ role: z.enum(['personne', 'tricobot']), texte: z.string().trim().min(1).max(TEXTE_MAX) }))
+    .array(z.discriminatedUnion('role', [
+      z.object({
+        role: z.literal('personne'),
+        texte: z.string().trim().min(1).max(TEXTE_MAX),
+        fichiers: z.array(z.object({ nom: z.string().trim().min(1).max(200), type: z.enum(TYPES_FICHIER), contenu: z.string().min(1) })).max(20).optional(),
+      }),
+      z.object({
+        role: z.literal('tricobot'),
+        texte: z.string().trim().min(1).max(REPONSE_MAX),
+        brouillons: z.array(z.object({
+          id: z.string().max(80), boite: z.string().max(200), conversation: z.string().max(80),
+          a: z.array(z.string().max(200)).max(20), cc: z.array(z.string().max(200)).max(20),
+          objet: z.string().max(500), corps: z.string().max(10_000),
+        })).max(5).optional(),
+      }),
+    ]))
     .min(1)
     .max(MESSAGES_MAX),
   ecran: z
@@ -106,6 +128,14 @@ tricobotConversationRouter.post('/message', async (req: Request, res: Response) 
       res.status(400).json({ error: 'invalid_body' })
       return
     }
+    const fichiers = messages.flatMap((m) => (m.role === 'personne' ? (m.fichiers ?? []) : []))
+    try {
+      await verifierFichiers(fichiers)
+    } catch (err) {
+      if (!(err instanceof FichierRefuse)) throw err
+      res.status(422).json({ error: 'fichier_refuse', message: err.message })
+      return
+    }
     const userId = req.userId!
     const t0 = Date.now()
     const question = messages[messages.length - 1].texte
@@ -116,6 +146,14 @@ tricobotConversationRouter.post('/message', async (req: Request, res: Response) 
                 ${r.modele ?? ''}, ${r.entree ?? 0}, ${r.sortie ?? 0}, ${Date.now() - t0}, ${r.erreur ?? ''})`.catch((e) =>
         console.error('Tricobot conversation: journal not written', e),
       )
+    // An answer may take longer than nginx waits for a silent API (60 s): a
+    // space now and then, which JSON ignores. Every answer below is a 200.
+    res.type('json')
+    const vivant = setInterval(() => res.write(' '), 20_000)
+    const rendre = (corps: object) => {
+      clearInterval(vivant)
+      res.end(JSON.stringify(corps))
+    }
     try {
       const [moi] = await mpsPg()<{ prenom: string | null; nom: string | null }[]>`
         SELECT prenom, nom FROM utilisateur WHERE idutilisateur = ${userId}`
@@ -124,15 +162,17 @@ tricobotConversationRouter.post('/message', async (req: Request, res: Response) 
       // An answer built from a mailbox may quote its mails: the journal keeps
       // the question and which mailbox was read, never the answer (the spirit
       // of « never a mail's body » of mail_flux).
-      const garde = r.boitesLues.length ? `[réponse non gardée : a lu ${r.boitesLues.join(', ')}]` : r.reponse
+      // A document given to Tricobot, likewise: not even its name is kept.
+      const lus = [...r.boitesLues, ...(fichiers.length ? [`${fichiers.length} document(s) joint(s)`] : [])]
+      const garde = lus.length ? `[réponse non gardée : a lu ${lus.join(', ')}]` : r.reponse
       await journal({ reponse: garde, lectures: r.lectures, modele: r.modele, entree: r.jetonsEntree, sortie: r.jetonsSortie })
-      res.json({ branche: true, reponse: r.reponse })
+      rendre({ branche: true, reponse: r.reponse, brouillons: r.brouillons })
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       console.error('Tricobot conversation: model call failed', err)
       await journal({ reponse: '', erreur: message.slice(0, 500) })
       const credit = /credit balance/i.test(message)
-      res.json({
+      rendre({
         branche: true,
         reponse: credit
           ? 'Mon compte n’a plus de crédit : préviens Vincent.'
@@ -144,6 +184,35 @@ tricobotConversationRouter.post('/message', async (req: Request, res: Response) 
     res.status(500).json({ error: 'Internal server error' })
   }
 })
+
+// ── Dictation ─────────────────────────────────────────────
+// The recording goes to the transcription (lib/mistral.ts) and is dropped; the
+// text goes back to the person's field, who reads it before sending.
+
+tricobotConversationRouter.post(
+  '/dictee',
+  // The right first: nobody else's megabytes are read.
+  async (req: Request, res: Response, next) => {
+    try {
+      if (await peutParler(req, res)) next()
+    } catch (err) {
+      next(err)
+    }
+  },
+  express.raw({ type: 'audio/*', limit: '10mb' }),
+  async (req: Request, res: Response) => {
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+      res.status(400).json({ error: 'invalid_body' })
+      return
+    }
+    try {
+      res.json({ texte: await dicter(req.body, req.headers['content-type'] ?? 'audio/webm') })
+    } catch (err) {
+      console.error('Tricobot dictation failed:', err)
+      res.status(502).json({ error: 'dictee_impossible' })
+    }
+  },
+)
 
 // ── The mailboxes ticked per person (console › Utilisateurs, admins only) ──
 //   GET /boites/possibles   contact@ and the domain addresses of the accounts
