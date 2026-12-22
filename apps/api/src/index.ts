@@ -87,6 +87,7 @@ import { AGENTS_IA_ETM, AGENTS_IA_EXPE, AGENTS_IA_TRM } from './lib/agents/app-s
 import { tachesAutomates } from './lib/automates/execution.js'
 import { abonnementsRouter } from './routes/abonnements.js'
 import { rappelsRouter } from './routes/rappels.js'
+import { tricobotConversationRouter } from './routes/tricobot-conversation.js'
 import { userEmailsRouter } from './routes/user-emails.js'
 import { userProfilesRouter } from './routes/user-profiles.js'
 import { query, dbBackend, dbName } from './lib/hfsql-auto.js'
@@ -182,6 +183,7 @@ app.use('/api/notifications', notificationsRouter)
 app.use('/api/abonnements', abonnementsRouter)
 // Reminders on an object (a lot, a piece, an order): due, they are red tasks of the feed above.
 app.use('/api/rappels', rappelsRouter)
+app.use('/api/tricobot-conversation', tricobotConversationRouter)
 app.use('/api/user-emails', userEmailsRouter)
 app.use('/api/user-profiles', userProfilesRouter)
 app.use('/api/entreprises', entreprisesRouter)

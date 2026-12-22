@@ -4,6 +4,7 @@ import { Loader2 } from 'lucide-react'
 import { Sidebar } from './Sidebar'
 import { Header } from './Header'
 import { MobileNav } from './MobileNav'
+import { TricobotBulle } from '@/components/tricobot/TricobotBulle'
 import { HeaderActionsProvider } from '@/contexts/HeaderActionsContext'
 import { usePermissions } from '@/contexts/PermissionsContext'
 import { useScreenAccess } from '@/hooks/useSubmenuFilter'
@@ -107,6 +108,9 @@ export function AppShell({ children }: AppShellProps) {
           {content}
         </main>
       </div>
+
+      {/* Tricobot's conversation (feature ia-general): every screen, not in embed mode */}
+      <TricobotBulle />
     </div>
     </HeaderActionsProvider>
   )

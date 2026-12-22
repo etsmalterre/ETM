@@ -694,6 +694,17 @@ export const PERMISSION_KEYS = [
       'Autorise, dans la console Administration › Inventaire, à arrêter l’inventaire annuel du stock (fil, tombé de métier, fini) : ses lignes sont figées, ses quatre états sont archivés en PDF et ses chiffres servent de base à la variation de stock de l’année suivante. Autorise aussi à supprimer un arrêté fait depuis la console (un essai). Sans ce droit l’écran est en lecture seule.',
     category: 'Inventaire',
   },
+  // Tricobot's conversation (feature ia-general, Vincent 2026-12-21): the
+  // round bubble at the bottom right of ETM, a general AI that answers about
+  // the factory from the database, read-only. Closed by default, ticked person
+  // by person (Isabelle first); admins always have it.
+  {
+    key: 'tricobot_conversation',
+    label: 'Parler à Tricobot',
+    description:
+      'Affiche la bulle Tricobot en bas à droite d’ETM : une conversation où la personne pose ses questions sur l’usine (commandes, stocks, délais, sous-traitants…). Tricobot lit les données sans jamais rien modifier.',
+    category: 'Tricobot',
+  },
 ] as const
 
 export type PermissionKey = (typeof PERMISSION_KEYS)[number]['key']
