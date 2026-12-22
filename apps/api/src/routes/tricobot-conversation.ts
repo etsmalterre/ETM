@@ -4,9 +4,11 @@
 //
 //   GET  /etat     whether the caller may talk to Tricobot, and whether the
 //                  model is plugged in yet
-//   POST /message  { messages: [{ role, texte, fichiers?, brouillons? }],
-//                    ecran: { chemin, titre, sujet? } }
-//                  → { reponse, branche, brouillons }
+//   POST /message  { messages: [{ role, texte, fichiers?, documents?, brouillons? }],
+//                    ecran: { chemin, titre, sujet? }, fil? }
+//                  → { reponse, branche, brouillons, fil }
+//   GET /fils?q=, GET|DELETE /fils/:id            the person's kept conversations
+//   GET /souvenirs, DELETE /souvenirs/:id         what Tricobot remembers of them
 //   POST /dictee   a recording (raw body, audio/*) → { texte }; never kept
 //
 // The model (lib/tricobot-conversation/cerveau.ts) runs once ANTHROPIC_API_KEY
@@ -25,6 +27,7 @@ import { isEffectiveAdmin } from '../lib/auth.js'
 import { userHasPermission } from '../lib/permissions.js'
 import { mpsPg } from '../lib/mps-pg.js'
 import { repondre } from '../lib/tricobot-conversation/cerveau.js'
+import { garderEchange, lireFilGarde, lireSouvenirs, listerFils, oublier, proprietaire, supprimerFil } from '../lib/tricobot-conversation/historique.js'
 import { lireEtm } from '../lib/tricobot-conversation/lecture.js'
 import { BoiteRefusee, boitesCochees, boitesLisibles, boitesPossibles, cocherBoites } from '../lib/tricobot-conversation/boites.js'
 import { FichierRefuse, TYPES_FICHIER, verifierFichiers } from '../lib/tricobot-conversation/fichiers.js'
@@ -46,6 +49,7 @@ const corpsMessage = z.object({
         role: z.literal('personne'),
         texte: z.string().trim().min(1).max(TEXTE_MAX),
         fichiers: z.array(z.object({ nom: z.string().trim().min(1).max(200), type: z.enum(TYPES_FICHIER), contenu: z.string().min(1) })).max(20).optional(),
+        documents: z.array(z.string().max(200)).max(20).optional(),
       }),
       z.object({
         role: z.literal('tricobot'),
@@ -73,6 +77,8 @@ const corpsMessage = z.object({
         .optional(),
     })
     .optional(),
+  /** The kept conversation this one goes on with. */
+  fil: z.number().int().positive().optional(),
 })
 
 /** Whether the model is plugged in. The key is read lazily (dotenv runs after import). */
@@ -95,11 +101,11 @@ async function peutParler(req: Request, res: Response): Promise<boolean> {
 tricobotConversationRouter.get('/etat', async (req: Request, res: Response) => {
   try {
     if (req.userId === undefined) {
-      res.json({ autorise: false, branche: false })
+      res.json({ autorise: false, branche: false, historique: false })
       return
     }
     const autorise = await userHasPermission(req.userId, isEffectiveAdmin(req), 'tricobot_conversation')
-    res.json({ autorise, branche: autorise && tricobotBranche() })
+    res.json({ autorise, branche: autorise && tricobotBranche(), historique: autorise && proprietaire(req) !== null })
   } catch (err) {
     console.error('Error reading Tricobot conversation state:', err)
     res.status(500).json({ error: 'Internal server error' })
@@ -123,7 +129,7 @@ tricobotConversationRouter.post('/message', async (req: Request, res: Response) 
       })
       return
     }
-    const { messages, ecran } = corps.data
+    const { messages, ecran, fil } = corps.data
     if (messages[messages.length - 1].role !== 'personne') {
       res.status(400).json({ error: 'invalid_body' })
       return
@@ -158,15 +164,25 @@ tricobotConversationRouter.post('/message', async (req: Request, res: Response) 
       const [moi] = await mpsPg()<{ prenom: string | null; nom: string | null }[]>`
         SELECT prenom, nom FROM utilisateur WHERE idutilisateur = ${userId}`
       const personne = `${moi?.prenom ?? ''} ${moi?.nom ?? ''}`.trim() || 'une personne de l’entreprise'
-      const r = await repondre(req, personne, messages, ecran, await boitesLisibles(req))
+      const moiMeme = proprietaire(req)
+      const [boites, souvenirs] = await Promise.all([boitesLisibles(req), moiMeme === null ? [] : lireSouvenirs(moiMeme)])
+      const r = await repondre(req, personne, messages, ecran, boites, moiMeme === null ? null : { userId: moiMeme, fil, souvenirs })
       // An answer built from a mailbox may quote its mails: the journal keeps
       // the question and which mailbox was read, never the answer (the spirit
       // of « never a mail's body » of mail_flux).
       // A document given to Tricobot, likewise: not even its name is kept.
-      const lus = [...r.boitesLues, ...(fichiers.length ? [`${fichiers.length} document(s) joint(s)`] : [])]
+      const lus = [...r.boitesLues, ...(fichiers.length ? [`${fichiers.length} document(s) joint(s)`] : []), ...(r.passeLu ? ['des conversations passées'] : [])]
       const garde = lus.length ? `[réponse non gardée : a lu ${lus.join(', ')}]` : r.reponse
       await journal({ reponse: garde, lectures: r.lectures, modele: r.modele, entree: r.jetonsEntree, sortie: r.jetonsSortie })
-      rendre({ branche: true, reponse: r.reponse, brouillons: r.brouillons })
+      // The person's own history, the whole answer (historique.ts). Not kept is
+      // no reason to lose the answer.
+      const derniere = messages[messages.length - 1]
+      const documents = derniere.role === 'personne' ? (derniere.fichiers ?? []).map((f) => f.nom) : []
+      const filGarde = moiMeme === null ? undefined : await garderEchange(moiMeme, fil, { question, documents, reponse: r.reponse, brouillons: r.brouillons }).catch((e) => {
+        console.error('Tricobot conversation: history not written', e)
+        return undefined
+      })
+      rendre({ branche: true, reponse: r.reponse, brouillons: r.brouillons, fil: filGarde })
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       console.error('Tricobot conversation: model call failed', err)
@@ -184,6 +200,43 @@ tricobotConversationRouter.post('/message', async (req: Request, res: Response) 
     res.status(500).json({ error: 'Internal server error' })
   }
 })
+
+// ── The person's history and what Tricobot remembers of them ──
+// Theirs only: « Voir comme » finds nothing (proprietaire()).
+
+const pourMoi = (faire: (userId: number, req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response) => {
+  try {
+    if (!(await peutParler(req, res))) return
+    const moi = proprietaire(req)
+    if (moi === null) {
+      res.status(403).json({ error: 'voir_comme' })
+      return
+    }
+    await faire(moi, req, res)
+  } catch (err) {
+    console.error('Tricobot history:', err)
+    res.status(500).json({ error: 'Internal server error' })
+  }
+}
+const idDe = (req: Request) => (/^\d{1,15}$/.test(req.params.id) ? Number(req.params.id) : 0)
+
+tricobotConversationRouter.get('/fils', pourMoi(async (moi, req, res) => {
+  res.json(await listerFils(moi, typeof req.query.q === 'string' ? req.query.q.slice(0, 200) : ''))
+}))
+tricobotConversationRouter.get('/fils/:id', pourMoi(async (moi, req, res) => {
+  const f = await lireFilGarde(moi, idDe(req))
+  if (f) res.json(f)
+  else res.status(404).json({ error: 'not found' })
+}))
+tricobotConversationRouter.delete('/fils/:id', pourMoi(async (moi, req, res) => {
+  res.status((await supprimerFil(moi, idDe(req))) ? 200 : 404).json({})
+}))
+tricobotConversationRouter.get('/souvenirs', pourMoi(async (moi, _req, res) => {
+  res.json(await lireSouvenirs(moi))
+}))
+tricobotConversationRouter.delete('/souvenirs/:id', pourMoi(async (moi, req, res) => {
+  res.status((await oublier(moi, idDe(req))) ? 200 : 404).json({})
+}))
 
 // ── Dictation ─────────────────────────────────────────────
 // The recording goes to the transcription (lib/mistral.ts) and is dropped; the

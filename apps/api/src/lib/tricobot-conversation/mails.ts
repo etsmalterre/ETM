@@ -7,6 +7,7 @@
 // and the reading answer from the fake threads of data/gmail-dev/fils.json.
 
 import * as fs from 'node:fs'
+import { listePieces } from './pieces.js'
 import { gmailDevActif, FILS_DEV_FILE } from '../gmail-dev.js'
 import { listerMessages, lireFil, lireMessage, sansCitation, type MessageComplet } from '../gmail-reader.js'
 
@@ -60,7 +61,8 @@ export async function lireConversation(boite: string, conversation: string): Pro
     const brouillon = m.libelles.includes('DRAFT')
     const corps = sansCitation(m.texte)
     const texte = corps.length > TEXTE_MAX ? `${corps.slice(0, TEXTE_MAX)}… [coupé]` : corps
-    const pj = m.piecesJointes.length ? `\nPièces jointes : ${m.piecesJointes.map((p) => p.nom).join(', ')}` : ''
+    const pieces = listePieces(m)
+    const pj = pieces.length ? `\nPièces jointes : ${pieces.map(({ ref, piece }) => `${piece.nom} [référence ${ref}]`).join(', ')}` : ''
     return `— ${m.date.slice(0, 16).replace('T', ' ')} · De : ${m.de} · À : ${m.a}${m.cc ? ` · Cc : ${m.cc}` : ''}${brouillon ? ' (brouillon, pas envoyé)' : m.envoye ? ' (envoyé)' : ''}\nSujet : ${m.sujet}\n${texte}${pj}`
   })
   const avant = fil.length > garde.length ? `(${fil.length - garde.length} messages plus anciens non montrés)\n\n` : ''

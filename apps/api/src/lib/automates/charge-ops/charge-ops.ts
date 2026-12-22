@@ -13,13 +13,15 @@
 // maintenant ». The catch-up needs no state: each mailbox resumes from its
 // latest stored mail, the aggregate from its latest day.
 //
-// It writes its own tables only, and deletes journal rows past their year.
+// It writes its own tables only, and deletes journal rows and Tricobot
+// chatbot conversations past their year.
 // Essai reads and counts, writes and deletes nothing.
 
 import { agregerActivite, agregerPuisPurger } from '../../charge-ops/activite.js'
 import { BOITES_CHARGE } from '../../charge-ops/boites.js'
 import { boiteErreur, dernierMail, marquerPrepares, passeArchives, purgerTextes, releverBoite } from '../../charge-ops/mails.js'
 import { fenetresMois, jourDe } from '../../charge-ops/regles.js'
+import { purgerFils } from '../../tricobot-conversation/historique.js'
 import type { Issue } from '../catalog.js'
 
 export const SLUG = 'charge-ops'
@@ -82,6 +84,8 @@ export async function executer(mode: 'essai' | 'actif', resultat: Record<string,
         resultat.activite = { ...agregat, purgees }
         // Subjects and correspondents past their year (the rows stay).
         resultat.textesEffaces = await purgerTextes()
+        // The Tricobot chatbot's conversations past their year.
+        resultat.conversationsTricobotEffacees = await purgerFils()
         nuit = agregat.debut ? ` Écritures agrégées du ${agregat.debut} au ${agregat.fin}.` : ''
         jourNuit = jour
       } else {

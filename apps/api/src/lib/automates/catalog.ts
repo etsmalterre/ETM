@@ -238,6 +238,7 @@ export const AUTOMATES: readonly AutomateDef[] = [
     ecritures: [
       'Son propre relevé : une ligne par mail, sans objet, sans adresse et sans texte ; et les totaux d’écritures par jour, par compte, par application et par écran.',
       'Efface du journal d’activité les lignes de plus d’un an, une fois leurs totaux gardés.',
+      'Efface les conversations avec Tricobot un an après leur dernier message.',
       'Jamais une boîte mail : rien n’y est modifié, libellé ni archivé.',
     ],
     abstention:

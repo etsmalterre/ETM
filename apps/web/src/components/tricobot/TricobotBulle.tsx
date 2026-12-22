@@ -10,19 +10,22 @@
 // Shown only to the people holding `tricobot_conversation` (admins always).
 // The window is the banded composition of mps_designer §18.D / §43: navy band
 // with a gold rule, opaque zinc body, zinc footer. The conversation lives in
-// this component's state: it survives a change of screen (the shell stays
-// mounted), not a reload.
+// this component's state (it survives a change of screen, the shell stays
+// mounted) and the API keeps it: the clock of the band opens the person's past
+// conversations (Historique.tsx), to go on with one. The documents given are
+// not kept: a reopened conversation has their names only.
 //
 // A question may carry documents (dropped anywhere on the window, picked, or
 // pasted: fichiers.ts) and be dictated (useDictee.ts); an answer may carry the
-// mail drafts it wrote (BrouillonCarte.tsx).
+// mail drafts it wrote (BrouillonCarte.tsx). Its Markdown is set out by
+// TexteTricobot.tsx.
 //
 // API: /api/tricobot-conversation (routes/tricobot-conversation.ts).
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
 import { useLocation } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
-import { Loader2, Mic, MonitorSmartphone, Paperclip, RotateCcw, SendHorizontal, Square, X } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Clock, Loader2, Mic, MonitorSmartphone, Paperclip, RotateCcw, SendHorizontal, Square, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { TricobotMascot } from '@/components/icons/TricobotMascot'
 import { apiFetch } from '@/lib/api'
@@ -33,10 +36,12 @@ import { FileDropZone } from '@/components/shared/FileDropZone'
 import { useSujetOuvert, type SujetTricobot } from './sujet-ouvert'
 import { BrouillonCarte, PuceFichier, type Brouillon } from './BrouillonCarte'
 import { ACCEPTES, FICHIERS_MAX, FichierRefuse, POIDS_MAX, poids, preparerFichier, type FichierJoint } from './fichiers'
+import { Historique } from './Historique'
+import { TexteTricobot } from './TexteTricobot'
 import { dicteePossible, useDictee } from './useDictee'
 
-type Message = { role: 'personne' | 'tricobot'; texte: string; fichiers?: FichierJoint[]; brouillons?: Brouillon[] }
-type Etat = { autorise: boolean; branche: boolean }
+type Message = { role: 'personne' | 'tricobot'; texte: string; fichiers?: FichierJoint[]; /** Names of documents whose content is gone (a reopened conversation). */ documents?: string[]; brouillons?: Brouillon[] }
+type Etat = { autorise: boolean; branche: boolean; historique: boolean }
 type Ecran = { chemin: string; titre: string; sujet?: SujetTricobot }
 
 const ACCUEIL: Message = {
@@ -44,10 +49,19 @@ const ACCUEIL: Message = {
   texte: 'Bonjour ! Pose-moi une question sur l’usine : une commande, un stock, un délai, un sous-traitant…',
 }
 
+/** What the API takes in one go; an older start of a long conversation is left out. */
+const MESSAGES_ENVOYES_MAX = 39
+
 /** What the API takes of a message. */
 function pourApi(m: Message) {
-  if (m.role === 'personne') return { role: m.role, texte: m.texte, fichiers: m.fichiers?.map(({ nom, type, contenu }) => ({ nom, type, contenu })) }
+  if (m.role === 'personne') return { role: m.role, texte: m.texte, fichiers: m.fichiers?.map(({ nom, type, contenu }) => ({ nom, type, contenu })), documents: m.documents }
   return { role: m.role, texte: m.texte, brouillons: m.brouillons?.map(({ lien: _lien, ...b }) => b) }
+}
+
+/** Without the welcome line, the latest messages, from a question on. */
+function aEnvoyer(messages: Message[]): Message[] {
+  const m = messages.filter((x) => x !== ACCUEIL).slice(-MESSAGES_ENVOYES_MAX)
+  return m.slice(m.findIndex((x) => x.role === 'personne'))
 }
 
 const minutes = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
@@ -75,6 +89,10 @@ export function TricobotBulle() {
   const [lecture, setLecture] = useState(false)
   // « Nouvelle conversation » drops the answer still on its way to the old one.
   const conversation = useRef(0)
+  /** The kept conversation on screen; none until its first answer. */
+  const [filId, setFilId] = useState<number>()
+  const [historique, setHistorique] = useState(false)
+  const queryClient = useQueryClient()
   const fil = useRef<HTMLDivElement>(null)
   const champ = useRef<HTMLTextAreaElement>(null)
   const choix = useRef<HTMLInputElement>(null)
@@ -108,11 +126,11 @@ export function TricobotBulle() {
   // Follow the newest message.
   useEffect(() => {
     fil.current?.scrollTo({ top: fil.current.scrollHeight, behavior: 'smooth' })
-  }, [messages, envoi])
+  }, [messages, envoi, historique])
 
   useEffect(() => {
-    if (ouvert) champ.current?.focus()
-  }, [ouvert])
+    if (ouvert && !historique) champ.current?.focus()
+  }, [ouvert, historique])
 
   // The field grows with its text, up to its max height (then it scrolls).
   useLayoutEffect(() => {
@@ -120,7 +138,7 @@ export function TricobotBulle() {
     if (!c) return
     c.style.height = 'auto'
     c.style.height = `${c.scrollHeight}px`
-  }, [saisie, ouvert])
+  }, [saisie, ouvert, historique])
 
   // Alt+T opens / closes the window from anywhere.
   const autorise = !!etat?.autorise
@@ -187,12 +205,13 @@ export function TricobotBulle() {
     setErreur(null)
     setEnvoi(true)
     try {
-      const r = await apiFetch<{ reponse: string; brouillons?: Brouillon[] }>('/tricobot-conversation/message', {
+      const r = await apiFetch<{ reponse: string; brouillons?: Brouillon[]; fil?: number }>('/tricobot-conversation/message', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: suite.filter((m) => m !== ACCUEIL).map(pourApi), ecran }),
+        body: JSON.stringify({ messages: aEnvoyer(suite).map(pourApi), ecran, fil: filId }),
       })
       if (moi !== conversation.current) return
+      if (r.fil) setFilId(r.fil)
       setMessages((m) => [...m, { role: 'tricobot', texte: r.reponse, brouillons: r.brouillons }])
     } catch (err) {
       if (moi !== conversation.current) return
@@ -216,14 +235,37 @@ export function TricobotBulle() {
     }
   }
 
-  const recommencer = () => {
+  /** Puts a conversation on screen in place of the one there. */
+  const montrer = (id: number | undefined, contenu: Message[]) => {
     conversation.current++
     annulerDictee()
     setEnvoi(false)
     setJoints([])
-    setMessages([ACCUEIL])
+    setFilId(id)
+    setMessages(contenu)
     setErreur(null)
+    setHistorique(false)
     champ.current?.focus()
+  }
+  const recommencer = () => montrer(undefined, [ACCUEIL])
+
+  const rouvrir = async (id: number) => {
+    // Already on screen: its documents are still there, keep them.
+    if (id === filId) return setHistorique(false)
+    const moi = conversation.current
+    setErreur(null)
+    try {
+      const f = await queryClient.fetchQuery({
+        queryKey: ['tricobot-conversation', 'historique', 'fil', id],
+        queryFn: () => apiFetch<{ messages: Required<Pick<Message, 'role' | 'texte' | 'documents' | 'brouillons'>>[] }>(`/tricobot-conversation/fils/${id}`),
+        staleTime: 0,
+      })
+      if (moi === conversation.current) montrer(id, f.messages)
+    } catch {
+      if (moi !== conversation.current) return
+      setHistorique(false)
+      setErreur('Cette conversation n’a pas pu être rouverte. Réessaie dans un instant.')
+    }
   }
 
   return (
@@ -234,7 +276,7 @@ export function TricobotBulle() {
           className="flex h-[min(80dvh,900px)] max-w-[720px] flex-col overflow-hidden border-0 bg-primary p-0 shadow-2xl"
         >
           <FileDropZone
-            enabled={!envoi && !lecture}
+            enabled={!envoi && !lecture && !historique}
             message="Déposer pour donner le document à Tricobot"
             onFiles={(f) => void ajouter(f)}
             className="flex min-h-0 flex-1 flex-col"
@@ -251,6 +293,19 @@ export function TricobotBulle() {
               </p>
             </div>
             <div className="flex flex-shrink-0 items-center gap-1.5">
+              {etat.historique && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className={cn('h-8 w-8 text-white/80 hover:bg-white/15 hover:text-white', historique && 'bg-white/15 text-white')}
+                  title={historique ? 'Revenir à la conversation' : 'Mes conversations'}
+                  aria-label="Mes conversations"
+                  aria-pressed={historique}
+                  onClick={() => { annulerDictee(); setHistorique((h) => !h) }}
+                >
+                  <Clock className="h-4 w-4" />
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 size="icon"
@@ -272,6 +327,9 @@ export function TricobotBulle() {
             </div>
           </div>
 
+          {historique ? (
+            <Historique ouvertId={filId} onOuvrir={(id) => void rouvrir(id)} onSupprime={(id) => { if (id === filId) { montrer(undefined, [ACCUEIL]); setHistorique(true) } }} />
+          ) : (<>
           {/* Body — the conversation */}
           <div ref={fil} className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-zinc-100 p-4 scrollbar-transparent">
             {messages.map((m, i) =>
@@ -279,14 +337,19 @@ export function TricobotBulle() {
                 <div key={i} className="flex items-end gap-2">
                   <TricobotMascot className="h-7 w-7" />
                   <div className="min-w-0 max-w-[85%] space-y-2">
-                    <div className="whitespace-pre-wrap rounded-lg rounded-bl-sm border border-border/60 bg-card px-3 py-2 text-sm shadow-sm">
-                      {m.texte}
+                    <div className="rounded-lg rounded-bl-sm border border-border/60 bg-card px-3 py-2 text-sm shadow-sm">
+                      <TexteTricobot texte={m.texte} />
                     </div>
                     {m.brouillons?.map((b) => <BrouillonCarte key={b.id} b={b} />)}
                   </div>
                 </div>
               ) : (
                 <div key={i} className="flex flex-col items-end gap-1">
+                  {!!m.documents?.length && (
+                    <div className="flex max-w-[85%] flex-wrap justify-end gap-1" title="Document non gardé : redonne-le si besoin">
+                      {m.documents.map((nom, j) => <PuceFichier key={j} nom={nom} />)}
+                    </div>
+                  )}
                   {!!m.fichiers?.length && (
                     <div className="flex max-w-[85%] flex-wrap justify-end gap-1">
                       {m.fichiers.map((f) => <PuceFichier key={f.cle} nom={f.nom} />)}
@@ -403,6 +466,7 @@ export function TricobotBulle() {
               </div>
             </div>
           </div>
+          </>)}
           </FileDropZone>
         </DialogContent>
       </Dialog>

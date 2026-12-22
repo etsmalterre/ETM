@@ -3676,6 +3676,45 @@ CREATE TABLE tricobot_brouillon (
 ${grantApi('SELECT, INSERT, UPDATE', 'tricobot_brouillon')}
 `,
   },
+  {
+    // The Tricobot chatbot's history (Vincent 2026-12-22): conversations a
+    // person reopens and goes on with, and what it remembers of them. Private
+    // to the person, erased one year after the last message.
+    // `documents` = the NAMES of the documents given, never their content;
+    // `brouillons` = the drafts the answer wrote. A mail's own text is never
+    // here. lib/tricobot-conversation/historique.ts.
+    name: '0132_tricobot_historique',
+    sql: `
+CREATE TABLE tricobot_fil (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idutilisateur bigint NOT NULL,
+  titre text NOT NULL,
+  cree_le timestamptz NOT NULL DEFAULT now(),
+  modifie_le timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX tricobot_fil_personne ON tricobot_fil (idutilisateur, modifie_le DESC);
+CREATE TABLE tricobot_fil_message (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idfil bigint NOT NULL REFERENCES tricobot_fil ON DELETE CASCADE,
+  le timestamptz NOT NULL DEFAULT now(),
+  role text NOT NULL CHECK (role IN ('personne', 'tricobot')),
+  texte text NOT NULL,
+  documents jsonb NOT NULL DEFAULT '[]',
+  brouillons jsonb NOT NULL DEFAULT '[]'
+);
+CREATE INDEX tricobot_fil_message_fil ON tricobot_fil_message (idfil, id);
+CREATE TABLE tricobot_souvenir (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idutilisateur bigint NOT NULL,
+  texte text NOT NULL,
+  cree_le timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX tricobot_souvenir_personne ON tricobot_souvenir (idutilisateur);
+${grantApi('SELECT, INSERT, UPDATE, DELETE', 'tricobot_fil')}
+${grantApi('SELECT, INSERT, DELETE', 'tricobot_fil_message, tricobot_souvenir')}
+${grantApi('USAGE, SELECT', 'SEQUENCE tricobot_fil_id_seq, tricobot_fil_message_id_seq, tricobot_souvenir_id_seq')}
+`,
+  },
 ]
 
 export interface MigrationStatus {
