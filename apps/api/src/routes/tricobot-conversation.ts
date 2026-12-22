@@ -23,6 +23,8 @@ import { userHasPermission } from '../lib/permissions.js'
 import { mpsPg } from '../lib/mps-pg.js'
 import { repondre } from '../lib/tricobot-conversation/cerveau.js'
 import { lireEtm } from '../lib/tricobot-conversation/lecture.js'
+import { BoiteRefusee, boitesCochees, boitesLisibles, boitesPossibles, cocherBoites } from '../lib/tricobot-conversation/boites.js'
+import { requireAdmin } from '../lib/auth.js'
 
 export const tricobotConversationRouter: RouterType = Router()
 
@@ -118,8 +120,12 @@ tricobotConversationRouter.post('/message', async (req: Request, res: Response) 
       const [moi] = await mpsPg()<{ prenom: string | null; nom: string | null }[]>`
         SELECT prenom, nom FROM utilisateur WHERE idutilisateur = ${userId}`
       const personne = `${moi?.prenom ?? ''} ${moi?.nom ?? ''}`.trim() || 'une personne de l’entreprise'
-      const r = await repondre(req, personne, messages, ecran)
-      await journal({ reponse: r.reponse, lectures: r.lectures, modele: r.modele, entree: r.jetonsEntree, sortie: r.jetonsSortie })
+      const r = await repondre(req, personne, messages, ecran, await boitesLisibles(req))
+      // An answer built from a mailbox may quote its mails: the journal keeps
+      // the question and which mailbox was read, never the answer (the spirit
+      // of « never a mail's body » of mail_flux).
+      const garde = r.boitesLues.length ? `[réponse non gardée : a lu ${r.boitesLues.join(', ')}]` : r.reponse
+      await journal({ reponse: garde, lectures: r.lectures, modele: r.modele, entree: r.jetonsEntree, sortie: r.jetonsSortie })
       res.json({ branche: true, reponse: r.reponse })
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
@@ -135,6 +141,58 @@ tricobotConversationRouter.post('/message', async (req: Request, res: Response) 
     }
   } catch (err) {
     console.error('Error in Tricobot conversation:', err)
+    res.status(500).json({ error: 'Internal server error' })
+  }
+})
+
+// ── The mailboxes ticked per person (console › Utilisateurs, admins only) ──
+//   GET /boites/possibles   contact@ and the domain addresses of the accounts
+//   GET /boites/:userId     { boites }
+//   PUT /boites/:userId     { boites } → { boites }
+
+tricobotConversationRouter.get('/boites/possibles', async (req: Request, res: Response) => {
+  if (!requireAdmin(req, res)) return
+  try {
+    res.json(await boitesPossibles())
+  } catch (err) {
+    console.error('Tricobot boites possibles:', err)
+    res.status(500).json({ error: 'Internal server error' })
+  }
+})
+
+tricobotConversationRouter.get('/boites/:userId', async (req: Request, res: Response) => {
+  if (!requireAdmin(req, res)) return
+  const id = parseInt(req.params.userId, 10)
+  if (!(id > 0)) {
+    res.status(400).json({ error: 'invalid id' })
+    return
+  }
+  try {
+    res.json({ boites: await boitesCochees(id) })
+  } catch (err) {
+    console.error('Tricobot boites:', err)
+    res.status(500).json({ error: 'Internal server error' })
+  }
+})
+
+const corpsBoites = z.object({ boites: z.array(z.string().max(200)).max(50) })
+
+tricobotConversationRouter.put('/boites/:userId', async (req: Request, res: Response) => {
+  if (!requireAdmin(req, res)) return
+  const id = parseInt(req.params.userId, 10)
+  const corps = corpsBoites.safeParse(req.body)
+  if (!(id > 0) || !corps.success) {
+    res.status(400).json({ error: 'invalid body' })
+    return
+  }
+  try {
+    res.json({ boites: await cocherBoites(id, corps.data.boites) })
+  } catch (err) {
+    if (err instanceof BoiteRefusee) {
+      res.status(400).json({ error: 'boite_refusee', boites: err.boites })
+      return
+    }
+    console.error('Tricobot cocher boites:', err)
     res.status(500).json({ error: 'Internal server error' })
   }
 })

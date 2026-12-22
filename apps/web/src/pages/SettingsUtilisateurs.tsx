@@ -945,6 +945,11 @@ function DetailBody({
                 isUpdating={isUpdating}
                 grantedSet={grantedSet}
                 onToggle={onToggle}
+                extra={
+                  items.some((k) => k.key === 'tricobot_conversation') && (isVin || grantedSet.has('tricobot_conversation')) ? (
+                    <TricobotBoitesEditor userId={user.IDutilisateur} />
+                  ) : undefined
+                }
               />
             ))}
           </>
@@ -1341,7 +1346,7 @@ function CopyRightsDialog({
 // ── A single permission category card (header + toggle rows) ───────────
 
 function CategorySection({
-  category, items, isVin, isUpdating, grantedSet, onToggle,
+  category, items, isVin, isUpdating, grantedSet, onToggle, extra,
 }: {
   category: string
   items: PermissionKeyDef[]
@@ -1349,6 +1354,8 @@ function CategorySection({
   isUpdating: boolean
   grantedSet: Set<string>
   onToggle: (key: string, nextValue: boolean) => void
+  /** Rendered under the rows while open (Tricobot: its mailboxes). */
+  extra?: ReactNode
 }) {
   // Collapsed by default so the tab reads as a compact section index — the
   // admin expands only the section they came to check (§23 collapsible cards).
@@ -1431,8 +1438,76 @@ function CategorySection({
             </div>
           )
         })}
+        {extra}
       </div>
       )}
+    </div>
+  )
+}
+
+// ── Tricobot's mailboxes (feature ia-general, Vincent 2026-12-22) ─────────
+// Under « Parler à Tricobot »: the mailboxes Tricobot's conversation reads
+// for this person. Nothing by default, an admin too (so never locked for
+// Vincent); saved on each switch. API: /tricobot-conversation/boites.
+
+type BoitePossible = { boite: string; libelle: string }
+
+function TricobotBoitesEditor({ userId }: { userId: number }) {
+  const queryClient = useQueryClient()
+  const { data: possibles } = useQuery<BoitePossible[]>({
+    queryKey: ['tricobot-boites', 'possibles'],
+    queryFn: () => apiFetch<BoitePossible[]>('/tricobot-conversation/boites/possibles'),
+  })
+  const { data: cochees } = useQuery<{ boites: string[] }>({
+    queryKey: ['tricobot-boites', userId],
+    queryFn: () => apiFetch<{ boites: string[] }>(`/tricobot-conversation/boites/${userId}`),
+  })
+  const mut = useMutation({
+    mutationFn: (boites: string[]) =>
+      apiFetch<{ boites: string[] }>(`/tricobot-conversation/boites/${userId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ boites }),
+      }),
+    onSuccess: (r) => queryClient.setQueryData(['tricobot-boites', userId], r),
+  })
+  const actuelles = cochees?.boites ?? []
+  const basculer = (b: string, on: boolean) =>
+    mut.mutate(on ? [...actuelles, b] : actuelles.filter((x) => x !== b))
+
+  return (
+    <div className="px-4 py-3">
+      <p className="text-sm font-medium text-foreground">Boîtes mail lues par Tricobot</p>
+      <p className="text-xs text-muted-foreground mt-0.5">
+        Tricobot peut y chercher et lire les mails pour répondre à cette personne, sans jamais rien envoyer, classer ni
+        archiver. Aucune boîte par défaut.
+      </p>
+      <div className="ml-8 mt-2 border-l-2 border-accent/25 pl-3 space-y-0.5">
+        {!possibles || !cochees ? (
+          <p className="text-xs text-muted-foreground py-1.5">Chargement…</p>
+        ) : (
+          possibles.map((p) => (
+            <label
+              key={p.boite}
+              className={cn(
+                'flex items-center gap-3 py-1.5 rounded-md transition-colors',
+                mut.isPending ? 'cursor-not-allowed' : 'cursor-pointer hover:bg-zinc-50',
+              )}
+            >
+              <ToggleSwitch
+                checked={actuelles.includes(p.boite)}
+                disabled={mut.isPending}
+                onChange={(next) => basculer(p.boite, next)}
+              />
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium text-foreground">{p.boite}</p>
+                <p className="text-xs text-muted-foreground">{p.libelle}</p>
+              </div>
+            </label>
+          ))
+        )}
+        {mut.isError && <p className="text-xs text-destructive py-1">Enregistrement impossible. Réessaie.</p>}
+      </div>
     </div>
   )
 }

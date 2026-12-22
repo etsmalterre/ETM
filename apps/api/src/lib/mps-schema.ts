@@ -3640,6 +3640,23 @@ ${grantApi('SELECT, INSERT', 'tricobot_conversation')}
 ${grantApi('USAGE, SELECT', 'SEQUENCE tricobot_conversation_id_seq')}
 `,
   },
+  {
+    // The mailboxes Tricobot's conversation reads for a person (Vincent
+    // 2026-12-22: « dans l'espace admin utilisateur, je puisse décider les
+    // boîtes mail que je connecte au Tricobot de l'utilisateur »). One row per
+    // ticked mailbox; nothing by default, an admin too. Set in the console's
+    // Utilisateurs, read by lib/tricobot-conversation/boites.ts.
+    name: '0130_tricobot_boite',
+    sql: `
+CREATE TABLE tricobot_boite (
+  idutilisateur bigint NOT NULL,
+  boite text NOT NULL CHECK (boite = lower(boite) AND boite LIKE '%@%'),
+  coche_le timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (idutilisateur, boite)
+);
+${grantApi('SELECT, INSERT, DELETE', 'tricobot_boite')}
+`,
+  },
 ]
 
 export interface MigrationStatus {

@@ -1,8 +1,9 @@
 // Tricobot's brain for the conversation (feature ia-general): Claude, through
 // the company's Claude API account (Vincent 2026-12-22: an API account of the
 // company, never a personal subscription), reading ETM through the API as
-// the person who asks (lecture.ts). Read-only: its one tool is a GET on the
-// catalogue.
+// the person who asks (lecture.ts), and the mailboxes ticked for the person
+// (boites.ts, mails.ts). Read-only: a GET on the catalogue, a mail search, a
+// conversation read.
 //
 // Model: Claude Opus 5.6 (Vincent 2026-12-22, out the day before; same price
 // as 5.5), adaptive thinking, effort medium; server-side
@@ -15,9 +16,12 @@ import * as z from 'zod/v4'
 import type { Request } from 'express'
 import { CATALOGUE } from './catalogue.js'
 import { lireEtm } from './lecture.js'
+import { chercherMails, lireConversation } from './mails.js'
 
 export const MODELE = 'claude-opus-5-6'
 const TOURS_MAX = 12
+/** Mail conversations read for one question (cost: each is thousands of tokens). */
+const CONVERSATIONS_MAX = 5
 
 export interface Echange {
   role: 'personne' | 'tricobot'
@@ -38,6 +42,8 @@ export interface Ecran {
 export interface Reponse {
   reponse: string
   lectures: string[]
+  /** Mailboxes it actually read for this answer. */
+  boitesLues: string[]
   modele: string
   jetonsEntree: number
   jetonsSortie: number
@@ -73,6 +79,7 @@ Comment tu travailles :
 - Tu lis avec les droits de la personne : si une lecture est refusée, dis-lui simplement qu'elle n'y a pas accès.
 - Lis avant de répondre ; ne devine jamais un chiffre, une date ou un statut. Si l'information n'est pas dans ce que tu peux lire, dis-le franchement.
 - « Cette commande », « ce lot », « ici » = ce qui est ouvert à l'écran (indiqué avec la question).
+- Les mails : si des boîtes mail te sont ouvertes pour cette personne (indiqué avec la question), tu peux y chercher (chercher_mails, avec la syntaxe de recherche de Gmail : from:, subject:, after:2026/12/01, des mots…) puis lire une conversation (lire_conversation). Tu ne lis que ces boîtes ; tu n'envoies, ne classes et n'archives jamais rien. Cite le mail (date, expéditeur, sujet) quand tu t'en sers. Sois économe : une recherche précise plutôt que plusieurs larges, et lis au plus 4 conversations par question, les plus pertinentes ; si ça ne suffit pas, dis ce que tu as trouvé et propose de chercher plus loin.
 - Pour trouver un enregistrement par son numéro ou son nom, utilise la liste avec sa recherche, puis lis sa fiche par son identifiant.
 
 Ta réponse (Vincent veut des réponses brèves) :
@@ -85,9 +92,10 @@ Ta réponse (Vincent veut des réponses brèves) :
 Adresses que tu peux lire :
 ${catalogueTexte()}`
 
-function contexteQuestion(personne: string, ecran: Ecran | undefined): string {
+function contexteQuestion(personne: string, ecran: Ecran | undefined, boites: string[]): string {
   const date = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Paris' })
   const lignes = [`Nous sommes le ${date}. La personne qui te parle : ${personne}.`]
+  lignes.push(boites.length ? `Boîtes mail que tu peux lire pour elle : ${boites.join(', ')}.` : 'Aucune boîte mail ne t’est ouverte pour cette personne.')
   if (ecran) {
     lignes.push(`Écran ouvert dans ETM : ${ecran.titre} (${ecran.chemin}).`)
     if (ecran.sujet) {
@@ -101,8 +109,14 @@ function contexteQuestion(personne: string, ecran: Ecran | undefined): string {
 }
 
 /** One question: the conversation so far, the open screen; Tricobot reads and answers. */
-export async function repondre(req: Request, personne: string, echanges: Echange[], ecran?: Ecran): Promise<Reponse> {
+export async function repondre(req: Request, personne: string, echanges: Echange[], ecran: Ecran | undefined, boites: string[]): Promise<Reponse> {
   const lectures: string[] = []
+  const boitesLues = new Set<string>()
+  let conversationsLues = 0
+  const boiteOuverte = (b: string): string | null => {
+    const x = b.trim().toLowerCase()
+    return boites.includes(x) ? x : null
+  }
   const lire = betaZodTool({
     name: 'lire_etm',
     description:
@@ -116,10 +130,49 @@ export async function repondre(req: Request, personne: string, echanges: Echange
     },
   })
 
-  // The last question carries the context (date, person, screen).
+  const chercher = betaZodTool({
+    name: 'chercher_mails',
+    description: "Cherche dans une boîte mail ouverte pour cette personne (syntaxe de recherche Gmail). Renvoie au plus 15 conversations : identifiant, date, expéditeur, sujet. Lecture seule.",
+    inputSchema: z.object({
+      boite: z.string().describe('Une des boîtes ouvertes, par exemple contact@etsmalterre.com'),
+      recherche: z.string().describe('Recherche Gmail, par exemple « from:matel.fr after:2026/12/01 délai »'),
+    }),
+    run: async ({ boite, recherche }) => {
+      const b = boiteOuverte(boite)
+      if (!b) return `La boîte ${boite} n’est pas ouverte pour cette personne.`
+      lectures.push(`mail:${b} ? ${recherche}`)
+      boitesLues.add(b)
+      const r = await chercherMails(b, recherche)
+      return r.length ? JSON.stringify(r) : 'Aucun mail trouvé.'
+    },
+  })
+  const lireMail = betaZodTool({
+    name: 'lire_conversation',
+    description: "Lit une conversation d'une boîte mail ouverte pour cette personne (identifiant donné par chercher_mails), sans l'historique cité. Lecture seule.",
+    inputSchema: z.object({
+      boite: z.string(),
+      conversation: z.string().describe('Identifiant de conversation renvoyé par chercher_mails'),
+    }),
+    run: async ({ boite, conversation }) => {
+      const b = boiteOuverte(boite)
+      if (!b) return `La boîte ${boite} n’est pas ouverte pour cette personne.`
+      if (!/^[A-Za-z0-9_-]{6,40}$/.test(conversation)) return 'Identifiant de conversation invalide.'
+      if (++conversationsLues > CONVERSATIONS_MAX)
+        return `Limite de ${CONVERSATIONS_MAX} conversations lues pour une question atteinte : réponds avec ce que tu as.`
+      lectures.push(`mail:${b} # ${conversation}`)
+      boitesLues.add(b)
+      try {
+        return await lireConversation(b, conversation)
+      } catch {
+        return 'Conversation introuvable dans cette boîte.'
+      }
+    },
+  })
+
+  // The last question carries the context (date, person, screen, mailboxes).
   const messages: Anthropic.Beta.Messages.BetaMessageParam[] = echanges.map((e, i) => ({
     role: e.role === 'personne' ? 'user' : 'assistant',
-    content: i === echanges.length - 1 ? `${contexteQuestion(personne, ecran)}\n\nQuestion : ${e.texte}` : e.texte,
+    content: i === echanges.length - 1 ? `${contexteQuestion(personne, ecran, boites)}\n\nQuestion : ${e.texte}` : e.texte,
   }))
 
   const runner = claude().beta.messages.toolRunner({
@@ -132,7 +185,7 @@ export async function repondre(req: Request, personne: string, echanges: Echange
     fallbacks: 'default',
     cache_control: { type: 'ephemeral' },
     system: CONSIGNE,
-    tools: [lire],
+    tools: boites.length ? [lire, chercher, lireMail] : [lire],
     messages,
   })
 
@@ -157,5 +210,5 @@ export async function repondre(req: Request, personne: string, echanges: Echange
   else if (!texte && derniere.stop_reason === 'tool_use')
     reponse = 'J’ai beaucoup cherché sans arriver au bout : pose-moi une question plus précise.'
   else if (!texte) reponse = 'Je n’ai pas de réponse à ça.'
-  return { reponse, lectures, modele: derniere.model, jetonsEntree: entree, jetonsSortie: sortie, refus }
+  return { reponse, lectures, boitesLues: [...boitesLues], modele: derniere.model, jetonsEntree: entree, jetonsSortie: sortie, refus }
 }
