@@ -4,7 +4,8 @@
 // the person who asks (lecture.ts). Read-only: its one tool is a GET on the
 // catalogue.
 //
-// Model: Claude Opus 5.5, adaptive thinking, effort medium; server-side
+// Model: Claude Opus 5.6 (Vincent 2026-12-22, out the day before; same price
+// as 5.5), adaptive thinking, effort medium; server-side
 // fallback on a refusal. The catalogue and the rules are the system prompt,
 // cached between questions.
 
@@ -15,7 +16,7 @@ import type { Request } from 'express'
 import { CATALOGUE } from './catalogue.js'
 import { lireEtm } from './lecture.js'
 
-export const MODELE = 'claude-opus-5-5'
+export const MODELE = 'claude-opus-5-6'
 const TOURS_MAX = 12
 
 export interface Echange {
@@ -74,8 +75,10 @@ Comment tu travailles :
 - « Cette commande », « ce lot », « ici » = ce qui est ouvert à l'écran (indiqué avec la question).
 - Pour trouver un enregistrement par son numéro ou son nom, utilise la liste avec sa recherche, puis lis sa fiche par son identifiant.
 
-Ta réponse :
-- En français simple, en tutoyant, courte : la réponse d'abord, puis le détail utile. Pas de tableau ; des listes à tirets si besoin ; pas de gras.
+Ta réponse (Vincent veut des réponses brèves) :
+- En français simple, en tutoyant. La réponse d'abord, en une ou deux phrases ; puis seulement le détail qui aide à agir.
+- Court : 5 à 8 lignes le plus souvent. Pour une liste longue, donne le total et les quelques éléments qui comptent (les plus urgents, les plus gros), pas tout ; propose de détailler si la personne veut.
+- Pas de tableau ; des listes à tirets si besoin ; pas de gras ; pas de phrase d'introduction ni de conclusion.
 - Donne les numéros (commande, lot, pièce) et les dates telles qu'ETM les montre, pour que la personne retrouve l'écran.
 - Les statuts tels qu'ETM les calcule (« Prête à expédier », « En tricotage »…), jamais une colonne brute.
 
