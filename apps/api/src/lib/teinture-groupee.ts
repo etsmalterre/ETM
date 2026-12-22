@@ -17,11 +17,15 @@
 //
 // ⚠️ What the invited client reads never says that another client is ordering, nor who (some would guess):
 // « nous préparons une teinture ». One mail per client, never two clients in one mail.
-// ⚠️ The grouped price is typed by hand for now: the grid's own bands also lower Malterre's MARGIN (50 % at
+// ⚠️ The mail's example price (`exemplePrix`) gives back the DYEING saving only, on the client's own price for
+// its usual quantity; the price of the line stays typed by hand. The grid's own bands also lower Malterre's MARGIN (50 % at
 // one roll, 27 % at ten), about two thirds of the discount, so a grouped price is NOT the grid's price at
 // the total weight.
 
 import { mpsPg } from './mps-pg.js'
+import { calcTarifRefFini } from './pricing-fini-tarif.js'
+import { calcLignePriceClient } from './pricing-ligne-client.js'
+import { pickTrancheIndex } from './roll-geometry.js'
 import { kgTranche, prixTranche } from './tranche-poids.js'
 
 export const HISTORIQUE_MOIS = 18
@@ -113,15 +117,44 @@ export function candidatsDe(achats: readonly Achat[], p: { rendement: number; kg
 
 const dateFr = (ymd: string) => `${ymd.slice(6, 8)}/${ymd.slice(4, 6)}/${ymd.slice(0, 4)}`
 
-/** The invitation, edited in the dialog before it leaves. Never another client, never « another order ». */
-export function mailInvitation(p: { article: string; dernier: string; reponseLe: string }): { subject: string; body: string } {
+export interface ExemplePrix { quantite: number; unite: number; normal: number; groupe: number }
+
+/** The normal unit price less what the dyeing costs less in the heavier pass, Malterre's margin in euros
+ *  untouched. `teinteKg` = the dyeing the normal price holds (€/kg, dyer's uplift included), at `kg`.
+ *  Null when the gain is under 2 %: nothing to show. Pure. */
+export function prixGroupe(p: { normal: number; teinteKg: number; kg: number; kgLigne: number; bandes: readonly BandeTeinture[]; unite: number; rendement: number }): number | null {
+  const seul = prixTranche(p.bandes, p.kg)
+  const groupe = prixTranche(p.bandes, p.kg + p.kgLigne)
+  if (!(seul > 0) || !(groupe > 0) || !(p.normal > 0)) return null
+  const gainKg = p.teinteKg * (1 - groupe / seul)
+  // Rounded up to the cent: never promise more than the saving.
+  const prix = Math.ceil((p.normal - (p.unite === 3 ? gainKg / p.rendement : gainKg)) * 100 - 1e-6) / 100
+  return prix > 0 && prix <= p.normal * 0.98 ? prix : null
+}
+
+/** The struck-through price must be one the client recognises: false when it last paid the article clearly
+ *  less (5 %) for no more than about that quantity (a larger order is cheaper by the grid). Measured
+ *  2026-12-22: 41 of 106 dyed lines were sold more than 5 % under the computed price. Pure. */
+export function prixReconnu(normal: number, quantite: number, dernier: { quantite: number; prix: number } | null): boolean {
+  return !dernier || dernier.quantite > quantite * 1.25 || dernier.prix >= normal * 0.95
+}
+
+const prixFr = (n: number) => n.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const qteFr = (n: number) => n.toLocaleString('fr-FR').replace(/\s/g, ' ')
+
+/** The invitation, edited in the dialog before it leaves. Never another client, never « another order ».
+ *  « au lieu de » carries the comparison alone: the text part of a mail has no strikethrough. */
+export function mailInvitation(p: { article: string; dernier: string; reponseLe: string; exemple?: ExemplePrix | null }): { subject: string; body: string } {
   return {
     subject: `Teinture de ${p.article} - ETS Malterre`,
     body:
       `Bonjour,\n\n` +
       `Nous préparons une teinture de ${p.article}, un article que vous nous avez déjà commandé (dernière commande le ${dateFr(p.dernier)}).\n\n` +
       `Si vous en avez besoin prochainement, vous pouvez y joindre votre commande : teindre une plus grande quantité en une seule fois coûte moins cher, et nous vous en ferions bénéficier sur votre prix.\n\n` +
-      `**Il nous suffit de connaître la quantité souhaitée avant le ${dateFr(p.reponseLe)}.** Nous vous répondrons avec un prix et un délai. Passé cette date, la teinture sera lancée.\n\n` +
+      (p.exemple
+        ? `Par exemple, pour ${qteFr(p.exemple.quantite)} ${p.exemple.unite === 3 ? 'mètres' : 'kg'} : **${prixFr(p.exemple.groupe)} € HT le ${p.exemple.unite === 3 ? 'mètre' : 'kilo'}** au lieu de ~~${prixFr(p.exemple.normal)} €~~.\n\n`
+        : '') +
+      `**Il nous suffit de connaître la quantité souhaitée avant le ${dateFr(p.reponseLe)}.** ${p.exemple ? 'Nous vous confirmerons le prix et le délai.' : 'Nous vous répondrons avec un prix et un délai.'} Passé cette date, la teinture sera lancée.\n\n` +
       `Nous restons à votre disposition pour toute information complémentaire.\n\n` +
       `Cordialement,`,
   }
@@ -183,6 +216,30 @@ export async function finiLibre(idref: number, idcolori: number): Promise<{ metr
        AND COALESCE(idligne_expedition, 0) = 0 AND COALESCE(idligne_commande_client, 0) = 0
        AND COALESCE(idcommande_donation, 0) = 0 AND COALESCE(don, 0) = 0 AND COALESCE(second_choix, 0) = 0`
   return { metrage: Number(r?.m) || 0, poids: Number(r?.p) || 0 }
+}
+
+/** The mail's example: what the client pays today for its usual quantity (its own tarif), and in the pass.
+ *  Null (no example in the mail) under contract, or when it really pays less than the computed price. */
+export async function exemplePrix(p: { idclient: number; idref: number; idcolori: number; quantite: number; unite: number; kgLigne: number }): Promise<ExemplePrix | null> {
+  const [art, tarif, prix, [dernier]] = await Promise.all([
+    articleTeint(p.idref, p.idcolori),
+    calcTarifRefFini(p.idref, p.idcolori),
+    calcLignePriceClient({ type: 2, IDreference: p.idref, IDcolori: p.idcolori, quantite: p.quantite, unite: p.unite, IDclient: p.idclient }),
+    mpsPg()<{ quantite: number; prix: number }[]>`
+      SELECT l.quantite::float8 AS quantite, l.prix::float8 AS prix
+        FROM ligne_commande_client l JOIN commande_client c ON c.idcommande_client = l.idcommande_client
+       WHERE c.idclient = ${p.idclient} AND c.idsociete = 1 AND COALESCE(c.donation, 0) = 0
+         AND l.type = 2 AND l.idreference = ${p.idref} AND l.idcolori = ${p.idcolori} AND l.unite = ${p.unite} AND l.prix > 0
+         AND l.quantite <= ${p.quantite * 1.25}
+       ORDER BY c.date_commande DESC, l.idligne_commande_client DESC LIMIT 1`,
+  ])
+  const tranche = tarif.tranches[pickTrancheIndex(prix.nRolls)]
+  if (!art || !tranche || prix.prix == null || prix.blocked || prix.tarif_mode === 'contrat') return null
+  if (!prixReconnu(prix.prix, p.quantite, dernier ?? null)) return null
+  const groupe = prixGroupe({
+    normal: prix.prix, teinteKg: tranche.moTeinte, kg: tranche.poids_ref, kgLigne: p.kgLigne, bandes: art.bandes, unite: p.unite, rendement: art.rendement,
+  })
+  return groupe == null ? null : { quantite: p.quantite, unite: p.unite, normal: prix.prix, groupe }
 }
 
 // ── What was done (teinture_groupee, append-only) ───────────

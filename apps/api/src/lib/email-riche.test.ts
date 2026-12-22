@@ -38,3 +38,7 @@ describe('texte', () => {
     expect(corpsEnTexte('Bonjour **toi**')).toBe('Bonjour **toi**')
   })
 })
+
+it('keeps a struck-through price (« Teinture à grouper »)', () => {
+  expect(nettoyerHtmlEmail('<p>18 € au lieu de <s>20 €</s></p>')).toContain('au lieu de <s>20 €</s>')
+})

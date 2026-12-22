@@ -1,6 +1,6 @@
 // Rich-text message editor of SendEmailDialog (TipTap).
 //
-// The toolbar is deliberately short — bold, italic, underline, a « titre »
+// The toolbar is deliberately short — bold, italic, underline, strikethrough, a « titre »
 // size, lists and four colours — so every Malterre mail looks alike in the
 // client's Outlook or Gmail. The API sanitizes the HTML against the same list
 // (apps/api/src/lib/email-riche.ts): keep RICH_COLORS in sync with
@@ -10,7 +10,7 @@ import { useEffect } from 'react'
 import { EditorContent, useEditor, type Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { Color, TextStyle } from '@tiptap/extension-text-style'
-import { Bold, Heading, Italic, List, ListOrdered, Underline } from 'lucide-react'
+import { Bold, Heading, Italic, List, ListOrdered, Strikethrough, Underline } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 /** Palette offered by the toolbar — the API drops any other colour. */
@@ -22,11 +22,11 @@ export const RICH_COLORS: Array<{ label: string; value: string | null; swatch: s
 ]
 
 const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-const inline = (s: string) => escapeHtml(s).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+const inline = (s: string) => escapeHtml(s).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/~~([^~]+)~~/g, '<s>$1</s>')
 
 /** Plain pre-filled text (what every email-defaults endpoint returns) → the
  *  editor's HTML: blank lines split paragraphs, « - » lines become a list,
- *  `**gras**` becomes bold. */
+ *  `**gras**` becomes bold, `~~barré~~` struck through. */
 export function texteVersHtml(text: string): string {
   const blocs = text.replace(/\r\n/g, '\n').split(/\n{2,}/)
   const out: string[] = []
@@ -83,6 +83,9 @@ function Toolbar({ editor }: { editor: Editor }) {
       <ToolButton title="Souligné (Ctrl+U)" active={editor.isActive('underline')} onClick={() => editor.chain().focus().toggleUnderline().run()}>
         <Underline className="h-3.5 w-3.5" />
       </ToolButton>
+      <ToolButton title="Barré" active={editor.isActive('strike')} onClick={() => editor.chain().focus().toggleStrike().run()}>
+        <Strikethrough className="h-3.5 w-3.5" />
+      </ToolButton>
       <span className="mx-1 h-4 w-px bg-border" />
       <ToolButton title="Titre" active={editor.isActive('heading', { level: 3 })} onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}>
         <Heading className="h-3.5 w-3.5" />
@@ -137,7 +140,6 @@ export function RichEmailEditor({ value, onChange, className, footer }: {
         code: false,
         codeBlock: false,
         horizontalRule: false,
-        strike: false,
         link: false,
       }),
       TextStyle,

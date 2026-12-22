@@ -19,7 +19,7 @@ import { faitsLignesClient, statutLigneClient, SEUIL_EXPEDIE, type FaitsLigneCli
 import { nomUtilisateur } from '../lib/stock-fini-mesures.js'
 import { resolveLigneTarifMode } from '../lib/tarif-client.js'
 import {
-  achatsArticle, articleTeint, candidatsDe, clientsSollicites, faitsLignes, finiLibre, lignesOuvertes, mailInvitation,
+  achatsArticle, articleTeint, candidatsDe, clientsSollicites, exemplePrix, faitsLignes, finiLibre, lignesOuvertes, mailInvitation,
   noterEcartee, noterInvitation, prochainPalier, REPONSE_MAX_J, REPONSE_MIN_J, REPONSE_PROPOSEE_J, type Candidat, type Invitation,
 } from '../lib/teinture-groupee.js'
 import {
@@ -152,7 +152,7 @@ const PLUS_PROPOSE = 'Ce client ne peut plus être invité : la commande a avanc
 
 /** The line and the client still proposed, checked again before the mail is prepared and before it leaves
  *  (sends the error itself). */
-async function invitable(req: Request, res: Response, reponse: unknown): Promise<{ id: number; ligneId: number; p: Proposition; c: Proposition['candidats'][number]; reponseLe: string } | null> {
+async function invitable(req: Request, res: Response, reponse: unknown): Promise<{ id: number; ligneId: number; ref: number; coloris: number; p: Proposition; c: Proposition['candidats'][number]; reponseLe: string } | null> {
   const id = parseInt(req.params.id, 10)
   const ligneId = parseInt(req.params.ligneId, 10)
   const idclient = parseInt(req.params.idclient, 10)
@@ -170,14 +170,18 @@ async function invitable(req: Request, res: Response, reponse: unknown): Promise
   if (reponseLe <= aujourdhuiYmd() || reponseLe > p.reponse_max) {
     res.status(409).json({ error: 'reponse_hors_delai', message: 'Cette date de réponse ne laisse plus le temps de teindre pour le délai de la commande.' }); return null
   }
-  return { id, ligneId, p, c, reponseLe }
+  return { id, ligneId, ref: l!.ref, coloris: l!.coloris, p, c, reponseLe }
 }
 
 teintureGroupeeRouter.get('/:id/teinture-groupee/:ligneId/clients/:idclient/email-defaults', async (req: Request, res: Response) => {
   try {
     const i = await invitable(req, res, req.query.reponse)
     if (!i) return
-    res.json({ recipients: await destinatairesClient(i.c.idclient), ...mailInvitation({ article: i.p.article, dernier: i.c.dernier, reponseLe: i.reponseLe }) })
+    const [recipients, exemple] = await Promise.all([
+      destinatairesClient(i.c.idclient),
+      exemplePrix({ idclient: i.c.idclient, idref: i.ref, idcolori: i.coloris, quantite: i.c.quantite, unite: i.c.unite, kgLigne: i.p.kg }),
+    ])
+    res.json({ recipients, ...mailInvitation({ article: i.p.article, dernier: i.c.dernier, reponseLe: i.reponseLe, exemple }) })
   } catch (err) {
     console.error('Error preparing a grouped dyeing invitation:', err)
     res.status(500).json({ error: 'Internal server error' })

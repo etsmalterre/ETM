@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { baisseTeinture, candidatsDe, mailInvitation, prochainPalier, type Achat } from './teinture-groupee.js'
+import { baisseTeinture, candidatsDe, mailInvitation, prixGroupe, prixReconnu, prochainPalier, type Achat } from './teinture-groupee.js'
 
 // MATEL's « simple teinture » (extract).
 const bandes = [
@@ -52,7 +52,37 @@ describe('candidatsDe', () => {
   })
 })
 
+describe('prixGroupe', () => {
+  const p = { normal: 20.67, teinteKg: 14, kg: 21, kgLigne: 200, bandes, unite: 3, rendement: 2.5 }
+  it('takes off the dyeing saving only, per metre', () => {
+    // 14 × (1 − 8.05 / 12.29) = 4.83 €/kg, 1.932 €/Ml
+    expect(prixGroupe(p)).toBe(18.74)
+  })
+  it('takes it off per kilo on a kilo line', () => {
+    expect(prixGroupe({ ...p, normal: 50, unite: 1 })).toBe(45.18)
+  })
+  it('shows nothing when the pass does not get cheaper', () => {
+    expect(prixGroupe({ ...p, kg: 100, kgLigne: 50 })).toBeNull()
+    expect(prixGroupe({ ...p, bandes: [] })).toBeNull()
+  })
+})
+
+describe('prixReconnu', () => {
+  it('refuses a price above what the client really paid for as much', () => {
+    expect(prixReconnu(20.67, 51, { quantite: 51, prix: 21.42 })).toBe(true)
+    expect(prixReconnu(20.67, 51, { quantite: 51, prix: 15 })).toBe(false)
+    expect(prixReconnu(20.67, 51, null)).toBe(true)
+  })
+  it('does not compare with a much larger order', () => {
+    expect(prixReconnu(20.67, 51, { quantite: 500, prix: 9 })).toBe(true)
+  })
+})
+
 describe('mailInvitation', () => {
+  it('shows the example with the normal price struck through', () => {
+    const m = mailInvitation({ article: 'X', dernier: '20260812', reponseLe: '20270104', exemple: { quantite: 51, unite: 3, normal: 20.67, groupe: 17.4 } })
+    expect(m.body).toContain('pour 51 mètres : **17,40 € HT le mètre** au lieu de ~~20,67 €~~.')
+  })
   it('never says that another client is ordering', () => {
     const m = mailInvitation({ article: '128A - 0806 Noir Malterre', dernier: '20260812', reponseLe: '20270104' })
     expect(m.body).toContain('avant le 04/01/2027')

@@ -33,7 +33,7 @@ const STYLE_LISTE = 'margin:0 0 10px 0;padding-left:22px;'
 /** Clean HTML for the text/html part (without the marker). */
 export function nettoyerHtmlEmail(html: string): string {
   return sanitizeHtml(html.replace(CORPS_RICHE, ''), {
-    allowedTags: ['p', 'br', 'strong', 'b', 'em', 'i', 'u', 'ul', 'ol', 'li', 'h3', 'span'],
+    allowedTags: ['p', 'br', 'strong', 'b', 'em', 'i', 'u', 's', 'ul', 'ol', 'li', 'h3', 'span'],
     allowedAttributes: { span: ['style'], p: ['style'], h3: ['style'], ul: ['style'], ol: ['style'] },
     allowedStyles: { span: { color: [COULEUR_RE] } },
     transformTags: {
