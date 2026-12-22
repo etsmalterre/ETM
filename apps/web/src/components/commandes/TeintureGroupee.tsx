@@ -61,32 +61,26 @@ function Carte({ commandeId, ligne }: { commandeId: number; ligne: LigneAGrouper
   }
   const ecarter = useMutation({ mutationFn: () => apiFetch(`${base}/ecarter`, { method: 'POST' }), onSuccess: rafraichir })
 
+  // The app's own signal: a white card with the left-list liseré (mps_designer §41), never a filled band
+  // (Vincent 2026-12-22: « trop différent de ce qu'on voit d'habitude »).
   return (
-    <div className={cn('rounded-lg shadow-sm overflow-hidden', p ? 'border-2 border-amber-500 bg-amber-50' : 'border bg-card')}>
-      {p ? (
-        <div className="flex items-center gap-2 bg-amber-500 px-3 py-2 text-white">
-          <Droplets className="h-5 w-5 flex-shrink-0" />
-          <div className="min-w-0 flex-1 leading-tight">
-            <p className="text-sm font-bold">Teinture à grouper !</p>
-            <p className="text-xs truncate" title={`${ligne.article}, ${fmtNum(p.kg, 0)} kg à teindre`}>{ligne.article}</p>
-          </div>
-          {canEdit && (
-            <button type="button" onClick={() => ecarter.mutate()} disabled={ecarter.isPending}
-              aria-label="Pas cette fois" title="Pas cette fois : ne plus proposer de grouper cette ligne"
-              className="rounded p-1 hover:bg-white/20 disabled:opacity-50 flex-shrink-0">
-              {ecarter.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <X className="h-4 w-4" />}
-            </button>
-          )}
-        </div>
-      ) : (
-        <div className="px-3 pt-3">
-          <p className="text-xs font-semibold flex items-center gap-1.5 text-muted-foreground">
+    <div className={cn('p-3 rounded-lg border bg-card space-y-2', p ? 'shadow-[inset_4px_0_0_0_rgb(245_158_11)] pl-4' : 'shadow-sm')}>
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <p className={cn('text-xs font-semibold flex items-center gap-1.5', p ? 'text-amber-700' : 'text-muted-foreground')}>
             <Droplets className="h-3.5 w-3.5 flex-shrink-0" />Teinture à grouper
           </p>
-          <p className="mt-1 text-sm font-medium">{ligne.article}</p>
+          <p className="mt-1 text-sm truncate" title={p ? `${ligne.article}, ${fmtNum(p.kg, 0)} kg à teindre` : ligne.article}>{ligne.article}</p>
         </div>
-      )}
-      <div className="p-3 space-y-2">
+        {p && canEdit && (
+          <button type="button" onClick={() => ecarter.mutate()} disabled={ecarter.isPending}
+            aria-label="Pas cette fois" title="Pas cette fois : ne plus proposer de grouper cette ligne"
+            className="rounded p-0.5 text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-50 flex-shrink-0">
+            {ecarter.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <X className="h-3.5 w-3.5" />}
+          </button>
+        )}
+      </div>
+
       {ligne.invitations.map((i) => (
         <div key={`${i.idclient}-${i.le}`} className="flex items-start gap-2 rounded-md border bg-white px-2.5 py-1.5" title={i.par ? `E-mail envoyé par ${i.par}` : undefined}>
           {i.commande ? <Check className="h-3.5 w-3.5 mt-0.5 flex-shrink-0 text-green-600" /> : <Mail className="h-3.5 w-3.5 mt-0.5 flex-shrink-0 text-muted-foreground" />}
@@ -105,11 +99,11 @@ function Carte({ commandeId, ligne }: { commandeId: number; ligne: LigneAGrouper
         <div key={c.idclient} className="flex items-center gap-2">
           <div className="min-w-0 flex-1"
             title={`${c.achats > 1 ? `${c.achats} achats, le dernier` : '1 achat,'} le ${formatHfsqlDate(c.dernier)}, ${fmtNum(c.quantite, 0)} ${c.unite === 3 ? 'Ml' : 'kg'}${c.baisse_ligne > 0 ? `. Teinture −${c.baisse_ligne} % aussi pour cette commande` : ''}`}>
-            <p className="text-base font-semibold truncate leading-tight">{c.nom}</p>
-            <p className="text-sm font-bold text-amber-700">Teinture −{c.baisse} %</p>
+            <p className="text-sm font-semibold truncate">{c.nom}</p>
+            <p className="text-xs font-medium text-amber-700">Teinture −{c.baisse} %</p>
           </div>
           {canEdit && (
-            <Button size="sm" className="flex-shrink-0"
+            <Button size="sm" variant="outline" className="flex-shrink-0"
               onClick={() => setCible({ idclient: c.idclient, nom: c.nom, reponse: hfsqlDateToInput(p.reponse_proposee) })}>
               <Mail className="h-4 w-4 mr-1.5" />Proposer
             </Button>
@@ -117,7 +111,6 @@ function Carte({ commandeId, ligne }: { commandeId: number; ligne: LigneAGrouper
         </div>
       ))}
       {ecarter.isError && <p className="text-xs text-destructive">L’enregistrement a échoué, réessayez.</p>}
-      </div>
 
       {cible && (
         <SendEmailDialog
