@@ -1,9 +1,10 @@
-// Tricobot's conversation: a small round bubble at the bottom right of ETM,
-// on every screen, lifted above the screens' bottom bars (status pill,
-// totals) that sit at the bottom right (feature ia-general, Vincent 2026-12-21: « une petite bulle
-// en bas à droite de l'écran avec Tricobot qui flotte », « juste un petit
-// rond »). A click opens the chat window; Tricobot knows which screen is open
-// (« il prend déjà le contexte en cours »).
+// Tricobot's conversation: Tricobot's head in the header, left of the bell,
+// on every screen (feature ia-general). First built as a floating bubble at
+// the bottom right; moved to the header on 2026-12-22 because ETM's screens
+// keep their own controls in that corner (status pill, « Clôturer », totals)
+// and the header is where the tools valid on every screen live. A click (or
+// Alt+T) opens the chat window under the header, top right; Tricobot knows
+// which screen is open (« il prend déjà le contexte en cours »).
 //
 // Shown only to the people holding `tricobot_conversation` (admins always).
 // The window is the banded composition of mps_designer §18.D / §43: navy band
@@ -74,7 +75,21 @@ export function TricobotBulle() {
     if (ouvert) champ.current?.focus()
   }, [ouvert])
 
-  if (!etat?.autorise) return null
+  // Alt+T opens / closes the window from anywhere.
+  const autorise = !!etat?.autorise
+  useEffect(() => {
+    if (!autorise) return
+    const surRaccourci = (e: globalThis.KeyboardEvent) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 't') {
+        e.preventDefault()
+        setOuvert((o) => !o)
+      }
+    }
+    window.addEventListener('keydown', surRaccourci)
+    return () => window.removeEventListener('keydown', surRaccourci)
+  }, [autorise])
+
+  if (!etat || !autorise) return null
 
   const envoyer = async () => {
     const texte = saisie.trim()
@@ -121,7 +136,7 @@ export function TricobotBulle() {
         <div
           role="dialog"
           aria-label="Conversation avec Tricobot"
-          className="fixed bottom-[8.5rem] right-4 z-50 flex h-[min(560px,calc(100dvh-11rem))] w-[min(400px,calc(100vw-2.5rem))] flex-col overflow-hidden rounded-lg bg-primary shadow-2xl animate-slide-up"
+          className="fixed right-4 top-16 z-50 flex h-[min(560px,calc(100dvh-5.5rem))] w-[min(400px,calc(100vw-2.5rem))] flex-col overflow-hidden rounded-lg bg-primary shadow-2xl animate-fade-in"
         >
           {/* Band — mps_designer §43 */}
           <div className="flex flex-shrink-0 items-center gap-2.5 rounded-t-lg border-b-2 border-gold bg-primary px-4 py-2.5">
@@ -210,18 +225,19 @@ export function TricobotBulle() {
         </div>
       )}
 
-      {/* The bubble */}
+      {/* The header button: Tricobot's head */}
       <button
         type="button"
         onClick={() => setOuvert((o) => !o)}
-        title={ouvert ? 'Fermer Tricobot' : 'Parler à Tricobot'}
+        title={ouvert ? 'Fermer Tricobot (Alt+T)' : 'Parler à Tricobot (Alt+T)'}
         aria-label={ouvert ? 'Fermer Tricobot' : 'Parler à Tricobot'}
+        aria-expanded={ouvert}
         className={cn(
-          'fixed bottom-20 right-4 z-50 flex h-12 w-12 cursor-pointer items-center justify-center rounded-full bg-white shadow-lg ring-2 ring-gold transition-transform duration-200 hover:scale-105',
-          ouvert && 'ring-primary',
+          'flex h-9 w-9 flex-shrink-0 cursor-pointer items-center justify-center rounded-full bg-white shadow-sm ring-2 ring-gold/70 transition-all hover:shadow-md hover:ring-gold',
+          ouvert && 'ring-primary hover:ring-primary',
         )}
       >
-        <TricobotMascot className="h-10 w-10" />
+        <TricobotMascot className="h-7 w-7" />
       </button>
     </>
   )

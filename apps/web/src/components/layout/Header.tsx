@@ -16,6 +16,7 @@ import { TicketModal } from '@/components/tickets/TicketModal'
 import { useTicketNotifications } from '@/components/tickets/useTicketNotifications'
 import { fitScreenshot } from '@/components/tickets/screenshot'
 import { NotificationBell } from './NotificationBell'
+import { TricobotBulle } from '@/components/tricobot/TricobotBulle'
 import { TacheBulle } from '@/components/notifications/TacheBulle'
 import { useTachesParEcran } from '@/components/notifications/taches-par-ecran'
 import { useSubmenuFilter } from '@/hooks/useSubmenuFilter'
@@ -226,6 +227,8 @@ export function Header({ onMenuClick }: HeaderProps) {
           ref={headerActionsSlot}
           className="flex items-center gap-2 min-w-0 [&:not(:empty)]:mr-1 [&:not(:empty)]:border-r [&:not(:empty)]:border-gold/30 [&:not(:empty)]:pr-3"
         />
+        {/* Tricobot's conversation (feature ia-general): shown with tricobot_conversation */}
+        <TricobotBulle />
         {/* Notification centre: red count = the person's tasks (NotificationBell.tsx) */}
         <NotificationBell />
         {/* Ticket report — red count badge when tickets have news */}
