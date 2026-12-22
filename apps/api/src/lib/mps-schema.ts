@@ -3614,6 +3614,32 @@ ALTER TABLE stock_fini
   ADD COLUMN destockage_note text NOT NULL DEFAULT '';
 `,
   },
+  {
+    // Tricobot's conversation (feature ia-general, 2026-12-22): one row per
+    // question asked in ETM's Tricobot window, to see what it answers and what
+    // it costs. `lectures` = the API addresses it read. Append-only by use:
+    // the API only INSERTs and SELECTs it.
+    name: '0129_tricobot_conversation',
+    sql: `
+CREATE TABLE tricobot_conversation (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  le timestamptz NOT NULL DEFAULT now(),
+  idutilisateur bigint NOT NULL,
+  ecran text NOT NULL DEFAULT '',
+  question text NOT NULL,
+  reponse text NOT NULL,
+  lectures jsonb NOT NULL DEFAULT '[]',
+  modele text NOT NULL DEFAULT '',
+  jetons_entree integer NOT NULL DEFAULT 0,
+  jetons_sortie integer NOT NULL DEFAULT 0,
+  duree_ms integer NOT NULL DEFAULT 0,
+  erreur text NOT NULL DEFAULT ''
+);
+CREATE INDEX tricobot_conversation_le ON tricobot_conversation (le);
+${grantApi('SELECT, INSERT', 'tricobot_conversation')}
+${grantApi('USAGE, SELECT', 'SEQUENCE tricobot_conversation_id_seq')}
+`,
+  },
 ]
 
 export interface MigrationStatus {

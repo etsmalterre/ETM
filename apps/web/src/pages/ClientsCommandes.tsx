@@ -96,6 +96,7 @@ import { BoutonsCommande, ZoneLigne, zoneActionClass } from '@/components/comman
 import { GESTES_TROP_TARD, LancementLabel, PlanifierBouton, UrgencePrevueBouton, UrgencePrevueLabel, type EtapeLancement, type UrgenceApresTricotage, type UrgencePrevue } from '@/components/commandes/LancementLigne'
 import { LotsFilPicker, LotsFilLecture, couvertureFils, avecLignesJointes, type ChoixLots, type FilALancer } from '@/components/fils/LotsFilPicker'
 import { RappelButton } from '@/components/rappels/RappelButton'
+import { useSujetTricobot } from '@/components/tricobot/sujet-ouvert'
 
 // ── Types ──────────────────────────────────────────────
 
@@ -816,6 +817,17 @@ export function ClientsCommandes() {
     queryFn: () => apiFetch(`/commandes-client/${selectedId}`),
     enabled: selectedId !== null,
   })
+  // Tricobot: « cette commande » = the one selected here.
+  useSujetTricobot(
+    selectedId !== null
+      ? {
+          quoi: 'commande client',
+          id: selectedId,
+          libelle: detail?.IDcommande_client === selectedId ? `N° ${detail.numero ?? selectedId} · ${detail.client_nom}` : undefined,
+          lecture: `/commandes-client/${selectedId}`,
+        }
+      : null,
+  )
 
   useEffect(() => { setAffectationLineId(null) }, [selectedId])
 

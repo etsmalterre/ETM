@@ -25,10 +25,11 @@ import { apiFetch } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { screenAccessMenus } from '@/config/navigation'
+import { useSujetOuvert, type SujetTricobot } from './sujet-ouvert'
 
 type Message = { role: 'personne' | 'tricobot'; texte: string }
 type Etat = { autorise: boolean; branche: boolean }
-type Ecran = { chemin: string; titre: string }
+type Ecran = { chemin: string; titre: string; sujet?: SujetTricobot }
 
 const ACCUEIL: Message = {
   role: 'tricobot',
@@ -63,9 +64,10 @@ export function TricobotBulle() {
     staleTime: 5 * 60_000,
   })
 
+  const sujet = useSujetOuvert()
   const ecran: Ecran = useMemo(
-    () => ({ chemin: location.pathname, titre: nomEcran(location.pathname) }),
-    [location.pathname],
+    () => ({ chemin: location.pathname, titre: nomEcran(location.pathname), sujet: sujet ?? undefined }),
+    [location.pathname, sujet],
   )
 
   // Follow the newest message.
@@ -202,7 +204,10 @@ export function TricobotBulle() {
           <div className="flex-shrink-0 space-y-2 rounded-b-lg border-t border-border/60 bg-zinc-200 px-3 py-2.5">
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground" title="Tricobot sait quel écran est ouvert">
               <MonitorSmartphone className="h-3.5 w-3.5 flex-shrink-0" />
-              <span className="truncate">Écran ouvert : {ecran.titre}</span>
+              <span className="truncate">
+                Écran ouvert : {ecran.titre}
+                {sujet && ` · ${sujet.libelle ?? `${sujet.quoi} ${sujet.id}`}`}
+              </span>
             </div>
             {erreur && <p className="text-xs text-destructive">{erreur}</p>}
             <div className="flex items-end gap-2">
