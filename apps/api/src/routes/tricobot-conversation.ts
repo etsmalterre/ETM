@@ -110,7 +110,7 @@ tricobotConversationRouter.post('/message', async (req: Request, res: Response) 
     const journal = (r: { reponse: string; lectures?: string[]; modele?: string; entree?: number; sortie?: number; erreur?: string }) =>
       mpsPg()`
         INSERT INTO tricobot_conversation (idutilisateur, ecran, question, reponse, lectures, modele, jetons_entree, jetons_sortie, duree_ms, erreur)
-        VALUES (${userId}, ${ecran?.titre ?? ''}, ${question}, ${r.reponse}, ${JSON.stringify(r.lectures ?? [])}::jsonb,
+        VALUES (${userId}, ${ecran?.titre ?? ''}, ${question}, ${r.reponse}, ${mpsPg().json(r.lectures ?? [])},
                 ${r.modele ?? ''}, ${r.entree ?? 0}, ${r.sortie ?? 0}, ${Date.now() - t0}, ${r.erreur ?? ''})`.catch((e) =>
         console.error('Tricobot conversation: journal not written', e),
       )
