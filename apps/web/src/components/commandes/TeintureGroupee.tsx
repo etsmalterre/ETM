@@ -61,21 +61,21 @@ function Carte({ commandeId, ligne }: { commandeId: number; ligne: LigneAGrouper
   }
   const ecarter = useMutation({ mutationFn: () => apiFetch(`${base}/ecarter`, { method: 'POST' }), onSuccess: rafraichir })
 
-  // The app's own signal: a white card with the left-list liseré (mps_designer §41), never a filled band
-  // (Vincent 2026-12-22: « trop différent de ce qu'on voit d'habitude »).
+  // Between two tries Vincent turned down (2026-12-22): a filled orange band (« trop différent de ce qu'on
+  // voit d'habitude ») and a white card with the liseré alone (« plus assez flashy »).
   return (
-    <div className={cn('p-3 rounded-lg border bg-card space-y-2', p ? 'shadow-[inset_4px_0_0_0_rgb(245_158_11)] pl-4' : 'shadow-sm')}>
+    <div className={cn('p-3 rounded-lg border space-y-2', p ? 'border-amber-500/60 bg-amber-100/70 shadow-[inset_4px_0_0_0_rgb(245_158_11)] pl-4' : 'bg-card shadow-sm')}>
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
-          <p className={cn('text-xs font-semibold flex items-center gap-1.5', p ? 'text-amber-700' : 'text-muted-foreground')}>
-            <Droplets className="h-3.5 w-3.5 flex-shrink-0" />Teinture à grouper
+          <p className={cn('font-semibold flex items-center gap-1.5', p ? 'text-sm text-amber-800' : 'text-xs text-muted-foreground')}>
+            <Droplets className={cn('flex-shrink-0', p ? 'h-4 w-4' : 'h-3.5 w-3.5')} />Teinture à grouper
           </p>
           <p className="mt-1 text-sm truncate" title={p ? `${ligne.article}, ${fmtNum(p.kg, 0)} kg à teindre` : ligne.article}>{ligne.article}</p>
         </div>
         {p && canEdit && (
           <button type="button" onClick={() => ecarter.mutate()} disabled={ecarter.isPending}
             aria-label="Pas cette fois" title="Pas cette fois : ne plus proposer de grouper cette ligne"
-            className="rounded p-0.5 text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-50 flex-shrink-0">
+            className="rounded p-0.5 text-amber-800/70 hover:text-amber-900 hover:bg-amber-500/20 disabled:opacity-50 flex-shrink-0">
             {ecarter.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <X className="h-3.5 w-3.5" />}
           </button>
         )}
@@ -100,10 +100,10 @@ function Carte({ commandeId, ligne }: { commandeId: number; ligne: LigneAGrouper
           <div className="min-w-0 flex-1"
             title={`${c.achats > 1 ? `${c.achats} achats, le dernier` : '1 achat,'} le ${formatHfsqlDate(c.dernier)}, ${fmtNum(c.quantite, 0)} ${c.unite === 3 ? 'Ml' : 'kg'}${c.baisse_ligne > 0 ? `. Teinture −${c.baisse_ligne} % aussi pour cette commande` : ''}`}>
             <p className="text-sm font-semibold truncate">{c.nom}</p>
-            <p className="text-xs font-medium text-amber-700">Teinture −{c.baisse} %</p>
+            <span className="mt-0.5 inline-flex rounded-full bg-amber-500 px-2 py-0.5 text-xs font-semibold text-white">Teinture −{c.baisse} %</span>
           </div>
           {canEdit && (
-            <Button size="sm" variant="outline" className="flex-shrink-0"
+            <Button size="sm" className="flex-shrink-0"
               onClick={() => setCible({ idclient: c.idclient, nom: c.nom, reponse: hfsqlDateToInput(p.reponse_proposee) })}>
               <Mail className="h-4 w-4 mr-1.5" />Proposer
             </Button>
