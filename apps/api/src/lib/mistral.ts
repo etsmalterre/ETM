@@ -90,12 +90,16 @@ export interface OcrResult {
   usd: number
 }
 
-/** OCR a PDF. Tables come back as markdown and are inlined where the page
- *  markdown references them. */
-export async function ocrPdf(pdf: Buffer): Promise<OcrResult> {
+/** OCR a PDF. */
+export const ocrPdf = (pdf: Buffer): Promise<OcrResult> => ocrDocument(pdf, 'application/pdf')
+
+/** OCR a PDF or a picture. Tables come back as markdown and are inlined where
+ *  the page markdown references them. */
+export async function ocrDocument(contenu: Buffer, type: string): Promise<OcrResult> {
+  const donnees = `data:${type};base64,${contenu.toString('base64')}`
   const j = await post<OcrResponse>('ocr', {
     model: OCR_MODEL,
-    document: { type: 'document_url', document_url: `data:application/pdf;base64,${pdf.toString('base64')}` },
+    document: type === 'application/pdf' ? { type: 'document_url', document_url: donnees } : { type: 'image_url', image_url: donnees },
     table_format: 'markdown',
   })
   const text = j.pages

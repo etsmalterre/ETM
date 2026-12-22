@@ -23,8 +23,10 @@ describe('automates per app', () => {
     expect(automateDef('rapport-pointage')?.slug).toBe('rapport-pointage')
   })
 
-  it('every agent is ETM’s but Planning atelier, which is TRM’s', () => {
-    expect(agentsDe('trm').map((a) => a.slug)).toEqual(['planning-atelier'])
-    expect(agentsDe('etm').length).toBeGreaterThan(0)
+  it('TRM lists Planning atelier, and « Lecture facture » which it shares with ETM', () => {
+    expect(agentsDe('trm')).toHaveLength(2)
+    expect(agentsDe('trm').map((a) => a.slug)).toEqual(expect.arrayContaining(['lecture-factures', 'planning-atelier']))
+    expect(agentsDe('etm').map((a) => a.slug)).toContain('lecture-factures')
+    expect(agentsDe('etm').map((a) => a.slug)).not.toContain('planning-atelier')
   })
 })

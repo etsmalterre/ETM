@@ -3,12 +3,20 @@ import { CONSOLE_PERMISSION_KEYS, CONSOLE_SCREEN_MENUS, cleMasque, cleMenu, cleO
 
 describe('Console Administration rights', () => {
   it('has the console sidebar menus, each with the entities it exists for', () => {
-    expect(CONSOLE_SCREEN_MENUS.map((m) => m.id)).toEqual(['agents', 'automates', 'taches', 'charge', 'rh', 'outils', 'inventaire'])
+    expect(CONSOLE_SCREEN_MENUS.map((m) => m.id)).toEqual(['agents', 'automates', 'taches', 'charge', 'rh', 'compta', 'outils', 'inventaire'])
     expect(CONSOLE_SCREEN_MENUS.find((m) => m.id === 'inventaire')!.screens.map((s) => s.label)).toEqual(['ETS Malterre'])
     expect(CONSOLE_SCREEN_MENUS.find((m) => m.id === 'rh')!.screens).toHaveLength(4)
     expect(cleMenu('rh')).toBe('screen_console_rh')
     expect(cleMasque('rh', 'trm_entretiens')).toBe('hide_console_rh_trm_entretiens')
-    expect(tousLesMenus()).toHaveLength(7)
+    expect(tousLesMenus()).toHaveLength(8)
+  })
+
+  it('opens Comptabilité › Factures reçues per company, for whoever was given it', () => {
+    const granted = new Set(['screen_console_compta', 'hide_console_compta_trm_factures'])
+    expect(ouvre(granted, 'etm', 'compta_factures')).toBe(true)
+    expect(ouvre(granted, 'trm', 'compta_factures')).toBe(false)
+    expect(ouvre(granted, 'expe', 'compta_factures')).toBe(false)
+    expect(ouvre(new Set(['screen_console_outils']), 'etm', 'compta_factures')).toBe(false)
   })
 
   it('stores its own keys only', () => {

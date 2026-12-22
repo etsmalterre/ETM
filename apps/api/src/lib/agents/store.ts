@@ -541,15 +541,15 @@ export async function messagesTraites(slug: string): Promise<Set<string>> {
 
 // ── Attachments ──────────────────────────────────────────
 
-export async function enregistrerFichier(runId: string, n: number, contenu: Buffer): Promise<string> {
-  const nom = `${runId}-${n}.pdf`
+export async function enregistrerFichier(runId: string, n: number, contenu: Buffer, extension = 'pdf'): Promise<string> {
+  const nom = `${runId}-${n}.${extension}`
   await fs.mkdir(FICHIERS_DIR, { recursive: true })
   await fs.writeFile(path.join(FICHIERS_DIR, nom), contenu)
   return nom
 }
 
 export async function lireFichier(nom: string): Promise<Buffer | null> {
-  if (!/^[a-z0-9-]+\.pdf$/.test(nom)) return null
+  if (!/^[a-z0-9-]+\.(pdf|jpg|png|webp)$/.test(nom)) return null
   try {
     return await fs.readFile(path.join(FICHIERS_DIR, nom))
   } catch {

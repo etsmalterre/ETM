@@ -35,7 +35,7 @@ import { createPermissionStore } from './permission-store.js'
 export type EntiteConsole = 'etm' | 'trm' | 'expe'
 /** What a console route serves: a section of an entity, RH split in two. */
 export type SectionConsole =
-  | 'agents' | 'automates' | 'taches' | 'charge' | 'rh_employes' | 'rh_entretiens' | 'outils' | 'inventaire'
+  | 'agents' | 'automates' | 'taches' | 'charge' | 'rh_employes' | 'rh_entretiens' | 'compta_factures' | 'outils' | 'inventaire'
 /** A tab of an employee's fiche (RH › Employés), Identité aside. */
 export type OngletEmploye = 'suivi' | 'arrets' | 'entretiens' | 'contrat' | 'documents'
 
@@ -70,6 +70,8 @@ const MENUS: readonly MenuConsole[] = [
       { cle: `${e}_entretiens`, label: `${NOMS[e]} › Entretiens` },
     ]),
   },
+  // Comptabilité (2026-12-22): screens per company, as RH; one so far.
+  { id: 'compta', label: 'Comptabilité', ecrans: (['etm', 'trm'] as const).map((e) => ({ cle: `${e}_factures`, label: `${NOMS[e]} › Factures reçues` })) },
   { id: 'outils', label: 'Outils', ecrans: parEntite('etm', 'trm') },
   { id: 'inventaire', label: 'Inventaire', ecrans: parEntite('etm') },
 ]
@@ -78,6 +80,7 @@ const MENUS: readonly MenuConsole[] = [
 function cible(e: EntiteConsole, s: SectionConsole): { menu: string; ecran: string } {
   if (s === 'rh_employes') return { menu: 'rh', ecran: `${e}_employes` }
   if (s === 'rh_entretiens') return { menu: 'rh', ecran: `${e}_entretiens` }
+  if (s === 'compta_factures') return { menu: 'compta', ecran: `${e}_factures` }
   return { menu: s, ecran: e }
 }
 

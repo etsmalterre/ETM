@@ -238,6 +238,7 @@ Hook: `apps/web/src/hooks/useResponsiveLayout.ts`
   sidebarTitle?: string     // Drawer header label
   hasSelection: boolean     // Whether an item is selected
   onBack: () => void        // Back button handler (stacked mode)
+  listCollapsed?: boolean   // Folds the list away (console › Factures reçues, document open)
 }
 ```
 

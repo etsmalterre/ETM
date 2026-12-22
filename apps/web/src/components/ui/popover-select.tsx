@@ -328,6 +328,8 @@ export function SearchableCombobox<T>({
     }
     const onScroll = (e: Event) => {
       if (popoverRef.current?.contains(e.target as Node)) return
+      // Typing past the width of a narrow field scrolls the field itself: not the page.
+      if (e.target === inputRef.current) return
       setOpen(false)
     }
     document.addEventListener('mousedown', onDown)

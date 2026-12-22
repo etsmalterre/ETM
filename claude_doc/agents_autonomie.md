@@ -693,6 +693,38 @@ le mail. Le widget « Suivi des achats » du tableau de bord montre les achats e
   dans Gmail) ; le dialogue montre à gauche ce qu'il a lu et ce qu'il en a fait, à
   droite le mail.
 
+## 11. Lecture facture, un agent pour deux sociétés
+
+Décidé avec Vincent le 2026-12-22. Slug `lecture-factures`, `lib/agents/lecture-factures/`
+(`lecture.ts` pur et testé, `agent.ts`). Il lit la facture, l'avoir ou le reçu (PDF ou
+photo) déposé dans console › Comptabilité › Factures reçues, de n'importe quel fournisseur,
+et remplit la fiche.
+
+- **Un seul agent, listé dans deux menus** : `app: ['etm', 'trm']` au catalogue. Un état, une
+  suite de versions, les mêmes runs et retours ; chaque run dit sa société. Qui peut piloter
+  les agents d'une des deux sociétés le pilote.
+- **Sans compétence ni autonomie** : modes `off` / `actif`. Mis en service, il lit dès le
+  dépôt, en arrière-plan (`lancerLecture`, `lib/factures-recues.ts` ; trois à la fois).
+  L'état est sur la facture : `lecture_statut` (`en_cours`, `echec`, `a_verifier`, `validee`),
+  suivi par l'écran. À l'arrêt ou en échec, on saisit à la main.
+- **La note se donne en validant** (« Valider ») : rien changé = réussite, sinon échec avec
+  les changements relevés (`corrections`), et un pourquoi facultatif. La facture lue s'ouvre en
+  modification et, au premier changement, sa bulle demande une fois pour toute la facture
+  « Ah, je me suis trompé ! Explique-moi pourquoi » (Vincent, 2026-12-22) ; « Former Tricobot »
+  l'ajoute après coup. Un champ qu'il avait laissé vide et que le compte fournisseur a rempli
+  ne compte pas.
+  Un compte Sage ou une note changés ne comptent pas : il ne les lit pas.
+- **Le modèle recopie, le code décide** : les totaux viennent du tableau de TVA imprimé quand il
+  retombe sur le TTC ; le compte fournisseur et la charge d'une facture précédente du même
+  fournisseur, sinon du libellé Sage, et rien dans le doute (`compteDe`) ; une facture adressée
+  à une autre société est signalée (`societeAdressee`).
+- « Retraiter » et « Tester un PDF » relisent sans rien écrire sur la facture.
+- La fenêtre d'une exécution reprend le dernier design du BL (Vincent, 2026-12-22), avec la seule
+  Fiabilité. Tout nouvel agent aussi : console `CLAUDE.md`, « Every new agent takes the BL's screen ».
+- Mesuré le 2026-12-22 (Mistral Medium) : 14 factures sur 16 entièrement justes (MATEL,
+  Bontemps, Hetzner), 1 à 6 centimes de dollar par facture. Mistral Small perdait des lignes et
+  des échéances.
+
 ## 8. Ce qui reste à faire
 
 - (Retiré le 2026-11-27 avec Délais et Contrôles : plus de prompt par

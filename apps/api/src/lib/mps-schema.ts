@@ -3758,6 +3758,113 @@ INSERT INTO type_doc (idtype_doc, nom) VALUES (35, 'inventaire escrime');
 SELECT setval(pg_get_serial_sequence('type_doc', 'idtype_doc'), (SELECT max(idtype_doc) FROM type_doc));
 `,
   },
+  {
+    // Console › Comptabilité › Factures reçues (Vincent 2026-12-22): the
+    // invoices a company receives, typed by hand (an agent later), one day
+    // exported to Sage. lib/factures-recues.ts. A row may start empty, with
+    // its document alone. Amounts are always positive: `type` = 'avoir' says
+    // the sense. `lignes`: designation, quantite, prix_unitaire, montant_ht,
+    // tva (a code of TVA), compte (a Sage charge account of the company).
+    // Nothing is erased: `supprime_le`.
+    name: '0133_facture_recue',
+    sql: `
+CREATE TABLE facture_recue (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  societe smallint NOT NULL CHECK (societe IN (1, 2)),
+  type text NOT NULL DEFAULT 'facture' CHECK (type IN ('facture', 'avoir', 'acompte', 'recu')),
+  numero text NOT NULL DEFAULT '',
+  date_facture date,
+  date_echeance date,
+  date_livraison date,
+  numero_commande text NOT NULL DEFAULT '',
+  nature text NOT NULL DEFAULT '' CHECK (nature IN ('', 'biens', 'services', 'mixte')),
+  devise text NOT NULL DEFAULT 'EUR' CHECK (devise ~ '^[A-Z]{3}$'),
+  fournisseur_nom text NOT NULL DEFAULT '',
+  fournisseur_adresse text NOT NULL DEFAULT '',
+  fournisseur_siren text NOT NULL DEFAULT '',
+  fournisseur_tva text NOT NULL DEFAULT '',
+  compte_fournisseur text NOT NULL DEFAULT '',
+  lignes jsonb NOT NULL DEFAULT '[]',
+  total_ht numeric(12,2),
+  total_tva numeric(12,2),
+  total_ttc numeric(12,2),
+  deja_paye numeric(12,2),
+  mode_paiement text NOT NULL DEFAULT '' CHECK (mode_paiement IN ('', 'virement', 'prelevement', 'carte', 'cheque', 'lcr', 'especes', 'autre')),
+  conditions_paiement text NOT NULL DEFAULT '',
+  iban text NOT NULL DEFAULT '',
+  tva_debits boolean NOT NULL DEFAULT false,
+  notes text NOT NULL DEFAULT '',
+  cree_le timestamptz NOT NULL DEFAULT now(),
+  cree_par bigint NOT NULL,
+  cree_par_nom text NOT NULL DEFAULT '',
+  modifie_le timestamptz,
+  modifie_par bigint,
+  modifie_par_nom text,
+  supprime_le timestamptz,
+  supprime_par bigint
+);
+CREATE INDEX facture_recue_societe ON facture_recue (societe, date_facture DESC) WHERE supprime_le IS NULL;
+CREATE TABLE facture_recue_document (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  idfacture bigint NOT NULL REFERENCES facture_recue,
+  nom text NOT NULL,
+  type text NOT NULL,
+  taille integer NOT NULL,
+  sha256 text NOT NULL,
+  fichier bytea NOT NULL,
+  cree_le timestamptz NOT NULL DEFAULT now(),
+  cree_par bigint NOT NULL,
+  supprime_le timestamptz,
+  supprime_par bigint
+);
+CREATE INDEX facture_recue_document_facture ON facture_recue_document (idfacture) WHERE supprime_le IS NULL;
+CREATE INDEX facture_recue_document_sha ON facture_recue_document (sha256) WHERE supprime_le IS NULL;
+${grantApi('SELECT, INSERT, UPDATE', 'facture_recue, facture_recue_document')}
+${grantApi('USAGE, SELECT', 'SEQUENCE facture_recue_id_seq, facture_recue_document_id_seq')}
+`,
+  },
+  {
+    // Tricobot reads the invoice dropped (agent « Lecture factures »,
+    // lib/agents/lecture-factures/). '' = never read. `lecture`: {run, motif,
+    // remarques, corrections, commentaire, valide_par, valide_le}; `lecture_le`
+    // = when the reading started (one still « en_cours » after 5 min is lost).
+    name: '0135_facture_recue_lecture',
+    sql: `
+ALTER TABLE facture_recue
+  ADD COLUMN lecture_statut text NOT NULL DEFAULT '' CHECK (lecture_statut IN ('', 'en_cours', 'echec', 'a_verifier', 'validee')),
+  ADD COLUMN lecture_le timestamptz,
+  ADD COLUMN lecture jsonb NOT NULL DEFAULT '{}';
+`,
+  },
+  {
+    // The XImport files of the invoices received (lib/factures-recues-export.ts).
+    // Waiting = neither confirmé nor annulé: one at a time per company. An
+    // invoice is « Terminée » when its file is confirmed as loaded into Sage.
+    // The file itself is kept: what was loaded can be read again.
+    name: '0137_facture_recue_export',
+    sql: `
+CREATE TABLE facture_recue_export (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  societe smallint NOT NULL CHECK (societe IN (1, 2)),
+  contenu text NOT NULL,
+  nombre integer NOT NULL,
+  total numeric(14,2) NOT NULL,
+  cree_le timestamptz NOT NULL DEFAULT now(),
+  cree_par bigint NOT NULL,
+  cree_par_nom text NOT NULL DEFAULT '',
+  confirme_le timestamptz,
+  confirme_par bigint,
+  confirme_par_nom text,
+  annule_le timestamptz,
+  annule_par bigint
+);
+CREATE UNIQUE INDEX facture_recue_export_en_attente ON facture_recue_export (societe) WHERE confirme_le IS NULL AND annule_le IS NULL;
+ALTER TABLE facture_recue ADD COLUMN idexport bigint REFERENCES facture_recue_export;
+CREATE INDEX facture_recue_idexport ON facture_recue (idexport) WHERE idexport IS NOT NULL;
+${grantApi('SELECT, INSERT, UPDATE', 'facture_recue_export')}
+${grantApi('USAGE, SELECT', 'SEQUENCE facture_recue_export_id_seq')}
+`,
+  },
 ]
 
 export interface MigrationStatus {

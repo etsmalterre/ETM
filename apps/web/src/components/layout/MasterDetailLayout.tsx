@@ -12,6 +12,9 @@ interface MasterDetailLayoutProps {
   sidebarTitle?: string
   hasSelection: boolean
   onBack: () => void
+  /** Folds the list away, animated, to give its width to the record (console, Factures
+   *  reçues with its document open). Nothing in stacked mode, where the list is not beside. */
+  listCollapsed?: boolean
 }
 
 export function MasterDetailLayout({
@@ -22,8 +25,15 @@ export function MasterDetailLayout({
   sidebarTitle = 'Informations',
   hasSelection,
   onBack,
+  listCollapsed = false,
 }: MasterDetailLayoutProps) {
   const { mode, sidebarOpen, setSidebarOpen } = useResponsiveLayout()
+
+  const colonneListe = (
+    <div className={cn('flex-shrink-0 transition-all duration-300 ease-in-out', listCollapsed ? 'w-0 -mr-4 overflow-hidden opacity-0 invisible' : 'w-72')}>
+      <div className="w-72 h-full">{list}</div>
+    </div>
+  )
 
   const sidebarToggle = sidebar && mode !== 'full' && (
     <Button
@@ -92,7 +102,7 @@ export function MasterDetailLayout({
     return (
       <>
         <div className="flex-1 min-h-0 flex gap-4">
-          <div className="w-72 flex-shrink-0">{list}</div>
+          {colonneListe}
           <div className="flex-1 flex flex-col min-h-0 gap-4">
             <div className="flex items-center gap-2">
               <div className="flex-1 min-w-0">{detailHeader}</div>
@@ -109,7 +119,7 @@ export function MasterDetailLayout({
   // Full mode: list + detail + inline sidebar
   return (
     <div className="flex-1 min-h-0 flex gap-4 overflow-hidden">
-      <div className="w-72 flex-shrink-0">{list}</div>
+      {colonneListe}
       <div className="flex-1 min-w-0 flex flex-col min-h-0 gap-4">
         {detailHeader}
         <div className="flex-1 min-h-0 flex gap-4 overflow-hidden">

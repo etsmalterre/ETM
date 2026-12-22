@@ -60,6 +60,11 @@ import {
 } from './factures-transport/agent.js'
 import { pointsFactures } from './factures-transport/points.js'
 import {
+  LECTURE_FACTURES_NOM, LECTURE_FACTURES_SLUG, LECTURE_FACTURES_VERSION_INITIALE, relireSansEcrire, resultatLectureFacture,
+  sonder as sonderLectureFactures,
+} from './lecture-factures/agent.js'
+import { nouvelIdRun } from './store.js'
+import {
   PLANNING_ATELIER_SLUG,
   PLANNING_ATELIER_VERSION_INITIALE,
   PLANNING_ATELIER_PROMPT_LIVRE,
@@ -81,8 +86,8 @@ export type Declenchement =
 
 export interface AgentDef {
   slug: string
-  /** The app whose « Agents IA » menu shows it (lib/agents/app-scope.ts). Absent = ETM. */
-  app?: AppIa
+  /** The app whose « Agents IA » menu shows it (lib/agents/app-scope.ts), or several: one shared agent. Absent = ETM. */
+  app?: AppIa | readonly AppIa[]
   nom: string
   /** The agent whose group shows this one, as one more of its agents (Vincent 2026-11-11:
    *  « Factures » under « Flux Ennoblisseur », beside its skills), or a FOLDER
@@ -525,6 +530,55 @@ export const AGENTS: readonly AgentDef[] = [
       const r = resultatFactureTransport(run)
       // The Exécutions table's three columns: invoice, who added it, lines read.
       return { bordereau: r.lue?.numero || null, commande: run.lancePar?.nom ?? null, nbPieces: r.lue?.lignes.length ?? null }
+    },
+  },
+  {
+    slug: LECTURE_FACTURES_SLUG,
+    // One agent for the two companies (Vincent 2026-12-22): a correction made in one serves both.
+    app: ['etm', 'trm'],
+    nom: LECTURE_FACTURES_NOM,
+    titreRun: (run) => resultatLectureFacture(run).lue?.fournisseur_nom || 'Facture illisible',
+    description:
+      'Lit les factures, avoirs et reçus que reçoivent ETS Malterre et Tricotage Malterre, quel que soit le fournisseur, dès qu’on les dépose dans Comptabilité › Factures reçues, et remplit la fiche. C’est le même agent pour les deux sociétés : ce qu’on lui apprend dans l’une sert à l’autre.',
+    declenchement: { type: 'ecran', ecran: 'Comptabilité › Factures reçues' },
+    declencheur:
+      'Un PDF ou une photo déposé dans Comptabilité › Factures reçues est lu aussitôt. « Lire avec Tricobot » relit une facture déjà là. L’OCR sort le texte du document, puis le modèle en recopie les données.',
+    ecritures: [
+      'La fiche de la facture : type, numéro, dates, fournisseur, lignes, TVA, totaux et règlement. Elle reste « à vérifier » tant qu’une personne ne l’a pas validée.',
+      'Le compte fournisseur Sage et le compte de charge, repris de la dernière facture du même fournisseur, ou du nom du compte dans la balance Sage. C’est le code qui les cherche, pas le modèle.',
+    ],
+    abstention:
+      'Il recopie ce qui est imprimé, sans rien calculer ni deviner : ce qui manque reste vide. Dans le doute sur le compte Sage, il n’en met pas. Une facture qu’il n’a pas pu lire se saisit à la main. Il signale une facture adressée à l’autre société.',
+    evaluation: {
+      reussite: 'Lue juste : la facture a été validée sans rien changer à ce qu’il avait lu.',
+      echec: 'Lue faux : une personne a corrigé ou complété la fiche avant de la valider. Les changements sont relevés automatiquement.',
+      guide: {
+        question: 'Ai-je dû changer ce que Tricobot a lu avant de valider ? Non → réussite. Oui → échec, les changements sont relevés.',
+        exemples: {
+          reussite: 'Numéro, dates, trois lignes et totaux lus au centime, rien à corriger.',
+          echec: 'Il a pris le numéro de client pour le numéro de facture.',
+        },
+        remarques: [
+          'La note se donne en validant la facture dans Comptabilité › Factures reçues.',
+          'Changer un compte Sage ou une note n’est pas une erreur de lecture : cela ne compte pas.',
+          'Un champ laissé vide alors qu’il est imprimé sur le document est une erreur.',
+        ],
+      },
+    },
+    pointsEvaluables: false,
+    modes: {
+      off: 'Ne lit rien : les factures déposées se saisissent à la main.',
+      actif: 'Lit chaque facture déposée ; une personne la vérifie et la valide.',
+    },
+    versionInitiale: LECTURE_FACTURES_VERSION_INITIALE,
+    modeles: MODELES_MISTRAL,
+    sonder: sonderLectureFactures,
+    // « Retraiter » and the manual test read again and write nothing.
+    traiter: (pdfs, ctx) => relireSansEcrire(pdfs, ctx, nouvelIdRun()),
+    ligne: (run) => {
+      const r = resultatLectureFacture(run)
+      // `reference`: what the row is about, as a skill's run; `commande`: its company.
+      return { reference: [r.lue?.fournisseur_nom, r.lue?.numero].filter(Boolean).join(' · ') || null, bordereau: r.lue?.fournisseur_nom || null, commande: r.societe === 1 ? 'ETM' : r.societe === 2 ? 'TRM' : null, nbPieces: r.lue?.lignes.length ?? null }
     },
   },
   {

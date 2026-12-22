@@ -9,6 +9,9 @@
 //
 // An agent or automate without `app` is ETM's. Moving one to the other app is a
 // one-word change in its catalog entry: its slug, state and runs stay put.
+// Several apps (« Lecture factures », ETM and TRM, Vincent 2026-12-22) = ONE
+// agent listed in each menu, one state, one set of versions, runs and retours;
+// whoever may pilot agents in one of them pilots it.
 
 import type { Request, Response } from 'express'
 import { userHasPermission } from '../permissions.js'
@@ -59,6 +62,7 @@ export function avecScope(scope: AgentsIaScope) {
 }
 
 /** Whether a catalog entry belongs to an app (no `app` = ETM). */
-export function deLApp(def: { app?: AppIa }, app: AppIa): boolean {
-  return (def.app ?? 'etm') === app
+export function deLApp(def: { app?: AppIa | readonly AppIa[] }, app: AppIa): boolean {
+  const apps = def.app ?? 'etm'
+  return typeof apps === 'string' ? apps === app : apps.includes(app)
 }

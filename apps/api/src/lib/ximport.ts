@@ -1,5 +1,6 @@
 // XImport — fixed-width accounting export (Sage "XImport.txt") for the day's
 // definitive invoices. Ports the legacy WinDev FI_Facturation_ETM export.
+// The same record carries the purchases: ximport-achats.ts.
 //
 // One invoice = one "mouvement" of exactly THREE lines, all sharing the same
 // mouvement number, journal code (VT), écriture date and pièce number:
@@ -46,7 +47,7 @@ const RECORD_LEN = 142
 // XImport.txt. Every field is space-padded; unlisted columns stay blank.
 const COL = {
   mouvement: 0,   // width 5, right-aligned
-  journal: 5,     // width 2 — always "VT"
+  journal: 5,     // width 2 — "VT" for the sales
   dateEcriture: 7,
   dateEcheance: 15,
   piece: 23,
@@ -61,6 +62,8 @@ const COL = {
 
 const MONTANT_WIDTH = 10
 const LIBELLE_WIDTH = 34
+const LIBELLE_ECRITURE_WIDTH = 25
+const PIECE3_WIDTH = 12
 const COMPTE_WIDTH = 11
 const FOOTER = 'O2003'
 
@@ -90,48 +93,64 @@ function placeRight(buf: string[], endCol: number, value: string, width: number)
   place(buf, endCol - width + 1, s, width)
 }
 
+/** One line of a mouvement. */
+export interface MouvementLigne { compte: string; libelle: string; montant: number; sens: 'D' | 'C' }
+/** Lines that balance, sharing their number, journal, date and pièce. */
+export interface Mouvement {
+  journal: string
+  /** YYYYMMDD. */
+  date: string
+  /** YYYYMMDD or '', printed on the first line (the tiers) only. */
+  dateEcheance: string
+  piece: string
+  /** The écriture's own label, 25 characters (the sales export repeats the pièce there). */
+  libelle: string
+  lignes: MouvementLigne[]
+}
+
 /** One 142-char accounting line. */
-function record(
-  mouvement: number,
-  entry: XImportEntry,
-  compte: string,
-  libelle: string,
-  montant: number,
-  sens: 'D' | 'C',
-  withEcheance: boolean,
-): string {
+function record(mouvement: number, m: Mouvement, l: MouvementLigne, withEcheance: boolean): string {
   const buf = new Array<string>(RECORD_LEN).fill(' ')
-  const piece = String(entry.numero)
+  const piece = stripAccents(m.piece)
 
   placeRight(buf, COL.journal - 1, String(mouvement), 5)
-  place(buf, COL.journal, 'VT', 2)
-  place(buf, COL.dateEcriture, entry.date, 8)
-  if (withEcheance && entry.dateEcheance) place(buf, COL.dateEcheance, entry.dateEcheance, 8)
+  place(buf, COL.journal, m.journal, 2)
+  place(buf, COL.dateEcriture, m.date, 8)
+  if (withEcheance && m.dateEcheance) place(buf, COL.dateEcheance, m.dateEcheance, 8)
   place(buf, COL.piece, piece, COL.compte - COL.piece)
-  place(buf, COL.compte, stripAccents(compte), COMPTE_WIDTH)
-  place(buf, COL.piece2, piece, COL.montantEnd - MONTANT_WIDTH - COL.piece2 + 1)
-  placeRight(buf, COL.montantEnd, montant.toFixed(2), MONTANT_WIDTH)
-  place(buf, COL.sens, sens, 1)
-  place(buf, COL.piece3, piece, COL.libelle - COL.piece3)
-  place(buf, COL.libelle, stripAccents(libelle).trim(), LIBELLE_WIDTH)
+  place(buf, COL.compte, stripAccents(l.compte), COMPTE_WIDTH)
+  place(buf, COL.piece2, stripAccents(m.libelle).trim(), LIBELLE_ECRITURE_WIDTH)
+  placeRight(buf, COL.montantEnd, l.montant.toFixed(2), MONTANT_WIDTH)
+  place(buf, COL.sens, l.sens, 1)
+  place(buf, COL.piece3, piece, PIECE3_WIDTH)
+  place(buf, COL.libelle, stripAccents(l.libelle).trim(), LIBELLE_WIDTH)
   place(buf, COL.footer, FOOTER, FOOTER.length)
 
   return buf.join('')
 }
 
+/** The file of any mouvements, numbered 1..N in the order given. */
+export function buildMouvements(mouvements: readonly Mouvement[]): string {
+  return mouvements.flatMap((m, i) => m.lignes.map((l, k) => `${record(i + 1, m, l, k === 0)}\r\n`)).join('')
+}
+
 /** Full XImport.txt body. Entries are emitted in the order given (the legacy
  *  export sorts by facture numero) and numbered 1..N. */
 export function buildXImportFile(entries: XImportEntry[]): string {
-  const lines: string[] = []
-  entries.forEach((entry, index) => {
-    const mouvement = index + 1
+  return buildMouvements(entries.map((entry) => {
     // Facture: debit the client, credit the sales + TVA accounts. Avoir: reverse.
     const tiersSens: 'D' | 'C' = entry.isAvoir ? 'C' : 'D'
     const contreSens: 'D' | 'C' = entry.isAvoir ? 'D' : 'C'
-    // The échéance date only ever appears on the tiers line, and never on an avoir.
-    lines.push(record(mouvement, entry, entry.compteTiers, entry.libelleTiers, entry.ttc, tiersSens, !entry.isAvoir))
-    lines.push(record(mouvement, entry, entry.compteVente, entry.libelleVente, entry.ht, contreSens, false))
-    lines.push(record(mouvement, entry, entry.compteTva, entry.libelleTva, entry.tva, contreSens, false))
-  })
-  return lines.map((l) => `${l}\r\n`).join('')
+    const piece = String(entry.numero)
+    return {
+      journal: 'VT', date: entry.date, piece, libelle: piece,
+      // The échéance date only ever appears on the tiers line, and never on an avoir.
+      dateEcheance: entry.isAvoir ? '' : entry.dateEcheance,
+      lignes: [
+        { compte: entry.compteTiers, libelle: entry.libelleTiers, montant: entry.ttc, sens: tiersSens },
+        { compte: entry.compteVente, libelle: entry.libelleVente, montant: entry.ht, sens: contreSens },
+        { compte: entry.compteTva, libelle: entry.libelleTva, montant: entry.tva, sens: contreSens },
+      ],
+    }
+  }))
 }

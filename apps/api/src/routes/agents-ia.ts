@@ -67,6 +67,7 @@ import { competenceDuRun as competenceDuRunFlux, runsDesCompetences } from '../l
 import { mailsDuFlux } from '../lib/agents/flux-ennoblisseur/mails.js'
 import { indexerTriage, sourceDuFil } from '../lib/charge-ops/lecture.js'
 import { NOTE_MAX } from '../lib/agents/notes-courtes.js'
+import { typeDocument } from '../lib/factures-recues-regles.js'
 
 const routes: RouterType = Router()
 
@@ -671,7 +672,8 @@ routes.get('/:slug/runs/:id/fichiers/:n', async (req, res) => {
   const f = r?.fichiers[parseInt(req.params.n, 10)]
   const buf = f ? await lireFichier(f.fichier) : null
   if (!buf) { res.status(404).json({ error: 'fichier introuvable' }); return }
-  res.setHeader('Content-Type', 'application/pdf')
+  // Pictures too (« Lecture factures »): the type of its bytes, never of its name.
+  res.setHeader('Content-Type', typeDocument(buf) ?? 'application/pdf')
   res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(f!.nom)}"`)
   // Shown in the run dialog's iframe (web and API on different origins).
   res.removeHeader('X-Frame-Options')
