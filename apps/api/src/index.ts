@@ -53,6 +53,7 @@ import { planningAtelierRouter } from './routes/planning-atelier.js'
 import { ofTrmRouter } from './routes/of-trm.js'
 import { planningProdTrmRouter } from './routes/planning-prod-trm.js'
 import { recorderRouter } from './routes/recorder.js'
+import { sageRouter } from './routes/sage.js'
 import { mfprodRouter } from './routes/mfprod.js'
 import { visitageTrmRouter } from './routes/visitage-trm.js'
 import { atelierRouter } from './routes/atelier.js'
@@ -262,6 +263,7 @@ app.use('/api/planning-prod-trm', planningProdTrmRouter)
 // evenement_machine, replacing the WinDev Data_Recorder_V2 daemon on 10.10.11.2.
 // Guarded by a shared secret (RECORDER_TOKEN), not a user session.
 app.use('/api/recorder', recorderRouter)
+app.use('/api/sage', sageRouter)
 // MFProd's API (fencing, its own database): the yarns of a piste. Guarded by MFPROD_TOKEN.
 app.use('/api/mfprod', mfprodRouter)
 app.use('/api/visitage-trm', visitageTrmRouter)

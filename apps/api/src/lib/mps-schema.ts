@@ -3865,6 +3865,47 @@ ${grantApi('SELECT, INSERT, UPDATE', 'facture_recue_export')}
 ${grantApi('USAGE, SELECT', 'SEQUENCE facture_recue_export_id_seq')}
 `,
   },
+  {
+    // The accounting entries read from Sage 50 by apps/sage-lecteur (2026-12-24).
+    // A reading replaces every entry of its dossier: num_unic is no lasting reference.
+    name: '0138_sage_ecritures',
+    sql: `
+CREATE TABLE sage_dossier (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  nom text NOT NULL UNIQUE,
+  societe smallint UNIQUE CHECK (societe IN (1, 2)),
+  lu_le timestamptz
+);
+CREATE TABLE sage_ecriture (
+  iddossier bigint NOT NULL REFERENCES sage_dossier,
+  num_unic bigint NOT NULL,
+  num_mouvement bigint NOT NULL,
+  num_ligne int NOT NULL,
+  date_ecriture date NOT NULL,
+  journal text NOT NULL DEFAULT '',
+  compte text NOT NULL,
+  libelle text NOT NULL DEFAULT '',
+  piece text NOT NULL DEFAULT '',
+  debit numeric(14,2) NOT NULL DEFAULT 0,
+  credit numeric(14,2) NOT NULL DEFAULT 0,
+  echeance date,
+  lettrage text NOT NULL DEFAULT '',
+  date_lettrage date,
+  analytique text NOT NULL DEFAULT '',
+  statut text NOT NULL DEFAULT '',
+  PRIMARY KEY (iddossier, num_unic)
+);
+CREATE INDEX sage_ecriture_compte ON sage_ecriture (iddossier, compte, date_ecriture);
+${grantApi('SELECT, INSERT, UPDATE', 'sage_dossier')}
+${grantApi('SELECT, INSERT, DELETE', 'sage_ecriture')}
+${grantApi('USAGE, SELECT', 'SEQUENCE sage_dossier_id_seq')}
+`,
+  },
+  {
+    // What the last reading looked like, so an unchanged folder is not sent again.
+    name: '0139_sage_dossier_empreinte',
+    sql: `ALTER TABLE sage_dossier ADD COLUMN empreinte text;`,
+  },
 ]
 
 export interface MigrationStatus {

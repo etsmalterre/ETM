@@ -1,0 +1,17 @@
+﻿LECTEUR SAGE - installation chez Isa
+
+1. Ouvre Sage, puis ouvre une fois « Ets Malterre » et une fois
+   « Tricotage Malterre ». Laisse Sage ouvert.
+2. Double-clique sur INSTALLER.
+3. Il doit afficher « TOUT EST BON ». Sinon, règle ce qu'il indique
+   et relance INSTALLER.
+4. Attends 3 minutes, puis clic droit sur l'icône près de l'horloge
+   > « Voir le journal ». Il doit y avoir une ligne « Ets Malterre »
+   et une ligne « Tricotage Malterre », sans échec.
+
+C'est fini. Tout est automatique ensuite, dès que Sage est ouvert.
+Le programme lit Sage, il n'y écrit jamais.
+
+Pour l'enlever : RETIRER.
+Ce dossier contient une clé d'accès à ETM : efface-le de la clé USB
+après l'installation.
