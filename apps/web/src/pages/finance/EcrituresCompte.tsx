@@ -84,8 +84,6 @@ export function dateLecture(iso: string): string {
   return `${d.toLocaleDateString('fr-FR')} à ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`
 }
 
-const estBrouillard = (e: Ecriture) => plie(e.statut).startsWith('brouillard')
-
 // ── Sort ───────────────────────────────────────────────
 
 type SortKey = 'date' | 'journal' | 'piece' | 'libelle' | 'debit' | 'credit'
@@ -203,19 +201,24 @@ export function EcrituresCompte({ basePath, compteId, numero, annee, montantBala
   }, [visibles])
   const bandes = sort.key === 'date'
 
-  // The entries against the balance of the list. The balance was struck at a
-  // date; an entry keyed since then explains a gap, anything else does not.
+  // The entries against the balance of the list. The balance is the export
+  // Isabelle uploads on Mondays; the entries are Sage as of its last reading,
+  // so a later reading holds more: entries dated after the arrêté, and entries
+  // keyed since with an earlier date (an invoice of November entered in
+  // December) — the second kind cannot be told from here, `sage_ecriture` has
+  // no entry date. On the real ETS Malterre books (2026-12-24): 53 of the 76
+  // comptes with entries equal the balance to the centime, and the Sage
+  // reader's own check found the others fit once the lines keyed since the
+  // balance are set aside. So the page states the gap and which of the two is
+  // older, never a cause it cannot see.
   const rapprochement = useMemo(() => {
     const arrete = isoDeHfsql(dateArrete)
-    if (!data || montantBalance === null || !arrete) return null
+    if (!data?.source || montantBalance === null || !arrete) return null
     let total = 0
-    let aLArrete = 0
     let apres = 0
     for (const e of toutes) {
-      const s = cents(e.debit) - cents(e.credit)
-      total += s
-      if (e.date <= arrete) aLArrete += s
-      else apres += 1
+      total += cents(e.debit) - cents(e.credit)
+      if (e.date > arrete) apres += 1
     }
     const balance = cents(montantBalance)
     return {
@@ -223,10 +226,10 @@ export function EcrituresCompte({ basePath, compteId, numero, annee, montantBala
       balance: montantBalance,
       egal: total === balance,
       ecart: (total - balance) / 100,
+      /** Entries dated after the balance was struck. */
       apres,
-      /** The whole gap is made of entries keyed after the balance. */
-      expliqueParLaDate: total !== balance && aLArrete === balance,
-      ecartALArrete: (aLArrete - balance) / 100,
+      /** Sage was read after the balance was struck: the usual case, and the reason for a gap. */
+      balancePlusAncienne: data.source.lu_le.slice(0, 10) > arrete,
     }
   }, [data, toutes, montantBalance, dateArrete])
 
@@ -298,16 +301,19 @@ export function EcrituresCompte({ basePath, compteId, numero, annee, montantBala
               <span className="text-muted-foreground">
                 Leur total, {eur(data?.totaux.solde ?? 0)}, est celui de la balance du {rapprochement.arrete}.
               </span>
-            ) : rapprochement.expliqueParLaDate ? (
-              <>
-                Total {eur(data?.totaux.solde ?? 0)}, soit {eur(Math.abs(rapprochement.ecart))} de{' '}
-                {rapprochement.ecart > 0 ? 'plus' : 'moins'} que la balance du {rapprochement.arrete} ({eur(rapprochement.balance)}) :{' '}
-                {rapprochement.apres} écriture{rapprochement.apres > 1 ? 's' : ''} passée{rapprochement.apres > 1 ? 's' : ''} depuis.
-              </>
             ) : (
               <>
-                Total {eur(data?.totaux.solde ?? 0)} ; la balance du {rapprochement.arrete} dit {eur(rapprochement.balance)}. Écart au{' '}
-                {rapprochement.arrete} : {eur(rapprochement.ecartALArrete)}.
+                Leur total, {eur(data?.totaux.solde ?? 0)}, {rapprochement.ecart > 0 ? 'dépasse' : 'est inférieur'} de{' '}
+                {eur(Math.abs(rapprochement.ecart))} {rapprochement.ecart > 0 ? '' : 'à '}la balance du {rapprochement.arrete} (
+                {eur(rapprochement.balance)})
+                {rapprochement.balancePlusAncienne ? ', plus ancienne que cette lecture de Sage' : ''}.
+                {rapprochement.apres > 0 && (
+                  <>
+                    {' '}
+                    {rapprochement.apres} écriture{rapprochement.apres > 1 ? 's sont datées' : ' est datée'} d’après le{' '}
+                    {rapprochement.arrete}.
+                  </>
+                )}
               </>
             )}
           </p>
@@ -419,7 +425,6 @@ export function EcrituresCompte({ basePath, compteId, numero, annee, montantBala
                             <span className="truncate" title={e.libelle || undefined}>
                               {e.libelle}
                             </span>
-                            {estBrouillard(e) && <Brouillard />}
                           </span>
                         </td>
                         <td className="px-2.5 py-1.5 text-right tabular-nums font-medium">{cell(e.debit)}</td>
@@ -470,7 +475,6 @@ export function EcrituresCompte({ basePath, compteId, numero, annee, montantBala
                     </div>
                     <div className="mt-0.5 flex items-center gap-1.5 min-w-0">
                       <span className="text-sm truncate">{e.libelle || '(sans libellé)'}</span>
-                      {estBrouillard(e) && <Brouillard />}
                     </div>
                     {ouverteIci && (
                       <div className="mt-2">
@@ -531,18 +535,6 @@ function BandeMois({ mois, n, solde }: { mois: string; n: number; solde: number 
       </td>
       <td />
     </tr>
-  )
-}
-
-/** Neutral on purpose: an entry still in Sage's « brouillard » asks nothing of us here. */
-function Brouillard() {
-  return (
-    <span
-      className="flex-shrink-0 cursor-pointer rounded-full border border-zinc-300 bg-zinc-100 px-1.5 py-0 text-[10px] font-medium text-zinc-600"
-      title="Écriture encore en brouillard dans Sage : elle peut être corrigée ou supprimée."
-    >
-      Brouillard
-    </span>
   )
 }
 
