@@ -9,8 +9,15 @@
    > « Voir le journal ». Il doit y avoir une ligne « Ets Malterre »
    et une ligne « Tricotage Malterre », sans échec.
 
-C'est fini. Tout est automatique ensuite, dès que Sage est ouvert.
-Le programme lit Sage, il n'y écrit jamais.
+5. Une bulle annonce la récupération des documents : ne touche à rien
+   pendant une minute. Une fenêtre s'ouvre dans Sage et se referme.
+
+C'est fini. Ensuite, tout est automatique :
+- les écritures, dès qu'un dossier est ouvert dans Sage ;
+- les documents (PDF), une fois par jour pour chaque dossier ouvert.
+  Pour les avoir tout de suite : clic droit sur l'icône
+  > « Récupérer les documents ».
+Le programme n'écrit et ne supprime jamais rien dans Sage.
 
 Pour l'enlever : RETIRER.
 Ce dossier contient une clé d'accès à ETM : efface-le de la clé USB

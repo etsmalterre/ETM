@@ -1,10 +1,11 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { AlertCircle, ArrowDown, ArrowUp, BookOpen, ChevronRight, FileSpreadsheet, Loader2, Search } from 'lucide-react'
+import { AlertCircle, ArrowDown, ArrowUp, BookOpen, ChevronRight, FileSpreadsheet, Loader2, Paperclip, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Dialog } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { fmtNum } from '@/lib/format'
-import { apiFetch } from '@/lib/api'
+import { API_URL, apiFetch } from '@/lib/api'
 // Relative, not `@/`: TRM compiles this file through its `@etm` alias, where
 // `@/` is TRM's own src — and TRM has no such hook.
 import { MD_UP, useMediaQuery } from '../../hooks/useMediaQuery'
@@ -40,6 +41,11 @@ interface LigneMouvement {
   lettrage: string
 }
 
+interface DocumentSage {
+  empreinte: string
+  nom: string
+}
+
 interface Ecriture {
   cle: string
   /** YYYY-MM-DD */
@@ -55,6 +61,7 @@ interface Ecriture {
   analytique: string
   statut: string
   contreparties: LigneMouvement[]
+  documents: DocumentSage[]
 }
 
 interface EcrituresPayload {
@@ -125,6 +132,7 @@ export function EcrituresCompte({ basePath, compteId, numero, annee, montantBala
   const [sort, setSort] = useState<SortState>({ key: 'date', dir: 'desc' })
   const [ouverte, setOuverte] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
+  const [document, setDocument] = useState<DocumentSage | null>(null)
 
   const { data, isLoading, isError, error } = useQuery<EcrituresPayload>({
     queryKey: ['rapport-finance-ecritures', basePath, compteId, annee],
@@ -152,6 +160,7 @@ export function EcrituresCompte({ basePath, compteId, numero, annee, montantBala
             jour(e.date), e.journal, e.piece, e.libelle, e.statut, e.lettrage, e.analytique,
             fmtNum(e.debit, 2), fmtNum(e.credit, 2), String(e.debit), String(e.credit),
             ...e.contreparties.flatMap((c) => [c.compte, c.nature, c.libelle]),
+            ...e.documents.map((d) => d.nom),
           ].join(' | '),
         )
         return terms.every((t) => foin.includes(t))
@@ -425,6 +434,7 @@ export function EcrituresCompte({ basePath, compteId, numero, annee, montantBala
                             <span className="truncate" title={e.libelle || undefined}>
                               {e.libelle}
                             </span>
+                            {e.documents.length > 0 && <BoutonDocuments documents={e.documents} ouvrir={setDocument} />}
                           </span>
                         </td>
                         <td className="px-2.5 py-1.5 text-right tabular-nums font-medium">{cell(e.debit)}</td>
@@ -436,7 +446,7 @@ export function EcrituresCompte({ basePath, compteId, numero, annee, montantBala
                       {ouverteIci && (
                         <tr className="border-b border-border/40 bg-zinc-50">
                           <td colSpan={COLUMNS.length + 1} className="px-3 py-3">
-                            <DetailEcriture ecriture={e} numero={numero} />
+                            <DetailEcriture ecriture={e} numero={numero} ouvrir={setDocument} />
                           </td>
                         </tr>
                       )}
@@ -475,10 +485,11 @@ export function EcrituresCompte({ basePath, compteId, numero, annee, montantBala
                     </div>
                     <div className="mt-0.5 flex items-center gap-1.5 min-w-0">
                       <span className="text-sm truncate">{e.libelle || '(sans libellé)'}</span>
+                      {e.documents.length > 0 && <BoutonDocuments documents={e.documents} ouvrir={setDocument} />}
                     </div>
                     {ouverteIci && (
                       <div className="mt-2">
-                        <DetailEcriture ecriture={e} numero={numero} etroit />
+                        <DetailEcriture ecriture={e} numero={numero} ouvrir={setDocument} etroit />
                       </div>
                     )}
                   </div>
@@ -510,6 +521,19 @@ export function EcrituresCompte({ basePath, compteId, numero, annee, montantBala
           </div>
         )}
       </div>
+
+      {/* The document of Sage, full height (mps_designer § 18.B) */}
+      <Dialog open={!!document} onOpenChange={() => setDocument(null)}>
+        {!!document && (
+          <div className="relative z-50 w-[95vw] md:w-[60vw] max-w-3xl h-[95vh]" onClick={(ev) => ev.stopPropagation()}>
+            <iframe
+              src={`${API_URL}${basePath}/documents/${document.empreinte}#view=FitH`}
+              className="w-full h-full rounded-lg bg-white"
+              title={document.nom}
+            />
+          </div>
+        )}
+      </Dialog>
     </div>
   )
 }
@@ -547,9 +571,29 @@ function Info({ label, value }: { label: string; value: string }) {
   )
 }
 
+/** The clip of an entry: opens its first document, the others are in the entry opened. */
+function BoutonDocuments({ documents, ouvrir }: { documents: DocumentSage[]; ouvrir: (d: DocumentSage) => void }) {
+  return (
+    <button
+      type="button"
+      onClick={(ev) => {
+        ev.stopPropagation()
+        ouvrir(documents[0])
+      }}
+      title={documents.length > 1 ? `${documents.length} documents, voir ${documents[0].nom}` : `Voir ${documents[0].nom}`}
+      className="flex-shrink-0 inline-flex items-center gap-0.5 rounded p-0.5 text-accent hover:bg-accent/15"
+    >
+      <Paperclip className="h-3.5 w-3.5" />
+      {documents.length > 1 && <span className="text-[10px] font-medium tabular-nums">{documents.length}</span>}
+    </button>
+  )
+}
+
 /** One entry opened: what Sage knows of the line, then the whole mouvement it
  *  belongs to — the supplier, the TVA, the bank. */
-function DetailEcriture({ ecriture: e, numero, etroit }: { ecriture: Ecriture; numero: number; etroit?: boolean }) {
+function DetailEcriture({
+  ecriture: e, numero, ouvrir, etroit,
+}: { ecriture: Ecriture; numero: number; ouvrir: (d: DocumentSage) => void; etroit?: boolean }) {
   const infos: [string, string][] = []
   if (e.statut) infos.push(['Statut', e.statut])
   if (e.echeance) infos.push(['Échéance', jour(e.echeance)])
@@ -562,6 +606,16 @@ function DetailEcriture({ ecriture: e, numero, etroit }: { ecriture: Ecriture; n
         <div className="flex flex-wrap gap-x-5 gap-y-1">
           {infos.map(([label, value]) => (
             <Info key={label} label={label} value={value} />
+          ))}
+        </div>
+      )}
+      {e.documents.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {e.documents.map((d) => (
+            <Button key={d.empreinte} variant="outline" size="sm" className="h-7 px-2 max-w-full" onClick={() => ouvrir(d)}>
+              <Paperclip className="h-3.5 w-3.5 mr-1.5 flex-shrink-0" />
+              <span className="text-xs truncate">{d.nom}</span>
+            </Button>
           ))}
         </div>
       )}

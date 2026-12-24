@@ -11,6 +11,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.IO.Compression;
+using System.Linq;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -239,18 +241,100 @@ static class Programme {
     return avant == apres ? code : 3;
   }
 
-  static NotifyIcon icone; static int vu; static DateTime prochaine; static bool occupe;
+  // ---- Les documents (Ecran.cs va les chercher, ETM les range)
+
+  // L'index de Sage : UTF-16, tabulations, guillemets possibles.
+  static List<Dictionary<string, string>> Index(Stream f) {
+    var r = new List<Dictionary<string, string>>(); string[] tetes = null;
+    using (var l = new StreamReader(f, Encoding.Unicode)) while (!l.EndOfStream) {
+      var c = l.ReadLine().Split('\t').Select(x => x.Length > 1 && x[0] == '"' && x[x.Length - 1] == '"' ? x.Substring(1, x.Length - 2).Replace("\"\"", "\"") : x).ToArray();
+      if (tetes == null) { tetes = c; foreach (var t in new[] { "Nom", "Nom d'origine", "Date du téléchargement", "Code de hachage", "Statut", "Liens" }) if (!tetes.Contains(t)) throw new Exception("l'index de Sage a changé : pas de colonne « " + t + " »"); continue; }
+      if (c.Length != tetes.Length) { if (c.Length == 1 && c[0] == "") continue; throw new Exception("ligne illisible dans l'index de Sage"); }
+      var d = new Dictionary<string, string>(); for (int i = 0; i < c.Length; i++) d[tetes[i]] = c[i]; r.Add(d);
+    }
+    return r;
+  }
+
+  static string EnvoyerDocuments(string nom, string zip) {
+    using (var z = ZipFile.OpenRead(zip)) {
+      var index = z.Entries.FirstOrDefault(e => e.Name.Equals("Index.csv", StringComparison.OrdinalIgnoreCase)); if (index == null) throw new Exception("l'archive n'a pas d'index");
+      List<Dictionary<string, string>> lignes; using (var f = index.Open()) lignes = Index(f);
+      var dedans = new Dictionary<string, ZipArchiveEntry>(); foreach (var e in z.Entries) dedans[e.Name] = e;
+      var parHash = new Dictionary<string, ZipArchiveEntry>(); var o = new StringBuilder("{\"dossier\":" + Json(nom) + ",\"documents\":["); int n = 0, lies = 0, sans = 0;
+      foreach (var l in lignes) {
+        ZipArchiveEntry e; string h = l["Code de hachage"].ToLowerInvariant(); if (!dedans.TryGetValue(l["Nom"], out e)) { sans++; continue; }
+        parHash[h] = e; var m = System.Text.RegularExpressions.Regex.Match(l["Liens"], @"(?:^|,)NumMvt\|(\d+)"); DateTime j;
+        string date = DateTime.TryParseExact(l["Date du téléchargement"], "dd/MM/yyyy", System.Globalization.CultureInfo.InvariantCulture, 0, out j) ? "\"" + j.ToString("yyyy-MM-dd") + "\"" : "null";
+        if (n++ > 0) o.Append(','); if (m.Success) lies++;
+        o.Append("{\"empreinte\":\"" + h + "\",\"nom\":" + Json(l["Nom d'origine"]) + ",\"depose\":" + date + ",\"mouvement\":" + (m.Success ? m.Groups[1].Value : "null") + "}");
+      }
+      if (sans > 0) throw new Exception(sans + " document(s) de l'index ne sont pas dans l'archive");
+      string liste = o.Append("]}").ToString(), reponse;
+      if (Poster("documents/manquants", liste, out reponse) != 200) throw new Exception("refusé par ETM : " + reponse);
+      int envoyes = 0;
+      foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(reponse, "[0-9a-f]{32}")) {
+        using (var f = parHash[m.Value].Open()) using (var b = new MemoryStream()) { f.CopyTo(b);
+          if (Poster("documents/fichier", "{\"empreinte\":\"" + m.Value + "\",\"contenu\":\"" + Convert.ToBase64String(b.ToArray()) + "\"}", out reponse) != 200) throw new Exception("fichier refusé par ETM : " + reponse); }
+        envoyes++;
+      }
+      if (Poster("documents", liste, out reponse) != 200) throw new Exception("refusé par ETM : " + reponse);
+      return n + " documents, " + lies + " liés à une écriture, " + envoyes + " nouveaux envoyés";
+    }
+  }
+
+  static int Documents(string nom, bool refaire) {
+    var w = Stopwatch.StartNew(); string zip = null;
+    try {
+      if (Array.IndexOf(DOSSIERS, nom) < 0) throw new Exception("dossier non autorisé");
+      zip = Ecran.Archive(NumeroSage(), nom, refaire, Ecran.Telechargements(), x => Note(nom + " : " + x)); long lu = w.ElapsedMilliseconds;
+      Note(nom + " : " + EnvoyerDocuments(nom, zip) + ", " + lu + " ms dans Sage"); File.Delete(zip); // celui qu'on vient de télécharger ; Sage garde son archive
+      return 0;
+    } catch (TimeoutException e) { Note(nom + " : DOCUMENTS, ÉCHEC, " + e.Message); return 4; }
+    catch (Exception e) { Note(nom + " : DOCUMENTS, ÉCHEC, " + e.Message + (zip != null ? " (archive gardée : " + zip + ")" : "")); return 1; }
+  }
+
+  // Une fois par jour et par dossier (Vincent, 2026-12-24) ; après un échec, un seul autre essai, une heure plus tard.
+  static string FichierJour(string nom) { return Path.Combine(Dossier, "documents-" + nom + ".txt"); }
+  static bool AFaire(string nom) {
+    string f = FichierJour(nom); if (!File.Exists(f)) return true;
+    var c = File.ReadAllText(f).Split('|'); DateTime quand; int essais; // date et heure du dernier essai | fait ou échec | nombre d'essais du jour
+    if (c.Length != 3 || !DateTime.TryParse(c[0], out quand) || !int.TryParse(c[2], out essais) || quand.Date != DateTime.Today) return true;
+    return c[1] == "échec" && essais < 2 && DateTime.Now > quand.AddHours(1);
+  }
+  static void Marquer(string nom, int code) {
+    string f = FichierJour(nom); int essais = 1; if (File.Exists(f)) { var c = File.ReadAllText(f).Split('|'); DateTime q; int n; if (c.Length == 3 && DateTime.TryParse(c[0], out q) && q.Date == DateTime.Today && int.TryParse(c[2], out n)) essais = n + 1; }
+    if (code == 4) essais = 2; // Sage s'est figé : plus rien aujourd'hui
+    File.WriteAllText(f, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "|" + (code == 0 ? "fait" : "échec") + "|" + essais);
+  }
+
+  static void Recuperer(string nom) {
+    if (occupe) return;
+    occupe = true; icone.Text = "Lecteur Sage : récupère les documents";
+    icone.ShowBalloonTip(8000, "Documents de Sage", "Je récupère les documents de " + nom + ". Une fenêtre va s'ouvrir dans Sage puis se refermer : ne touche à rien pendant une minute.", ToolTipIcon.Info);
+    var ui = SynchronizationContext.Current;
+    ThreadPool.QueueUserWorkItem(_ => {
+      int code = Enfant("--documents \"" + nom + "\"", 900000); Marquer(nom, code);
+      ui.Post(__ => { occupe = false; icone.Text = "Lecteur Sage : documents " + (code == 0 ? "à jour à " : "en échec à ") + DateTime.Now.ToString("HH:mm");
+        icone.ShowBalloonTip(5000, "Documents de Sage", code == 0 ? "C'est fait, tu peux continuer." : "Ça n'a pas marché cette fois. Tu peux continuer à travailler.", code == 0 ? ToolTipIcon.Info : ToolTipIcon.Warning); }, null);
+    });
+  }
+
+  // Le travail dans un autre processus : si Sage ne répond pas, seul celui-là est arrêté.
+  static int Enfant(string arguments, int delai) {
+    try {
+      using (var p = Process.Start(new ProcessStartInfo(Application.ExecutablePath, arguments) { UseShellExecute = false })) {
+        if (p.WaitForExit(delai)) return p.ExitCode; p.Kill(); Note("ÉCHEC : Sage ne répond pas depuis " + delai / 60000 + " minutes"); return 4;
+      }
+    } catch (Exception e) { Note("ÉCHEC : " + e.Message); return 1; }
+  }
+
+  static NotifyIcon icone; static bool lu; static int vu; static DateTime prochaine; static bool occupe;
   static void Passer() {
     if (occupe) return;
     occupe = true; icone.Text = "Lecteur Sage : lecture en cours";
     var ui = SynchronizationContext.Current;
     ThreadPool.QueueUserWorkItem(_ => {
-      int code = 1;
-      try {
-        using (var p = Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--une-fois") { UseShellExecute = false })) {
-          if (p.WaitForExit(600000)) code = p.ExitCode; else { p.Kill(); Note("ÉCHEC : Sage ne répond pas depuis 10 minutes"); }
-        }
-      } catch (Exception e) { Note("ÉCHEC : " + e.Message); }
+      int code = Enfant("--une-fois", 600000); lu = code == 0;
       ui.Post(__ => {
         occupe = false; prochaine = DateTime.Now + (code == 0 ? ENTRE_LECTURES : APRES_ECHEC);
         icone.Text = "Lecteur Sage : " + (code == 0 ? "à jour à " : code == 2 ? "Sage fermé, vu à " : "échec à ") + DateTime.Now.ToString("HH:mm");
@@ -261,12 +345,18 @@ static class Programme {
   [STAThread]
   static int Main(string[] args) {
     if (args.Length > 0 && args[0] == "--une-fois") return UnPassage();
+    if (args.Length >= 2 && args[0] == "--documents") return Documents(args[1], !args.Contains("sans-refaire"));
     if (args.Length == 4 && args[0] == "--essai") return Essai(args[1], args[2], args[3] == "tout");
     bool seul; using (var verrou = new Mutex(true, "MalterreLecteurSage", out seul)) {
       if (!seul) return 0;
       Application.EnableVisualStyles();
       var menu = new ContextMenuStrip();
       menu.Items.Add("Lire maintenant", null, (s, e) => Passer());
+      menu.Items.Add("Récupérer les documents", null, (s, e) => {
+        int sage = NumeroSage(); string nom = sage == 0 ? null : Ecran.DossierLibre(sage);
+        if (nom != null && Array.IndexOf(DOSSIERS, nom) >= 0 && !occupe) Recuperer(nom);
+        else icone.ShowBalloonTip(6000, "Documents de Sage", occupe ? "Une lecture est en cours, réessaie dans une minute." : "Ouvre Ets Malterre ou Tricotage Malterre dans Sage, ferme les fenêtres de travail, puis réessaie.", ToolTipIcon.Warning);
+      });
       menu.Items.Add("Voir le journal", null, (s, e) => { string f = Path.Combine(Dossier, "journal.txt"); if (File.Exists(f)) Process.Start("notepad.exe", "\"" + f + "\""); });
       menu.Items.Add("Quitter", null, (s, e) => Application.Exit());
       icone = new NotifyIcon { Icon = SystemIcons.Information, Text = "Lecteur Sage : attend Sage", ContextMenuStrip = menu, Visible = true };
@@ -275,9 +365,12 @@ static class Programme {
       horloge.Tick += (s, e) => {
         // Un autre numéro = Sage a été redémarré. Une fenêtre de Sage qui brouille un instant les titres ne compte pas.
         int sage = NumeroSage(); bool ouvert = sage != 0 && Titres().Count > 0;
-        if (ouvert && sage != vu) { vu = sage; prochaine = DateTime.Now + APRES_OUVERTURE; }
+        if (ouvert && sage != vu) { vu = sage; lu = false; prochaine = DateTime.Now + APRES_OUVERTURE; }
         if (sage == 0 && vu != 0) { vu = 0; if (!occupe) icone.Text = "Lecteur Sage : attend Sage"; }
         if (ouvert && DateTime.Now >= prochaine) Passer();
+        else if (ouvert && lu && !occupe) { // les écritures d'abord : elles disent aussi que Sage va bien
+          string nom = Ecran.DossierLibre(sage); if (nom != null && Array.IndexOf(DOSSIERS, nom) >= 0 && AFaire(nom)) Recuperer(nom);
+        }
       };
       horloge.Start(); Note("démarré");
       Application.Run();

@@ -30,7 +30,7 @@ import { trmUserHasPermission } from './permissions-trm.js'
 import type { TrmPermissionKey } from './permission-keys-trm.js'
 import { isEffectiveAdmin } from './auth.js'
 import { estimerVariationStock, NUMERO_VARIATION_STOCK, type VariationStockEstimee } from './variation-stock.js'
-import { anneeDemandee, ecrituresDuCompte } from './finance-ecritures.js'
+import { anneeDemandee, documentSage, ecrituresDuCompte, typeDocument } from './finance-ecritures.js'
 
 // ── Scope ─────────────────────────────────────────────────────────────────
 
@@ -571,6 +571,31 @@ async function handleCompteEcritures(scope: FinanceScope, req: Request, res: Res
     res.json(await ecrituresDuCompte(scope.societe, numero, anneeDemandee(req.query.annee)))
   } catch (err) {
     console.error('[rapports/finance/ecritures]', err)
+    res.status(500).json({ error: (err as Error).message })
+  }
+}
+
+// GET (and HEAD) …/finance/documents/:empreinte — a document attached to an entry
+// in Sage. Same right as the entries, and only this société's folder.
+async function handleDocumentSage(scope: FinanceScope, req: Request, res: Response) {
+  try {
+    if (req.userId === undefined) { res.status(401).json({ error: 'not authenticated' }); return }
+    if (!(await hasAnyPermission(scope, req, scope.ecrituresKeys))) {
+      res.status(403).json({ error: 'forbidden', message: 'Accès aux écritures non autorisé.' })
+      return
+    }
+    const f = /^[0-9a-f]{32}$/.test(req.params.empreinte) ? await documentSage(scope.societe, req.params.empreinte) : null
+    if (!f) { res.status(404).json({ error: 'Document introuvable' }); return }
+    const type = typeDocument(f.contenu)
+    res.setHeader('Content-Type', type ?? 'application/octet-stream')
+    res.setHeader('Content-Disposition', `${type ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.nom)}`)
+    res.setHeader('Cache-Control', 'private, no-store')
+    res.removeHeader('X-Frame-Options')
+    res.removeHeader('Content-Security-Policy')
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin')
+    res.send(f.contenu)
+  } catch (err) {
+    console.error('[rapports/finance/documents]', err)
     res.status(500).json({ error: (err as Error).message })
   }
 }
@@ -1181,6 +1206,7 @@ export function createFinanceRouter(scope: FinanceScope): RouterType {
   if (scope.editComptesKey) {
     router.get('/finance/comptes/:id/historique', (req, res) => handleCompteHistorique(scope, req, res))
     router.get('/finance/comptes/:id/ecritures', (req, res) => handleCompteEcritures(scope, req, res))
+    router.get('/finance/documents/:empreinte', (req, res) => handleDocumentSage(scope, req, res))
     router.patch('/finance/comptes/:id', (req, res) => handleComptePatch(scope, req, res))
   }
 

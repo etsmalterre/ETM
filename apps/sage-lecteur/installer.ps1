@@ -36,7 +36,7 @@ catch { if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCo
 if ($code -eq 0) { $soucis += "ETM ne répond pas depuis ce PC (réseau de l'usine ?)." } elseif ($code -ne 400) { $soucis += "ETM refuse l'envoi (code $code)." }
 
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe'
-& $csc /nologo /target:winexe /platform:x86 /optimize+ /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$exe" (Join-Path $PSScriptRoot 'SageLecteur.cs')
+& $csc /nologo /target:winexe /platform:x86 /optimize+ /r:Accessibility.dll /r:System.Core.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$exe" (Join-Path $PSScriptRoot 'SageLecteur.cs') (Join-Path $PSScriptRoot 'Ecran.cs')
 if ($LASTEXITCODE -ne 0) { throw 'La compilation a échoué.' }
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut($lien)
 $s.TargetPath = $exe; $s.WorkingDirectory = $dest; $s.Save()

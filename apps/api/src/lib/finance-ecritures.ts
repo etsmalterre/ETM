@@ -36,6 +36,12 @@ export interface LigneMouvement {
   lettrage: string
 }
 
+/** A document of Sage, named by its hash: its row changes at every fetch. */
+export interface DocumentSage {
+  empreinte: string
+  nom: string
+}
+
 export interface EcritureCompte {
   /** Stable only inside one answer (a React key): rebuilt at every reading. */
   cle: string
@@ -54,6 +60,8 @@ export interface EcritureCompte {
   statut: string
   /** The other lines of the same mouvement (supplier, TVA, bank…), in Sage's order. */
   contreparties: LigneMouvement[]
+  /** The documents attached to the mouvement in Sage Business Docs. */
+  documents: DocumentSage[]
 }
 
 export interface EcrituresCompte {
@@ -153,6 +161,7 @@ export function assemblerEcritures(
   lignes: readonly LigneLue[],
   autres: readonly LigneLue[],
   libelles: ReadonlyMap<string, string> = new Map(),
+  documents: ReadonlyMap<number, DocumentSage[]> = new Map(),
 ): Pick<EcrituresCompte, 'ecritures' | 'totaux'> {
   const cleMouvement = (l: LigneLue) => `${l.num_mouvement}|${l.date}`
   const parMouvement = new Map<string, LigneLue[]>()
@@ -192,6 +201,7 @@ export function assemblerEcritures(
         echeance: c.echeance,
         lettrage: c.lettrage.trim(),
       })),
+      documents: documents.get(Number(l.num_mouvement)) ?? [],
     }
   })
   return { ecritures, totaux: { debit: debit / 100, credit: credit / 100, solde: (debit - credit) / 100 } }
@@ -265,5 +275,34 @@ export async function ecrituresDuCompte(societe: number, numero: number, annee: 
     const nom = (c.libelle ?? '').trim()
     if (nom) libelles.set(String(c.numero), nom)
   }
-  return { source: { dossier: d.dossier, lu_le: d.lu_le }, annee, ...assemblerEcritures(compte, lignes, autres, libelles) }
+  const parMouvement = new Map<number, DocumentSage[]>()
+  const mouvements = [...new Set(lignes.map((l) => Number(l.num_mouvement)))]
+  if (mouvements.length) {
+    const docs = await sql<{ num_mouvement: number; empreinte: string; nom: string }[]>`
+      SELECT num_mouvement, empreinte, nom FROM sage_document
+      WHERE iddossier = ${d.id} AND num_mouvement IN ${sql(mouvements)} ORDER BY id`
+    for (const x of docs) {
+      const m = Number(x.num_mouvement)
+      parMouvement.set(m, [...(parMouvement.get(m) ?? []), { empreinte: x.empreinte, nom: x.nom }])
+    }
+  }
+  return { source: { dossier: d.dossier, lu_le: d.lu_le }, annee, ...assemblerEcritures(compte, lignes, autres, libelles, parMouvement) }
+}
+
+/** What a browser may show in place; anything else is downloaded. Pure. */
+export function typeDocument(b: Buffer): string | null {
+  if (b.subarray(0, 1024).includes('%PDF')) return 'application/pdf'
+  if (b.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))) return 'image/png'
+  if (b.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return 'image/jpeg'
+  if (b.subarray(0, 4).toString('latin1') === 'GIF8') return 'image/gif'
+  return null
+}
+
+/** One document of a société's Sage folder, or null: the other société's is not served. */
+export async function documentSage(societe: number, empreinte: string): Promise<{ nom: string; contenu: Buffer } | null> {
+  const [f] = await mpsPg()<{ nom: string; contenu: Buffer }[]>`
+    SELECT x.nom, f.contenu FROM sage_document x
+    JOIN sage_dossier d ON d.id = x.iddossier JOIN sage_fichier f ON f.empreinte = x.empreinte
+    WHERE d.societe = ${societe} AND x.empreinte = ${empreinte} AND x.num_mouvement IS NOT NULL LIMIT 1`
+  return f ?? null
 }

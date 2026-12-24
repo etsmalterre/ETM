@@ -5,6 +5,6 @@ param([Parameter(Mandatory)][string]$Vers)
 $ErrorActionPreference = 'Stop'
 $prog = Join-Path $Vers 'programme'
 New-Item -ItemType Directory -Force $prog | Out-Null
-Copy-Item (Join-Path $PSScriptRoot 'SageLecteur.cs'), (Join-Path $PSScriptRoot 'installer.ps1'), (Join-Path $env:LOCALAPPDATA 'LecteurSage\config.txt') $prog -Force
+Copy-Item (Join-Path $PSScriptRoot 'SageLecteur.cs'), (Join-Path $PSScriptRoot 'Ecran.cs'), (Join-Path $PSScriptRoot 'installer.ps1'), (Join-Path $env:LOCALAPPDATA 'LecteurSage\config.txt') $prog -Force
 Copy-Item (Join-Path $PSScriptRoot 'cle-usb\*') $Vers -Force
 "Prêt : $Vers"

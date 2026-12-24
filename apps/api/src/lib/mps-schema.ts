@@ -3906,6 +3906,32 @@ ${grantApi('USAGE, SELECT', 'SEQUENCE sage_dossier_id_seq')}
     name: '0139_sage_dossier_empreinte',
     sql: `ALTER TABLE sage_dossier ADD COLUMN empreinte text;`,
   },
+  {
+    // The documents of Sage Business Docs. A file is kept once, whatever links to
+    // it, and never dropped; the list of a folder's documents is replaced whole.
+    // num_mouvement null = in Sage's « bannette », not entered yet.
+    name: '0140_sage_document',
+    sql: `
+CREATE TABLE sage_fichier (
+  empreinte text PRIMARY KEY,
+  contenu bytea NOT NULL,
+  recu_le timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE sage_document (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  iddossier bigint NOT NULL REFERENCES sage_dossier,
+  empreinte text NOT NULL REFERENCES sage_fichier,
+  nom text NOT NULL,
+  depose_le date,
+  num_mouvement bigint
+);
+CREATE INDEX sage_document_mouvement ON sage_document (iddossier, num_mouvement);
+ALTER TABLE sage_dossier ADD COLUMN documents_lus_le timestamptz;
+${grantApi('SELECT, INSERT', 'sage_fichier')}
+${grantApi('SELECT, INSERT, DELETE', 'sage_document')}
+${grantApi('USAGE, SELECT', 'SEQUENCE sage_document_id_seq')}
+`,
+  },
 ]
 
 export interface MigrationStatus {
