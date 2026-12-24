@@ -1,28 +1,19 @@
-import { useState, useMemo, useCallback, useEffect, useRef } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useState, useMemo, useCallback, useEffect } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import {
   Search,
   Loader2,
   AlertCircle,
   ArrowUp,
   ArrowDown,
+  ArrowLeft,
   FileSpreadsheet,
   Landmark,
   Lock,
-  Pencil,
-  Save,
-  X,
-  Wallet,
-  TrendingUp,
-  History,
-  StickyNote,
-  Scale,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { PopoverSelect } from '@/components/ui/popover-select'
 import { CardKV, MobileSortRow } from '@/components/stock/StockCardParts'
-import { UnsavedChangesDialog } from '@/components/shared/UnsavedChangesDialog'
-import { useUnsavedGuard } from '@/hooks/useUnsavedGuard'
 import { useHasPermission } from '@/contexts/PermissionsContext'
 import { cn } from '@/lib/utils'
 import { fmtNum } from '@/lib/format'
@@ -32,6 +23,8 @@ import { apiFetch } from '@/lib/api'
 // two surfaces can never disagree about what counts as a dépassement.
 import { depassement, estNouveau, DEPASSEMENT_ROW, PctPill } from '@/lib/depassement'
 import { useSearchParams } from 'react-router-dom'
+import { BUCKETS, eur, libelleOf, type Bucket, type FinanceLine, type FinancePayload } from './finance/commun'
+import { CompteDetail } from './finance/CompteDetail'
 
 // Rapports › Finance — ports the legacy WinDev "Analyse › Finance" tab.
 //
@@ -48,67 +41,13 @@ import { useSearchParams } from 'react-router-dom'
 // Everything else (permission keys, `@/` component imports) resolves per app.
 //
 // Layout: "Tableau" (mps_designer §27) — toolbar, split sortable table,
-// right slide-in drawer, responsive card list below md (§40).
-
-// ── Types ──────────────────────────────────────────────
-
-interface FinanceLine {
-  IDcompte_compta: number
-  numero: number
-  libelle: string
-  description: string
-  /** 1 = charge variable, 0 = charge fixe. */
-  variable: number
-  montant: number
-  montant_precedent: number
-  ecart: number
-  pourcentage: number
-  /** Le montant n'est pas comptabilisé : c'est l'estimation de la variation de
-   *  stock, posée tant que l'écriture annuelle n'est pas passée. */
-  estime?: boolean
-}
-
-interface FinanceTotaux {
-  produits: number
-  charges: number
-  frais_fixe: number
-  frais_variable: number
-  provisions: number
-  produits_precedent: number
-  charges_precedent: number
-  frais_fixe_precedent: number
-  frais_variable_precedent: number
-  provisions_precedent: number
-}
-
-interface FinancePayload {
-  annees: number[]
-  annee: number | null
-  annee_precedente: number | null
-  date_arrete: string | null
-  date_arrete_precedente: string | null
-  totaux: FinanceTotaux | null
-  lignes: FinanceLine[]
-}
-
-interface HistoriquePoint {
-  annee: number
-  montant: number
-}
-
-type Bucket = 'fixe' | 'variable'
-
-// ── Formatting ─────────────────────────────────────────
-
-/** Money, always with cents, French grouping. */
-function eur(v: number): string {
-  return `${fmtNum(v, 2)} €`
-}
-
-/** An account with no libellé still has to be identifiable in the list. */
-function libelleOf(l: FinanceLine): string {
-  return l.libelle || '(sans libellé)'
-}
+// responsive card list below md (§40). No drawer: a click on a compte opens
+// its own full page (Vincent, 2026-12-24: « il faut abandonner l'idée d'ouvrir
+// sur un panneau latéral. Quand on clique sur une rangée, il faut que ça ouvre
+// toute une page de détails sur l'écran. »), `finance/CompteDetail.tsx`: the
+// compte's accounting entries, and what the drawer held (nature, montants,
+// description, historique). The page is this same route with `?compte=<id>`,
+// so neither app's router nor its screen rights know a second screen.
 
 // ── Sort ───────────────────────────────────────────────
 
@@ -127,11 +66,6 @@ function compareRows(a: FinanceLine, b: FinanceLine, key: SortKey): number {
   return COLLATOR.compare(String(va ?? ''), String(vb ?? ''))
 }
 
-const BUCKETS: { key: Bucket; label: string }[] = [
-  { key: 'fixe', label: 'Charges fixes' },
-  { key: 'variable', label: 'Charges variables' },
-]
-
 // ── Page ───────────────────────────────────────────────
 
 /** Where this app's finance endpoints live: `/rapports/finance` for ETM,
@@ -147,14 +81,18 @@ export function RapportFinance({ basePath = '/rapports/finance' }: RapportFinanc
   const canView = useHasPermission('view_rapport_finance')
   const canEdit = useHasPermission('edit_compte_description')
 
-  const [searchParams] = useSearchParams()
-  const embed = searchParams.get('embed') === 'true'
+  // The compte whose page is open, in the URL: the browser's back button
+  // returns to the list, and a reload stays on the compte.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const compteParam = Number.parseInt(searchParams.get('compte') ?? '', 10)
+  const compteId = Number.isInteger(compteParam) && compteParam > 0 ? compteParam : null
 
   const [searchQuery, setSearchQuery] = useState('')
   const [bucket, setBucket] = useState<Bucket>('fixe')
   const [annee, setAnnee] = useState<number | null>(null)
   const [sort, setSort] = useState<SortState>({ key: 'numero', dir: 'asc' })
-  const [selectedId, setSelectedId] = useState<number | null>(null)
+  // The compte last opened: marked in the list and scrolled back into view on return.
+  const [dernierOuvert, setDernierOuvert] = useState<number | null>(null)
   const [exporting, setExporting] = useState(false)
 
   const { data, isLoading, isError, error } = useQuery<FinancePayload>({
@@ -214,54 +152,38 @@ export function RapportFinance({ basePath = '/rapports/finance' }: RapportFinanc
     setSort((prev) => (prev.key === key ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' }))
   }, [])
 
-  // ── Unsaved-changes guard (§28.3.c — the editable field lives in the drawer)
-  const [drawerDirty, setDrawerDirty] = useState(false)
-  const drawerSaveRef = useRef<() => Promise<void>>(async () => {})
-  const drawerDiscardRef = useRef<() => void>(() => {})
-
-  const guard = useUnsavedGuard({
-    isDirty: drawerDirty,
-    save: async () => {
-      await drawerSaveRef.current()
-    },
-    onDiscard: () => drawerDiscardRef.current(),
-  })
-
-  const handleRowClick = useCallback(
-    (id: number) => {
-      guard.guardAction(() => setSelectedId((prev) => (prev === id ? null : id)))
-    },
-    [guard],
-  )
-  const handleDrawerClose = useCallback(() => {
-    guard.guardAction(() => setSelectedId(null))
-  }, [guard])
-
-  // Switching bucket or year would otherwise leave the drawer on a row that
-  // is no longer in the table. The one exception is the drawer reclassifying
-  // its own compte: it moves the table to the other bucket precisely so the
-  // user keeps looking at the row they just edited.
-  const keepSelectionRef = useRef(false)
-  useEffect(() => {
-    if (keepSelectionRef.current) {
-      keepSelectionRef.current = false
-      return
-    }
-    setSelectedId(null)
-  }, [bucket, anneeAffichee])
-
-  // Called by the drawer once a fixe/variable change is persisted.
-  const handleCompteMoved = useCallback(
-    (variable: number) => {
-      const next: Bucket = variable === 1 ? 'variable' : 'fixe'
-      setBucket((prev) => {
-        if (prev === next) return prev
-        keepSelectionRef.current = true
+  const ouvrirCompte = useCallback(
+    (id: number | null) => {
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev)
+        if (id === null) next.delete('compte')
+        else next.set('compte', String(id))
         return next
       })
     },
-    [],
+    [setSearchParams],
   )
+
+  useEffect(() => {
+    if (compteId !== null) {
+      setDernierOuvert(compteId)
+      return
+    }
+    if (dernierOuvert === null) return
+    // Back on the list: the table was unmounted meanwhile, find the row again.
+    // Both the table row and the phone card carry the attribute; the hidden one is a no-op.
+    document
+      .querySelectorAll(`[data-compte="${dernierOuvert}"]`)
+      .forEach((el) => el.scrollIntoView({ block: 'center' }))
+    // Only on the way in and out of a compte's page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [compteId])
+
+  // Called by the compte's page once a fixe/variable change is persisted: the
+  // list follows the compte into its new bucket, so it is there on return.
+  const handleCompteMoved = useCallback((variable: number) => {
+    setBucket(variable === 1 ? 'variable' : 'fixe')
+  }, [])
 
   // ── Excel export of the visible (filtered + sorted) rows.
   const handleExport = useCallback(async () => {
@@ -301,7 +223,13 @@ export function RapportFinance({ basePath = '/rapports/finance' }: RapportFinanc
   const totalPrec = filteredSorted.reduce((s, l) => s + l.montant_precedent, 0)
   const totalPct = totalPrec ? Math.round((totalMontant / totalPrec) * 100) : 0
 
-  const selected = filteredSorted.find((l) => l.IDcompte_compta === selectedId) ?? null
+  // Looked up in the whole year, not in the filtered list: a search typed in
+  // the list must not make an open compte vanish.
+  const ouvert = compteId === null ? null : ((data?.lignes ?? []).find((l) => l.IDcompte_compta === compteId) ?? null)
+  // « Précédent / suivant » walk the list as the user left it (bucket, search, sort).
+  const rang = compteId === null ? -1 : filteredSorted.findIndex((l) => l.IDcompte_compta === compteId)
+  const precedent = rang > 0 ? filteredSorted[rang - 1] : null
+  const suivant = rang >= 0 && rang < filteredSorted.length - 1 ? filteredSorted[rang + 1] : null
 
   if (!canView) {
     return (
@@ -312,6 +240,46 @@ export function RapportFinance({ basePath = '/rapports/finance' }: RapportFinanc
           Ce rapport contient la balance comptable complète. Demandez la permission « Consulter le rapport
           finance » à un administrateur.
         </p>
+      </div>
+    )
+  }
+
+  if (compteId !== null) {
+    if (ouvert) {
+      return (
+        <CompteDetail
+          compte={ouvert}
+          basePath={basePath}
+          annee={anneeAffichee}
+          anneePrecedente={anneePrec}
+          dateArrete={data?.date_arrete ?? null}
+          canEdit={canEdit}
+          precedent={precedent}
+          suivant={suivant}
+          onAller={ouvrirCompte}
+          onRetour={() => ouvrirCompte(null)}
+          onCompteMoved={handleCompteMoved}
+        />
+      )
+    }
+    return (
+      <div className="h-full flex flex-col items-center justify-center gap-3 text-muted-foreground">
+        {isLoading ? (
+          <Loader2 className="h-6 w-6 animate-spin text-accent" />
+        ) : (
+          <>
+            {isError ? <AlertCircle className="h-12 w-12 opacity-30" /> : <Landmark className="h-12 w-12 opacity-30" />}
+            <p className="text-sm">
+              {isError
+                ? (error as Error)?.message || 'Erreur de chargement'
+                : `Ce compte n’est pas dans la balance ${anneeAffichee ?? ''}`.trim()}
+            </p>
+            <Button variant="outline" size="sm" onClick={() => ouvrirCompte(null)}>
+              <ArrowLeft className="h-3.5 w-3.5 mr-1.5" />
+              Retour aux comptes
+            </Button>
+          </>
+        )}
       </div>
     )
   }
@@ -420,13 +388,13 @@ export function RapportFinance({ basePath = '/rapports/finance' }: RapportFinanc
                 </thead>
                 <tbody>
                   {filteredSorted.map((l) => {
-                    const isSelected = selectedId === l.IDcompte_compta
+                    const isSelected = dernierOuvert === l.IDcompte_compta
                     const d = depassement(l.pourcentage, l.montant_precedent)
                     return (
                       <tr
                         key={l.IDcompte_compta}
-                        data-stock-row
-                        onClick={() => handleRowClick(l.IDcompte_compta)}
+                        data-compte={l.IDcompte_compta}
+                        onClick={() => ouvrirCompte(l.IDcompte_compta)}
                         className={cn(
                           'border-b border-border/40 cursor-pointer transition-colors',
                           // Selection always wins over the dépassement tint.
@@ -479,13 +447,13 @@ export function RapportFinance({ basePath = '/rapports/finance' }: RapportFinanc
               />
               <div className="flex-1 min-h-0 overflow-y-auto scrollbar-transparent p-2 space-y-2 bg-zinc-100/80">
                 {filteredSorted.map((l) => {
-                  const isSelected = selectedId === l.IDcompte_compta
+                  const isSelected = dernierOuvert === l.IDcompte_compta
                   const d = depassement(l.pourcentage, l.montant_precedent)
                   return (
                     <div
                       key={l.IDcompte_compta}
-                      data-stock-row
-                      onClick={() => handleRowClick(l.IDcompte_compta)}
+                      data-compte={l.IDcompte_compta}
+                      onClick={() => ouvrirCompte(l.IDcompte_compta)}
                       className={cn(
                         'rounded-lg border p-3 cursor-pointer transition-colors shadow-sm',
                         isSelected
@@ -570,21 +538,6 @@ export function RapportFinance({ basePath = '/rapports/finance' }: RapportFinanc
         </div>
       )}
 
-      <CompteDrawer
-        compte={selected}
-        basePath={basePath}
-        annee={anneeAffichee}
-        anneePrecedente={anneePrec}
-        canEdit={canEdit}
-        embed={embed}
-        onClose={handleDrawerClose}
-        onCompteMoved={handleCompteMoved}
-        onDirtyChange={setDrawerDirty}
-        saveRef={drawerSaveRef}
-        discardRef={drawerDiscardRef}
-      />
-
-      <UnsavedChangesDialog open={guard.showDialog} onAction={guard.handleAction} isSaving={guard.isSaving} />
     </div>
   )
 }
@@ -614,458 +567,5 @@ function SortHeader({ label, sortKey, sort, onSort, align = 'left' }: SortHeader
         {active && (sort.dir === 'asc' ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />)}
       </span>
     </th>
-  )
-}
-
-// ── Drawer ─────────────────────────────────────────────
-
-function DrawerCard({
-  icon,
-  title,
-  highlight,
-  children,
-}: {
-  icon: React.ReactNode
-  title: string
-  highlight?: boolean
-  children: React.ReactNode
-}) {
-  return (
-    <div
-      className={cn(
-        'rounded-lg border border-border/60 bg-card p-3 shadow-sm',
-        highlight && 'border-l-4 border-l-accent/70 bg-accent/[0.03]',
-      )}
-    >
-      <div className="flex items-center gap-2 mb-2">
-        {icon}
-        <h3 className="text-sm font-semibold">{title}</h3>
-      </div>
-      {children}
-    </div>
-  )
-}
-
-function KV({ label, value, mono }: { label: string; value: React.ReactNode; mono?: boolean }) {
-  return (
-    <div className="flex items-baseline justify-between gap-2">
-      <span className="text-xs text-muted-foreground">{label}</span>
-      <span className={cn('text-sm text-right truncate', mono && 'tabular-nums')}>{value}</span>
-    </div>
-  )
-}
-
-interface CompteDrawerProps {
-  compte: FinanceLine | null
-  /** Same endpoint prefix the page was given. */
-  basePath: string
-  annee: number | null
-  anneePrecedente: number | null
-  canEdit: boolean
-  embed: boolean
-  onClose: () => void
-  /** Fired after a persisted fixe/variable change so the table can follow the
-   *  compte into its new bucket instead of dropping it out of view. */
-  onCompteMoved: (variable: number) => void
-  onDirtyChange: (dirty: boolean) => void
-  saveRef: React.MutableRefObject<() => Promise<void>>
-  discardRef: React.MutableRefObject<() => void>
-}
-
-/** What the drawer edits: the free-text note and the fixe/variable bucket. */
-interface CompteDraft {
-  description: string
-  variable: number
-}
-
-interface ComptePatchResult {
-  IDcompte_compta: number
-  description: string
-  variable: number
-}
-
-function CompteDrawer({
-  compte,
-  basePath,
-  annee,
-  anneePrecedente,
-  canEdit,
-  embed,
-  onClose,
-  onCompteMoved,
-  onDirtyChange,
-  saveRef,
-  discardRef,
-}: CompteDrawerProps) {
-  const queryClient = useQueryClient()
-  const drawerRef = useRef<HTMLDivElement>(null)
-  const [isEditing, setIsEditing] = useState(false)
-  const [draft, setDraft] = useState<CompteDraft>({ description: '', variable: 0 })
-  const originalRef = useRef<CompteDraft>({ description: '', variable: 0 })
-  const id = compte?.IDcompte_compta ?? null
-
-  // Keep the last selected account on screen while the panel slides out, so
-  // the closing animation doesn't play against an empty white sheet
-  // (FilsStock keeps its chrome mounted for the same reason).
-  const [lastCompte, setLastCompte] = useState<FinanceLine | null>(null)
-  useEffect(() => {
-    if (compte) setLastCompte(compte)
-  }, [compte])
-  const shown = compte ?? lastCompte
-
-  const { data: historique, isLoading: histLoading } = useQuery<HistoriquePoint[]>({
-    queryKey: ['rapport-finance-historique', id],
-    queryFn: () => apiFetch<HistoriquePoint[]>(`${basePath}/comptes/${id}/historique`),
-    enabled: id !== null,
-    staleTime: 5 * 60 * 1000,
-  })
-
-  const saveMut = useMutation({
-    mutationFn: (patch: Partial<CompteDraft>) =>
-      apiFetch<ComptePatchResult>(`${basePath}/comptes/${id}`, {
-        method: 'PATCH',
-        body: JSON.stringify(patch),
-      }),
-    onSuccess: (updated) => {
-      // Patch the cached row before invalidating: a reclassification switches
-      // the table to the other bucket immediately, and a stale cache would
-      // filter the row out for one render — the drawer would blink shut.
-      queryClient.setQueriesData<FinancePayload>({ queryKey: ['rapport-finance'] }, (prev) =>
-        prev
-          ? {
-              ...prev,
-              lignes: prev.lignes.map((l) =>
-                l.IDcompte_compta === updated.IDcompte_compta
-                  ? { ...l, description: updated.description, variable: updated.variable }
-                  : l,
-              ),
-            }
-          : prev,
-      )
-      queryClient.invalidateQueries({ queryKey: ['rapport-finance'] })
-      setIsEditing(false)
-      if (updated.variable !== originalRef.current.variable) onCompteMoved(updated.variable)
-    },
-  })
-
-  // Leaving edit mode whenever the drawer targets another account keeps the
-  // draft from bleeding across rows.
-  useEffect(() => {
-    setIsEditing(false)
-  }, [id])
-
-  const startEdit = useCallback(() => {
-    const snapshot: CompteDraft = {
-      description: compte?.description ?? '',
-      variable: compte?.variable === 1 ? 1 : 0,
-    }
-    originalRef.current = snapshot
-    setDraft(snapshot)
-    setIsEditing(true)
-  }, [compte])
-
-  const cancelEdit = useCallback(() => {
-    setIsEditing(false)
-    setDraft(originalRef.current)
-  }, [])
-
-  const isDirty =
-    isEditing &&
-    (draft.description !== originalRef.current.description || draft.variable !== originalRef.current.variable)
-
-  /** Sends only what actually changed — an untouched field must never be
-   *  rewritten (and `variable` in particular must not be reasserted). */
-  const commit = useCallback(async () => {
-    const o = originalRef.current
-    const patch: Partial<CompteDraft> = {}
-    if (draft.description !== o.description) patch.description = draft.description
-    if (draft.variable !== o.variable) patch.variable = draft.variable
-    if (Object.keys(patch).length === 0) {
-      setIsEditing(false)
-      return
-    }
-    await saveMut.mutateAsync(patch)
-  }, [draft, saveMut])
-
-  useEffect(() => {
-    onDirtyChange(isDirty)
-  }, [isDirty, onDirtyChange])
-  useEffect(() => () => onDirtyChange(false), [onDirtyChange])
-
-  // Refs are rewritten every render so the page-level guard always invokes
-  // the current closure (§28.3.c).
-  useEffect(() => {
-    saveRef.current = async () => {
-      if (isDirty) await commit()
-    }
-  })
-  useEffect(() => {
-    discardRef.current = () => cancelEdit()
-  })
-
-  // Outside-click dismissal, ignoring clicks on another row/card (§27.5).
-  useEffect(() => {
-    if (id === null) return
-    function handleMouseDown(e: MouseEvent) {
-      const target = e.target as Node | null
-      if (!target) return
-      if (drawerRef.current?.contains(target)) return
-      if ((target as Element).closest?.('[data-stock-row]')) return
-      onClose()
-    }
-    document.addEventListener('mousedown', handleMouseDown)
-    return () => document.removeEventListener('mousedown', handleMouseDown)
-  }, [id, onClose])
-
-  const open = compte !== null
-  // The largest absolute year value sets the bar scale.
-  const histMax = Math.max(1, ...(historique ?? []).map((p) => Math.abs(p.montant)))
-  // Most recent year on top — the user reads the current exercice first and
-  // scans backwards, the same direction as the année picker in the toolbar.
-  const histRows = useMemo(
-    () => [...(historique ?? [])].sort((a, b) => b.annee - a.annee),
-    [historique],
-  )
-
-  // The badge and the Nature card follow the pending choice while editing, so
-  // the header never contradicts the selector two cards below it.
-  const shownVariable = isEditing ? draft.variable : (shown?.variable ?? 0)
-
-  return (
-    <div
-      ref={drawerRef}
-      className={cn(
-        'fixed right-0 bottom-0 w-full max-w-[440px] bg-white border-l border-border/60 shadow-xl z-30 transition-transform duration-300 flex flex-col',
-        embed ? 'top-0' : 'top-14',
-        open ? 'translate-x-0' : 'translate-x-full',
-      )}
-    >
-      {shown && (
-        <div className="flex-1 min-h-0 flex flex-col bg-zinc-100/80">
-          {/* Header band — the dashboard widget treatment (mps_designer §43):
-              navy surface, gold icon tile, white title, gold hairline under.
-              The record's actions live here, top-right, like every other
-              detail header in the app (§6.1). */}
-          <div className="flex-shrink-0 flex items-center gap-2.5 border-b-2 border-gold bg-primary px-4 py-2.5">
-            {/* §9/§43: the tile flips to white in edit mode — the tint used on
-                light headers is invisible on navy. */}
-            <div
-              className={cn(
-                'h-8 w-8 flex-shrink-0 rounded-lg flex items-center justify-center shadow-sm transition-colors',
-                isEditing ? 'bg-white text-primary' : 'bg-gold text-gold-foreground',
-              )}
-            >
-              <Landmark className="h-[18px] w-[18px]" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-heading font-bold tracking-tight tabular-nums truncate text-primary-foreground">
-                  {shown.numero}
-                </h2>
-                <span className="flex-shrink-0 rounded-full border border-white/25 bg-white/15 px-1.5 py-0 text-[10px] font-medium text-white">
-                  {shownVariable === 1 ? 'Variable' : 'Fixe'}
-                </span>
-              </div>
-              <p className="text-xs text-white/70 truncate" title={libelleOf(shown)}>
-                {libelleOf(shown)}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-1.5 flex-shrink-0">
-              {canEdit &&
-                (isEditing ? (
-                  <>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="px-2 text-white/80 hover:bg-white/15 hover:text-white"
-                      onClick={cancelEdit}
-                      disabled={saveMut.isPending}
-                      title="Annuler"
-                    >
-                      <X className="h-3.5 w-3.5 sm:mr-1.5" />
-                      <span className="hidden sm:inline">Annuler</span>
-                    </Button>
-                    <Button
-                      variant="gold"
-                      size="sm"
-                      onClick={() => void commit()}
-                      disabled={saveMut.isPending}
-                      title="Enregistrer"
-                    >
-                      {saveMut.isPending ? (
-                        <Loader2 className="h-3.5 w-3.5 sm:mr-1.5 animate-spin" />
-                      ) : (
-                        <Save className="h-3.5 w-3.5 sm:mr-1.5" />
-                      )}
-                      <span className="hidden sm:inline">Enregistrer</span>
-                    </Button>
-                  </>
-                ) : (
-                  <Button variant="gold" size="sm" onClick={startEdit} title="Modifier">
-                    <Pencil className="h-3.5 w-3.5 sm:mr-1.5" />
-                    <span className="hidden sm:inline">Modifier</span>
-                  </Button>
-                ))}
-              {/* Full-width below md means there is no "outside" to click (§40.4) */}
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 md:hidden flex-shrink-0 text-white/80 hover:bg-white/15 hover:text-white"
-                onClick={onClose}
-                title="Fermer"
-              >
-                <X className="h-4 w-4" />
-              </Button>
-            </div>
-          </div>
-
-          {/* Body */}
-          <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 scrollbar-transparent">
-            {/* Which of the two lists the compte belongs to — the classification
-                the accountant's export gets wrong often enough that the user
-                has to be able to correct it here. First card: it qualifies
-                every figure below it. */}
-            <DrawerCard
-              icon={<Scale className="h-3.5 w-3.5 text-accent" />}
-              title="Nature de la charge"
-              highlight={isEditing}
-            >
-              {isEditing ? (
-                <div className="space-y-2">
-                  <div className="flex gap-1">
-                    {BUCKETS.map((b) => {
-                      const active = (draft.variable === 1 ? 'variable' : 'fixe') === b.key
-                      return (
-                        <button
-                          key={b.key}
-                          type="button"
-                          onClick={() => setDraft((prev) => ({ ...prev, variable: b.key === 'variable' ? 1 : 0 }))}
-                          className={cn(
-                            'flex-1 px-2 py-1.5 text-xs rounded-md transition-colors',
-                            active
-                              ? 'bg-accent text-accent-foreground shadow-sm font-medium'
-                              : 'text-muted-foreground hover:bg-accent/10',
-                          )}
-                        >
-                          {b.label}
-                        </button>
-                      )
-                    })}
-                  </div>
-                  <p className="text-[11px] text-muted-foreground">
-                    Le compte change de liste et bascule d’un total à l’autre.
-                  </p>
-                </div>
-              ) : (
-                <KV label="Catégorie" value={shown.variable === 1 ? 'Charge variable' : 'Charge fixe'} />
-              )}
-            </DrawerCard>
-
-            <DrawerCard
-              icon={<Wallet className="h-3.5 w-3.5 text-accent" />}
-              title="Montants"
-              highlight={isEditing}
-            >
-              <div className="space-y-1.5">
-                <KV label={annee ? `Montant ${annee}` : 'Montant'} value={eur(shown.montant)} mono />
-                <KV
-                  label={anneePrecedente ? `Montant ${anneePrecedente}` : 'Montant N-1'}
-                  value={eur(shown.montant_precedent)}
-                  mono
-                />
-                <KV
-                  label="Écart"
-                  value={
-                    <span className={cn(shown.ecart > 0 && 'text-red-600', shown.ecart < 0 && 'text-emerald-700')}>
-                      {shown.ecart > 0 ? '+' : ''}
-                      {eur(shown.ecart)}
-                    </span>
-                  }
-                  mono
-                />
-                <KV
-                  label="Pourcentage"
-                  value={
-                    // A labeled row still needs a value, so the drawer falls
-                    // back to the app's usual em-dash rather than a blank.
-                    depassement(shown.pourcentage, shown.montant_precedent) ? (
-                      <PctPill pourcentage={shown.pourcentage} precedent={shown.montant_precedent} />
-                    ) : (
-                      '—'
-                    )
-                  }
-                />
-              </div>
-            </DrawerCard>
-
-            <DrawerCard
-              icon={<StickyNote className="h-3.5 w-3.5 text-accent" />}
-              title="Description"
-              highlight={isEditing}
-            >
-              {isEditing ? (
-                <div className="space-y-2">
-                  <textarea
-                    rows={3}
-                    value={draft.description}
-                    maxLength={255}
-                    onChange={(e) => setDraft((prev) => ({ ...prev, description: e.target.value }))}
-                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring resize-y"
-                    placeholder="Annotation libre (ex. « Salaires Isa, Pierrot »)"
-                  />
-                  {saveMut.isError && (
-                    <p className="text-xs text-destructive">
-                      {(saveMut.error as Error)?.message || 'Enregistrement impossible'}
-                    </p>
-                  )}
-                </div>
-              ) : shown.description ? (
-                <p className="text-sm text-muted-foreground whitespace-pre-line">{shown.description}</p>
-              ) : (
-                <p className="text-sm text-muted-foreground italic">Aucune description</p>
-              )}
-            </DrawerCard>
-
-            <DrawerCard icon={<History className="h-3.5 w-3.5 text-accent" />} title="Historique annuel">
-              {histLoading ? (
-                <div className="flex justify-center py-4">
-                  <Loader2 className="h-5 w-5 animate-spin text-accent" />
-                </div>
-              ) : !historique || historique.length === 0 ? (
-                <p className="text-sm text-muted-foreground italic">Aucun historique</p>
-              ) : (
-                // Single series over a handful of years: direct-labeled
-                // horizontal bars, one hue, recessive baseline. No legend —
-                // the card title names the series.
-                <div className="space-y-2">
-                  {histRows.map((p) => {
-                    const width = Math.max(2, (Math.abs(p.montant) / histMax) * 100)
-                    return (
-                      <div key={p.annee} className="flex items-center gap-2">
-                        <span className="text-xs text-muted-foreground tabular-nums w-9 flex-shrink-0">{p.annee}</span>
-                        <div className="flex-1 min-w-0 h-4 bg-zinc-200/70 rounded-sm overflow-hidden">
-                          <div
-                            className={cn('h-full rounded-r-sm', p.montant < 0 ? 'bg-zinc-400' : 'bg-accent')}
-                            style={{ width: `${width}%` }}
-                          />
-                        </div>
-                        <span className="text-xs tabular-nums text-right w-[92px] flex-shrink-0">
-                          {eur(p.montant)}
-                        </span>
-                      </div>
-                    )
-                  })}
-                  <p className="text-[10px] text-muted-foreground pt-1 flex items-center gap-1">
-                    <TrendingUp className="h-3 w-3" />
-                    Solde de fin d’exercice, dernier arrêté de chaque année.
-                  </p>
-                </div>
-              )}
-            </DrawerCard>
-          </div>
-        </div>
-      )}
-    </div>
   )
 }

@@ -30,6 +30,7 @@ import { trmUserHasPermission } from './permissions-trm.js'
 import type { TrmPermissionKey } from './permission-keys-trm.js'
 import { isEffectiveAdmin } from './auth.js'
 import { estimerVariationStock, NUMERO_VARIATION_STOCK, type VariationStockEstimee } from './variation-stock.js'
+import { anneeDemandee, ecrituresDuCompte } from './finance-ecritures.js'
 
 // ── Scope ─────────────────────────────────────────────────────────────────
 
@@ -46,6 +47,10 @@ export interface FinanceScope {
    *  the alternative, a widget gated on a key whose screen does not exist,
    *  puts the card on the dashboard and 403s its data. */
   financeKeys: readonly string[]
+  /** Any ONE of these grants the entries of a compte (`/finance/comptes/:id/ecritures`).
+   *  The SCREEN's key only, never a widget's: an entry names a supplier, an
+   *  invoice, a pay month — a level under the balance the Charges card sums. */
+  ecrituresKeys: readonly string[]
   /** Company-level totals for the Analyse financière widget (`/finance/analyse`).
    *  Deliberately NOT one of `financeKeys`: this shows the aggregates, not the
    *  account-by-account balance that names the payroll lines. */
@@ -63,6 +68,7 @@ export const FINANCE_SCOPE_ETM: FinanceScope = {
   societe: 1,
   hasPermission: userHasPermission,
   financeKeys: ['view_rapport_finance'] satisfies readonly PermissionKey[],
+  ecrituresKeys: ['view_rapport_finance'] satisfies readonly PermissionKey[],
   analyseKey: 'dashboard_finance' satisfies PermissionKey,
   caKey: 'dashboard_ca' satisfies PermissionKey,
   editComptesKey: 'edit_compte_description' satisfies PermissionKey,
@@ -79,6 +85,7 @@ export const FINANCE_SCOPE_TRM: FinanceScope = {
   societe: 2,
   hasPermission: trmUserHasPermission,
   financeKeys: ['view_rapport_finance', 'dashboard_charges'] satisfies readonly TrmPermissionKey[],
+  ecrituresKeys: ['view_rapport_finance'] satisfies readonly TrmPermissionKey[],
   analyseKey: 'dashboard_finance' satisfies TrmPermissionKey,
   caKey: 'dashboard_ca' satisfies TrmPermissionKey,
   editComptesKey: 'edit_compte_description' satisfies TrmPermissionKey,
@@ -532,6 +539,38 @@ async function handleCompteHistorique(scope: FinanceScope, req: Request, res: Re
     )
   } catch (err) {
     console.error('[rapports/finance/historique]', err)
+    res.status(500).json({ error: (err as Error).message })
+  }
+}
+
+// GET /api/rapports/finance/comptes/:id/ecritures?annee=YYYY
+//   Every accounting entry of one compte over a calendar year, as read from
+//   Sage (lib/finance-ecritures.ts), each with the other lines of its
+//   mouvement. Read-only. `source: null` = no Sage folder read for the société.
+async function handleCompteEcritures(scope: FinanceScope, req: Request, res: Response) {
+  try {
+    if (req.userId === undefined) { res.status(401).json({ error: 'not authenticated' }); return }
+    const allowed = await hasAnyPermission(scope, req, scope.ecrituresKeys)
+    if (!allowed) {
+      res.status(403).json({ error: 'forbidden', message: 'Accès aux écritures non autorisé.' })
+      return
+    }
+
+    const id = Number.parseInt(req.params.id, 10)
+    if (!Number.isInteger(id) || id <= 0) { res.status(400).json({ error: 'invalid id' }); return }
+
+    // The compte must be this société's: its numero is what the entries are
+    // looked up by, and the same numero exists once per société.
+    const owned = await query<{ numero: number | null }>(
+      `SELECT numero FROM compte_compta
+       WHERE IDcompte_compta = ${id} AND id_societe = ${scope.societe}`,
+    )
+    const numero = n(owned[0]?.numero)
+    if (owned.length === 0 || numero <= 0) { res.status(404).json({ error: 'Compte not found' }); return }
+
+    res.json(await ecrituresDuCompte(scope.societe, numero, anneeDemandee(req.query.annee)))
+  } catch (err) {
+    console.error('[rapports/finance/ecritures]', err)
     res.status(500).json({ error: (err as Error).message })
   }
 }
@@ -1141,6 +1180,7 @@ export function createFinanceRouter(scope: FinanceScope): RouterType {
   // whose app has no such screen, where a 403 would suggest "ask an admin".
   if (scope.editComptesKey) {
     router.get('/finance/comptes/:id/historique', (req, res) => handleCompteHistorique(scope, req, res))
+    router.get('/finance/comptes/:id/ecritures', (req, res) => handleCompteEcritures(scope, req, res))
     router.patch('/finance/comptes/:id', (req, res) => handleComptePatch(scope, req, res))
   }
 
