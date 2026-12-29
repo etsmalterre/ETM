@@ -19,7 +19,7 @@ dans Sage, le même message revient et récupère :
   dans la journée, il prend aussi ses documents (une minute).
 Le reste de la journée, il ne fait plus rien.
 
-Près de l'horloge, clic droit sur la tête de Tricobot :
+Près de l'horloge, clic droit sur l'icône de Sage (le rond « 50 ») :
 - en haut, la date de la dernière récupération ;
 - « Récupérer maintenant » pour ne pas attendre demain ;
 - « Voir le journal » si quelque chose ne va pas.

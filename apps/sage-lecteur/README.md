@@ -13,7 +13,7 @@ Lit les écritures et les documents de Sage 50 (ex Ciel) et les envoie à l'API 
 - **Le panneau** (`Panneau`, en bas à droite de l'écran de Sage, Tricobot, couleurs de Malterre) dit de ne pas toucher à Sage,
   coche chaque étape, annonce la fin et se ferme seul. Un échec ne demande rien à la personne : ni rouge, ni alarme.
   Le voir sans Sage ni ETM : `LecteurSage.exe --apercu [echec]`.
-- **Icône près de l'horloge** : dernière récupération de chaque chose, « Récupérer maintenant » (tout, sans attendre demain).
+- **Icône près de l'horloge** : celle de Sage, prise dans son programme sur le poste (Vincent : « c'est un connecteur Sage ») ; dernière récupération de chaque chose, « Récupérer maintenant » (tout, sans attendre demain).
 - Durées mesurées sur le PC de Vincent : écritures 100 s en relecture complète (une par jour), 15 s sinon ; documents 50 s.
 
 - **Installer** : `installer.ps1 -Api <adresse> -Cle <SAGE_TOKEN>` ; sans argument pour recompiler ; `-Retirer`.

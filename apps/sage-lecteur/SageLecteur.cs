@@ -389,6 +389,18 @@ static class Programme {
     });
   }
 
+  // Près de l'horloge, l'icône de Sage (Vincent, 2026-12-29 : « c'est un connecteur Sage » ; Tricobot reste sur le panneau).
+  // Prise dans le programme de Sage installé sur ce poste : rien de Sage n'est copié ici. Null si on ne le trouve pas.
+  static Icon IconeSage() {
+    try {
+      string clsid = Microsoft.Win32.Registry.GetValue(@"HKEY_CLASSES_ROOT\CielGestionCommerciale.Application\CLSID", "", null) as string;
+      string exe = clsid == null ? null : Microsoft.Win32.Registry.GetValue(@"HKEY_CLASSES_ROOT\CLSID\" + clsid + @"\LocalServer32", "", null) as string;
+      int i = exe == null ? -1 : exe.IndexOf(".exe", StringComparison.OrdinalIgnoreCase); if (i < 0) return null;
+      exe = exe.Substring(0, i + 4).Trim().Trim('"');
+      return File.Exists(exe) ? Icon.ExtractAssociatedIcon(exe) : null;
+    } catch (Exception) { return null; }
+  }
+
   // Montre le panneau sans toucher à Sage ni à ETM : --apercu [echec].
   static int Apercu(bool echec) {
     var p = Ouvrir(IntPtr.Zero, DOSSIERS[0], true, true); int t = 0;
@@ -426,7 +438,7 @@ static class Programme {
       menu.Items.Add("Voir le journal", null, (s, e) => { string f = Path.Combine(Dossier, "journal.txt"); if (File.Exists(f)) Process.Start("notepad.exe", "\"" + f + "\""); });
       menu.Items.Add("Quitter", null, (s, e) => Application.Exit());
       var tete = Panneau.Mascotte(32) as Bitmap;
-      icone = new NotifyIcon { Icon = tete != null ? Icon.FromHandle(tete.GetHicon()) : SystemIcons.Information, Text = "Lecteur Sage : attend Sage", ContextMenuStrip = menu, Visible = true };
+      icone = new NotifyIcon { Icon = IconeSage() ?? (tete != null ? Icon.FromHandle(tete.GetHicon()) : SystemIcons.Information), Text = "Lecteur Sage : attend Sage", ContextMenuStrip = menu, Visible = true };
       SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
       int vu = 0; string affiche = null; DateTime depuis = DateTime.MinValue;
       var horloge = new System.Windows.Forms.Timer { Interval = 3000 };
