@@ -12,16 +12,18 @@
    une fenêtre s'ouvre dans Sage et se referme toute seule.
    Il se termine par « C'est terminé ».
 
-C'est fini. Ensuite, une fois par jour, à l'ouverture d'un dossier
-dans Sage, le même message revient et récupère :
-- les écritures d'Ets Malterre et de Tricotage Malterre ;
-- les documents (PDF) du dossier ouvert. Si tu ouvres l'autre dossier
-  dans la journée, il prend aussi ses documents (une minute).
+C'est fini. Ensuite, à l'ouverture d'un dossier dans Sage, le même
+message revient :
+- chaque jour, une petite récupération : les écritures d'Ets Malterre
+  et de Tricotage Malterre (une trentaine de secondes) ;
+- une fois par semaine, la grande : toutes les écritures relues et les
+  documents (PDF) du dossier ouvert (deux à trois minutes). Le message
+  dit « C'est la grande récupération de la semaine ».
 Le reste de la journée, il ne fait plus rien.
 
 Près de l'horloge, clic droit sur l'icône de Sage (le rond « 50 ») :
 - en haut, la date de la dernière récupération ;
-- « Récupérer maintenant » pour ne pas attendre demain ;
+- « Tout récupérer maintenant » pour ne pas attendre la semaine ;
 - « Voir le journal » si quelque chose ne va pas.
 
 Le programme n'écrit et ne supprime jamais rien dans Sage.

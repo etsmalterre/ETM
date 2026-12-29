@@ -2,19 +2,24 @@
 
 Lit les écritures et les documents de Sage 50 (ex Ciel) et les envoie à l'API (`/api/sage`). Il n'écrit jamais dans Sage.
 
-## Quand : une récupération par jour, devant la personne (Vincent, 2026-12-29)
+## Quand : une petite récupération par jour, une grosse par semaine, devant la personne (Vincent, 2026-12-29)
 
 - **Déclencheur** : un dossier de `DOSSIERS` affiché dans Sage, à l'accueil, sans fenêtre de travail, et quelqu'un au clavier
   (jamais devant un poste vide : Sage resté ouvert la nuit attend le matin).
-- **Ce qui part** : les écritures de TOUS les dossiers (`ecritures.txt`), puis les documents du dossier AFFICHÉ
-  (`documents-<nom>.txt`), chacun une fois par jour. Ouvrir l'autre dossier dans la journée ne prend que ses documents.
-  Plus de relecture toutes les 30 minutes.
-- **Échec** : un seul autre essai, une heure plus tard ; sans écritures réussies, pas de documents.
-- **Le panneau** (`Panneau`, en bas à droite de l'écran de Sage, Tricobot, couleurs de Malterre) dit de ne pas toucher à Sage,
-  coche chaque étape, annonce la fin et se ferme seul. Un échec ne demande rien à la personne : ni rouge, ni alarme.
-  Le voir sans Sage ni ETM : `LecteurSage.exe --apercu [echec]`.
-- **Icône près de l'horloge** : celle de Sage, prise dans son programme sur le poste (Vincent : « c'est un connecteur Sage ») ; dernière récupération de chaque chose, « Récupérer maintenant » (tout, sans attendre demain).
-- Durées mesurées sur le PC de Vincent : écritures 100 s en relecture complète (une par jour), 15 s sinon ; documents 50 s.
+- **La petite, chaque jour** (`ecritures.txt`) : les écritures de TOUS les dossiers, en ne relisant que les mouvements modifiés.
+  Une trentaine de secondes, rien ne s'ouvre dans Sage. Plus de relecture toutes les 30 minutes.
+- **La grosse, sept jours après la dernière réussie** (pas un jour fixe) : les écritures relues en entier (date en tête de
+  `memoire-<nom>.txt`) et les documents du dossier AFFICHÉ (`documents-<nom>.txt`, chaque dossier a sa semaine). Deux à trois minutes.
+  ⚠️ Un lettrage ne change pas la date de modification de son mouvement (vérifié le 2026-12-29 : 529 lignes d'Ets Malterre
+  lettrées après la dernière modification) : il n'arrive dans ETM qu'à la relecture complète. Un PDF aussi attend la grosse.
+- **Échec** : un seul autre essai, une heure plus tard, puis le lendemain ; sans écritures réussies, pas de documents.
+- **Le panneau** (`Panneau`, en bas à droite de l'écran de Sage, Tricobot, couleurs de Malterre) dit de ne pas toucher à Sage et
+  pour combien de temps, coche chaque étape, annonce la fin et se ferme seul. Un échec ne demande rien à la personne : ni rouge,
+  ni alarme. Le voir sans Sage ni ETM : `LecteurSage.exe --apercu [petite] [echec]`.
+- **Icône près de l'horloge** : celle de Sage, prise dans son programme sur le poste (Vincent : « c'est un connecteur Sage ») ;
+  dernier essai de chaque chose et date des prochains documents ; « Tout récupérer maintenant » = la grosse, sans attendre.
+- **Ce que ferait le prochain passage**, sans rien faire : `LecteurSage.exe --etat | more`.
+- Durées mesurées sur le PC de Vincent : écritures 12 s (100 s relues en entier), documents 50 s, 15 s d'attente avant.
 
 - **Installer** : `installer.ps1 -Api <adresse> -Cle <SAGE_TOKEN>` ; sans argument pour recompiler ; `-Retirer`.
 - **Autre PC** : `preparer-cle-usb.ps1 -Vers <dossier>` (contient la clé : à effacer après usage).

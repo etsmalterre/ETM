@@ -1,5 +1,6 @@
-﻿// Lecteur Sage : une fois par jour, quand un dossier de DOSSIERS est ouvert dans Sage 50 (ex Ciel), lit les écritures de tous
-// les dossiers de DOSSIERS, puis les documents du dossier affiché, et les envoie à l'API MPS. Un panneau le dit à la personne.
+﻿// Lecteur Sage : quand un dossier de DOSSIERS est ouvert dans Sage 50 (ex Ciel), envoie à l'API MPS, devant la personne (un panneau) :
+// - chaque jour, la petite récupération : les écritures de tous les dossiers de DOSSIERS, en ne relisant que ce qui a changé ;
+// - une fois par semaine, la grosse : les écritures relues en entier, et les documents du dossier affiché.
 // Pour les écritures, Sage rend un dossier à partir de son chemin, sans changer ce qui est à l'écran.
 // Se compile avec le compilateur livré avec Windows (C# 5), en 32 bits comme Sage : voir installer.ps1.
 //
@@ -48,7 +49,8 @@ static class Programme {
   const int MVT_NUMERO = 1, MVT_MODIFIE = 44, LIGNE_MOUVEMENT = 1;
   static readonly string[] CHAMPS = { "NumUnic=2", "NumMvt=1", "NumLic=3", "DtEc=4", "CdeJrn=8", "CdeCpt=6", "LibLic=5", "NumPic=10", "MtDeb=13", "MtCred=14", "DtEch=17", "CdeLet=25", "DtLet=26", "CdeAna=21", "Status=29" };
   // APRES_AFFICHAGE : le temps que Sage finisse d'ouvrir le dossier. ABSENTE : personne au clavier depuis ce temps = poste vide.
-  static readonly TimeSpan ENTRE_COMPLETES = TimeSpan.FromHours(20), APRES_AFFICHAGE = TimeSpan.FromSeconds(15), APRES_ECHEC = TimeSpan.FromHours(1), ABSENTE = TimeSpan.FromMinutes(3);
+  // SEMAINE : la grosse récupération revient sept jours après la dernière réussie (Vincent, 2026-12-29), pas un jour fixe.
+  static readonly TimeSpan SEMAINE = TimeSpan.FromDays(7), APRES_AFFICHAGE = TimeSpan.FromSeconds(15), APRES_ECHEC = TimeSpan.FromHours(1), ABSENTE = TimeSpan.FromMinutes(3);
   static readonly string Dossier = AppDomain.CurrentDomain.BaseDirectory;
 
   delegate bool Rappel(IntPtr h, IntPtr l);
@@ -65,6 +67,8 @@ static class Programme {
     var d = new DerniereSaisie { Taille = 8 };
     return GetLastInputInfo(ref d) && unchecked((uint)Environment.TickCount - d.Quand) < ABSENTE.TotalMilliseconds;
   }
+
+  static bool Recente(DateTime quand) { return DateTime.Today - quand.Date < SEMAINE; }
 
   static void Note(string t) {
     try {
@@ -180,7 +184,7 @@ static class Programme {
       var t = (ISageTable)(lignes = ((ISageDoc)doc).OpenTable(TABLE_LIGNES));
       nombre = t.NbN(); int relus = 0;
       var m = tout ? null : Memoire.Charger(nom);
-      if (m != null && DateTime.Now - m.Complete < ENTRE_COMPLETES) {
+      if (m != null && Recente(m.Complete)) { // sinon tout est relu : c'est là qu'un lettrage se voit, il ne change pas la date du mouvement
         if (MettreAJour(m, modifie, t, nombre, out relus)) quoi = relus + " mouvement(s) relu(s)";
         else { m = null; quoi = "tout relu (doute)"; }
       } else { m = null; quoi = "tout relu"; }
@@ -227,13 +231,13 @@ static class Programme {
 
   // Un passage complet, dans un processus à part : si Sage ne répond pas, seul ce processus est arrêté.
   // Un dossier qui échoue n'empêche pas les autres.
-  static int UnPassage() {
+  static int UnPassage(bool tout) {
     int code = 0;
     foreach (string nom in DOSSIERS) {
       try {
         if (Titres().Count == 0) { Note("rien à lire : Sage n'est pas ouvert"); return 2; }
         string quoi; int nombre; var w = Stopwatch.StartNew();
-        string json = Lire(nom, false, out quoi, out nombre); long lu = w.ElapsedMilliseconds;
+        string json = Lire(nom, tout, out quoi, out nombre); long lu = w.ElapsedMilliseconds;
         Note(nom + " : " + nombre + " lignes, " + quoi + ", " + lu + " ms, " + Envoyer(nom, json, nombre));
       } catch (Exception e) { code = 1; Note(nom + " : ÉCHEC, " + e.Message); }
     }
@@ -304,8 +308,8 @@ static class Programme {
     catch (Exception e) { Note(nom + " : DOCUMENTS, ÉCHEC, " + e.Message + (zip != null ? " (archive gardée : " + zip + ")" : "")); return 1; }
   }
 
-  // ---- Une fois par jour (Vincent, 2026-12-24 et 2026-12-29) : « ecritures » pour tous les dossiers ensemble,
-  // « documents-<nom> » pour chaque dossier. Après un échec, un seul autre essai, une heure plus tard.
+  // ---- Le dernier essai de chaque chose : « ecritures » (tous les dossiers ensemble, une fois par jour) et « documents-<nom> »
+  // (chaque dossier, une fois par semaine). Après un échec, un seul autre essai, une heure plus tard, puis le lendemain.
   static string FichierJour(string cle) { return Path.Combine(Dossier, cle + ".txt"); }
   static bool DernierEssai(string cle, out DateTime quand, out bool fait, out int essais) {
     quand = DateTime.MinValue; fait = false; essais = 0;
@@ -316,9 +320,18 @@ static class Programme {
     } catch (IOException) { return false; }
   }
   static bool FaitAujourdhui(string cle) { DateTime q; bool fait; int n; return DernierEssai(cle, out q, out fait, out n) && fait && q.Date == DateTime.Today; }
-  static bool AFaire(string cle) {
-    DateTime q; bool fait; int n; if (!DernierEssai(cle, out q, out fait, out n) || q.Date != DateTime.Today) return true;
-    return !fait && n < 2 && DateTime.Now > q + APRES_ECHEC;
+  static bool AFaire(string cle, bool chaqueSemaine) {
+    DateTime q; bool fait; int n; if (!DernierEssai(cle, out q, out fait, out n)) return true;
+    if (fait) return chaqueSemaine ? !Recente(q) : q.Date != DateTime.Today;
+    return q.Date != DateTime.Today || (n < 2 && DateTime.Now > q + APRES_ECHEC);
+  }
+  // Vrai si le prochain passage relira en entier au moins un dossier (la règle de Lire) : pour l'annoncer à la personne.
+  static bool RelectureComplete() {
+    foreach (string nom in DOSSIERS) {
+      try { var l = File.ReadLines(Path.Combine(Dossier, "memoire-" + nom + ".txt"), Encoding.UTF8).Take(2).ToArray(); if (l.Length < 2 || !Recente(new DateTime(long.Parse(l[1])))) return true; }
+      catch (Exception) { return true; }
+    }
+    return false;
   }
   static bool Reessaiera(string cle) { DateTime q; bool fait; int n; return DernierEssai(cle, out q, out fait, out n) && q.Date == DateTime.Today && !fait && n < 2; }
   static void Marquer(string cle, int code) {
@@ -326,9 +339,9 @@ static class Programme {
     if (code == 4) essais = 2; // Sage s'est figé : plus rien aujourd'hui
     File.WriteAllText(FichierJour(cle), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "|" + (code == 0 ? "fait" : "échec") + "|" + essais);
   }
-  static string Etat(string cle) {
+  static string Etat(string cle, bool chaqueSemaine) {
     DateTime q; bool fait; int n; if (!DernierEssai(cle, out q, out fait, out n)) return "pas encore";
-    return (q.Date == DateTime.Today ? "aujourd'hui" : "le " + q.ToString("dd/MM")) + " à " + q.ToString("HH:mm") + (fait ? "" : ", sans succès");
+    return (q.Date == DateTime.Today ? "aujourd'hui" : "le " + q.ToString("dd/MM")) + " à " + q.ToString("HH:mm") + (!fait ? ", sans succès" : chaqueSemaine ? ", prochains à partir du " + (q.Date + SEMAINE).ToString("dd/MM") : "");
   }
   static string De(string nom) { return ("AEIOUYaeiouyÉé".IndexOf(nom[0]) >= 0 ? "d'" : "de ") + nom; }
 
@@ -342,12 +355,16 @@ static class Programme {
   }
 
   // ---- Ce que la personne voit. Les mêmes mots pour le vrai passage et pour --apercu.
-  static Panneau Ouvrir(IntPtr sage, string nom, bool ecritures, bool documents) {
+  // `complete` : les écritures seront relues en entier.
+  static Panneau Ouvrir(IntPtr sage, string nom, bool ecritures, bool documents, bool complete) {
     var etapes = new List<string>();
-    if (ecritures) etapes.Add("Écritures " + string.Join(" et ", DOSSIERS.Select(d => De(d))));
+    if (ecritures) etapes.Add((complete ? "Toutes les écritures" : "Écritures nouvelles") + " des deux sociétés");
     if (documents) etapes.Add("Documents (PDF) " + De(nom));
+    // Mesuré sur le PC de Vincent le 2026-12-29 : 15 s d'attente, écritures 12 s (100 s relues en entier), documents 50 s.
+    int s = 15 + (!ecritures ? 0 : complete ? 100 : 12) + (documents ? 50 : 0);
+    string duree = s < 45 ? "une trentaine de secondes" : s < 90 ? "environ une minute" : s < 150 ? "environ deux minutes" : "deux à trois minutes";
     var p = new Panneau((sage != IntPtr.Zero ? Screen.FromHandle(sage) : Screen.PrimaryScreen).WorkingArea, "Je récupère les données de Sage pour ETM",
-      "Ne touche pas à Sage pendant ce temps : " + (ecritures && documents ? "deux à trois minutes" : "une à deux minutes") + ". Je te préviens dès que c'est fini.", etapes.ToArray());
+      (s < 90 ? "" : "C'est la grande récupération de la semaine. ") + "Ne touche pas à Sage pendant ce temps : " + duree + ". Je te préviens dès que c'est fini.", etapes.ToArray());
     p.Show(); return p;
   }
   // `rate` : null, « ecritures » ou « documents ». Un échec ne demande rien à la personne : ni rouge, ni alarme.
@@ -359,17 +376,18 @@ static class Programme {
 
   // La récupération, devant la personne : les écritures de tous les dossiers, puis les documents du dossier affiché.
   // Les écritures d'abord : elles disent aussi que Sage va bien. Sans elles, les documents attendent le prochain essai.
+  // `tout` : les écritures sont relues en entier même si la semaine n'est pas passée (« Tout récupérer maintenant »).
   static NotifyIcon icone; static bool occupe;
-  static void Collecter(string nom, bool ecritures, bool documents, DateTime pasAvant) {
+  static void Collecter(string nom, bool ecritures, bool documents, DateTime pasAvant, bool tout) {
     occupe = true; icone.Text = "Lecteur Sage : récupération en cours";
-    var p = Ouvrir(Ecran.Fenetre(NumeroSage()), nom, ecritures, documents);
+    var p = Ouvrir(Ecran.Fenetre(NumeroSage()), nom, ecritures, documents, ecritures && (tout || RelectureComplete()));
     var ui = SynchronizationContext.Current;
     ThreadPool.QueueUserWorkItem(_ => {
       var attente = pasAvant - DateTime.Now; if (attente > TimeSpan.Zero) Thread.Sleep(attente);
       int i = 0; string rate = null;
       if (ecritures) {
         int n = i++; ui.Post(x => p.Etape(n, Panneau.EN_COURS), null);
-        int code = Enfant("--une-fois", 600000); Marquer("ecritures", code); if (code != 0) rate = "ecritures";
+        int code = Enfant(tout ? "--une-fois tout" : "--une-fois", 600000); Marquer("ecritures", code); if (code != 0) rate = "ecritures";
         ui.Post(x => p.Etape(n, code == 0 ? Panneau.FAIT : Panneau.ECHEC), null);
       }
       if (documents) {
@@ -401,15 +419,14 @@ static class Programme {
     } catch (Exception) { return null; }
   }
 
-  // Montre le panneau sans toucher à Sage ni à ETM : --apercu [echec].
-  static int Apercu(bool echec) {
-    var p = Ouvrir(IntPtr.Zero, DOSSIERS[0], true, true); int t = 0;
+  // Montre le panneau sans toucher à Sage ni à ETM : --apercu [petite] [echec]. Sans « petite », la grosse récupération.
+  static int Apercu(bool petite, bool echec) {
+    var p = Ouvrir(IntPtr.Zero, DOSSIERS[0], true, !petite, !petite); int t = 0, dernier = petite ? 0 : 1;
     var h = new System.Windows.Forms.Timer { Interval = 4000 };
     h.Tick += (s, e) => {
-      t++;
-      if (t == 1) p.Etape(0, Panneau.EN_COURS);
-      else if (t == 2) { p.Etape(0, Panneau.FAIT); p.Etape(1, Panneau.EN_COURS); }
-      else if (t == 3) { h.Stop(); p.Etape(1, echec ? Panneau.ECHEC : Panneau.FAIT); Conclure(p, echec ? "documents" : null, true); }
+      if (t > 0) p.Etape(t - 1, t - 1 == dernier && echec ? Panneau.ECHEC : Panneau.FAIT);
+      if (t <= dernier) p.Etape(t++, Panneau.EN_COURS);
+      else { h.Stop(); Conclure(p, !echec ? null : petite ? "ecritures" : "documents", true); }
     };
     p.FormClosed += (s, e) => Application.Exit(); h.Start(); Application.Run();
     return 0;
@@ -417,22 +434,30 @@ static class Programme {
 
   [STAThread]
   static int Main(string[] args) {
-    if (args.Length > 0 && args[0] == "--une-fois") return UnPassage();
+    if (args.Length > 0 && args[0] == "--une-fois") return UnPassage(args.Contains("tout"));
     if (args.Length >= 2 && args[0] == "--documents") return Documents(args[1], !args.Contains("sans-refaire"));
     if (args.Length == 4 && args[0] == "--essai") return Essai(args[1], args[2], args[3] == "tout");
     // Net à l'écran pour ce qui s'affiche ; pas pour les passages ci-dessus, où Ecran.cs compare des positions à l'écran.
     SetProcessDPIAware(); Application.EnableVisualStyles();
-    if (args.Length > 0 && args[0] == "--apercu") return Apercu(args.Contains("echec"));
+    if (args.Length > 0 && args[0] == "--apercu") return Apercu(args.Contains("petite"), args.Contains("echec"));
+    if (args.Length > 0 && args[0] == "--etat") { // ce que ferait le prochain passage, sans rien faire : LecteurSage.exe --etat | more
+      // un programme sans console : on écrit dans la sortie telle qu'elle est redirigée
+      using (var o = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false))) {
+        o.WriteLine("écritures : " + (AFaire("ecritures", false) ? "à faire maintenant" : "pas maintenant") + " (dernier essai : " + Etat("ecritures", false) + "), " + (RelectureComplete() ? "relues en entier" : "ce qui a changé seulement"));
+        foreach (var d in DOSSIERS) o.WriteLine("documents " + De(d) + " : " + (AFaire("documents-" + d, true) ? "à faire maintenant" : "pas maintenant") + " (dernier essai : " + Etat("documents-" + d, true) + ")");
+      }
+      return 0;
+    }
     bool seul; using (var verrou = new Mutex(true, "MalterreLecteurSage", out seul)) {
       if (!seul) return 0;
       var menu = new ContextMenuStrip();
       var cles = new[] { "ecritures" }.Concat(DOSSIERS.Select(d => "documents-" + d)).ToArray();
       foreach (var c in cles) menu.Items.Add(c).Enabled = false;
-      menu.Opening += (s, e) => { for (int i = 0; i < cles.Length; i++) menu.Items[i].Text = (i == 0 ? "Écritures" : "Documents " + De(DOSSIERS[i - 1])) + " : " + Etat(cles[i]); };
+      menu.Opening += (s, e) => { for (int i = 0; i < cles.Length; i++) menu.Items[i].Text = (i == 0 ? "Écritures" : "Documents " + De(DOSSIERS[i - 1])) + " : " + Etat(cles[i], i > 0); };
       menu.Items.Add(new ToolStripSeparator());
-      menu.Items.Add("Récupérer maintenant", null, (s, e) => {
+      menu.Items.Add("Tout récupérer maintenant", null, (s, e) => {
         int sage = NumeroSage(); string nom = sage == 0 ? null : Ecran.DossierLibre(sage);
-        if (nom != null && Array.IndexOf(DOSSIERS, nom) >= 0 && !occupe) Collecter(nom, true, true, DateTime.Now);
+        if (nom != null && Array.IndexOf(DOSSIERS, nom) >= 0 && !occupe) Collecter(nom, true, true, DateTime.Now, true);
         else icone.ShowBalloonTip(6000, "Lecteur Sage", occupe ? "Une récupération est déjà en cours." : "Ouvre Ets Malterre ou Tricotage Malterre dans Sage, ferme les fenêtres de travail, puis réessaie.", ToolTipIcon.Warning);
       });
       menu.Items.Add("Voir le journal", null, (s, e) => { string f = Path.Combine(Dossier, "journal.txt"); if (File.Exists(f)) Process.Start("notepad.exe", "\"" + f + "\""); });
@@ -452,8 +477,8 @@ static class Programme {
         if (nom == null || Array.IndexOf(DOSSIERS, nom) < 0) { affiche = null; return; }
         if (nom != affiche) { affiche = nom; depuis = DateTime.Now; return; } // vu une première fois : on attend de le revoir
         if (!Presente()) return;
-        bool ecritures = AFaire("ecritures"), documents = AFaire("documents-" + nom) && (ecritures || FaitAujourdhui("ecritures"));
-        if (ecritures || documents) Collecter(nom, ecritures, documents, depuis + APRES_AFFICHAGE);
+        bool ecritures = AFaire("ecritures", false), documents = AFaire("documents-" + nom, true) && (ecritures || FaitAujourdhui("ecritures"));
+        if (ecritures || documents) Collecter(nom, ecritures, documents, depuis + APRES_AFFICHAGE, false);
       };
       horloge.Start(); Note("démarré");
       Application.Run();
