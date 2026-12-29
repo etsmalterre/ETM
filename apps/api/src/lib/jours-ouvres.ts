@@ -18,16 +18,30 @@ function paques(annee: number): number {
   return Date.UTC(annee, mois - 1, jour)
 }
 
+/** French public holidays of a year with their names, in date order. */
+export function nomsFeries(annee: number): { jour: string; nom: string }[] {
+  const p = paques(annee)
+  return [
+    { jour: `${annee}0101`, nom: 'Jour de l’An' },
+    { jour: versYmd(p + DAY), nom: 'Lundi de Pâques' },
+    { jour: `${annee}0501`, nom: 'Fête du Travail' },
+    { jour: `${annee}0508`, nom: 'Victoire 1945' },
+    { jour: versYmd(p + 39 * DAY), nom: 'Ascension' },
+    { jour: versYmd(p + 50 * DAY), nom: 'Lundi de Pentecôte' },
+    { jour: `${annee}0714`, nom: 'Fête nationale' },
+    { jour: `${annee}0815`, nom: 'Assomption' },
+    { jour: `${annee}1101`, nom: 'Toussaint' },
+    { jour: `${annee}1111`, nom: 'Armistice 1918' },
+    { jour: `${annee}1225`, nom: 'Noël' },
+  ].sort((a, b) => a.jour.localeCompare(b.jour))
+}
+
 const cacheFeries = new Map<number, Set<string>>()
 /** French public holidays of a year. */
 export function joursFeries(annee: number): Set<string> {
   let s = cacheFeries.get(annee)
   if (s) return s
-  const p = paques(annee)
-  s = new Set([
-    `${annee}0101`, `${annee}0501`, `${annee}0508`, `${annee}0714`, `${annee}0815`, `${annee}1101`, `${annee}1111`, `${annee}1225`,
-    versYmd(p + DAY), versYmd(p + 39 * DAY), versYmd(p + 50 * DAY), // lundi de Pâques, Ascension, lundi de Pentecôte
-  ])
+  s = new Set(nomsFeries(annee).map((f) => f.jour))
   cacheFeries.set(annee, s)
   return s
 }

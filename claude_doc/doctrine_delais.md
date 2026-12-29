@@ -14,6 +14,7 @@ Malterre est un intermédiaire qui met en mouvement filateurs et sous-traitants.
 - Les gens ne voient jamais de « jours ouvrés » : les écrans et les commandes affichent des **dates** (et des semaines).
 - Raison : compté en calendaire, le délai MATEL d'une commande passée en juillet vaut 53 jours (médiane) contre 22 sur l'année ; en jours ouvrés, fermeture d'août retirée, il vaut 18 contre 15. Avec les fermetures dans le calendrier, une commande de juillet enjambe août toute seule, sans règle spéciale.
 - Chaque partenaire a donc un **calendrier de fermetures** (une à deux lignes par an).
+- **Malterre a le sien** (2026-12-29, console Administration › Usine, `fermeture_usine`) : un seul calendrier pour l'usine. Il compte dans les jours ouvrés de Malterre (contrôle qualité, réserve, marge) et dans ceux de Tricotage Malterre, qui est dans les mêmes murs : ses fermetures s'ajoutent à celles saisies sur sa fiche.
 
 ## 2. Les standards
 

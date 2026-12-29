@@ -1216,9 +1216,12 @@ function EcransTab({
               />
               <Icon className="h-4 w-4 text-primary flex-shrink-0" />
               <p className="text-xs font-bold text-primary uppercase tracking-wide">{item.title}</p>
-              <Badge variant="secondary" className="text-xs ml-auto tabular-nums">
-                {visibleScreens}/{item.submenus.length}
-              </Badge>
+              {/* A menu without screens (the console's Usine) is its switch alone. */}
+              {item.submenus.length > 0 && (
+                <Badge variant="secondary" className="text-xs ml-auto tabular-nums">
+                  {visibleScreens}/{item.submenus.length}
+                </Badge>
+              )}
             </label>
             {on && item.submenus.length > 0 && (
               <div className="divide-y divide-border/60">

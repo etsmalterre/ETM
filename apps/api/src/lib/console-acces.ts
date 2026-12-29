@@ -11,7 +11,7 @@
 import type { NextFunction, Request, RequestHandler, Response } from 'express'
 import { isEffectiveAdmin } from './auth.js'
 import { estMembreConsole } from './utilisateur-apps.js'
-import { droitsConsole, type EntiteConsole, type SectionConsole } from './console-droits.js'
+import { droitsConsole, menuConsoleOuvert, type EntiteConsole, type MenuGlobalConsole, type SectionConsole } from './console-droits.js'
 
 /** 401 without a session, 404 for a non-member (the console does not exist
  *  for them, like RH). `sauf`: paths of the router left open. `section`: the
@@ -33,6 +33,24 @@ export function exigerConsole(sauf?: RegExp, section?: readonly [EntiteConsole, 
         const ouvre = await droitsConsole(req.userId, admin)
         if (sections.some((s) => ouvre(entite, s))) { next(); return }
       }
+      res.status(404).json({ error: 'not found' })
+    } catch (err) {
+      next(err)
+    }
+  }
+}
+
+/** The same gate for a menu of no entity (Usine, Vincent 2026-12-29): a member
+ *  of the console holding the menu's grant, or 404. */
+export function exigerMenuConsole(menu: MenuGlobalConsole): RequestHandler {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    if (req.userId === undefined) {
+      res.status(401).json({ error: 'non_connecte' })
+      return
+    }
+    try {
+      const admin = isEffectiveAdmin(req)
+      if (await estMembreConsole(req.userId, admin) && await menuConsoleOuvert(req.userId, admin, menu)) { next(); return }
       res.status(404).json({ error: 'not found' })
     } catch (err) {
       next(err)

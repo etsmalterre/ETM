@@ -95,8 +95,9 @@ import { userEmailsRouter } from './routes/user-emails.js'
 import { userProfilesRouter } from './routes/user-profiles.js'
 import { query, dbBackend, dbName } from './lib/hfsql-auto.js'
 import { attachUser } from './lib/auth.js'
-import { exigerConsole, POINTS_TABLEAU_DE_BORD } from './lib/console-acces.js'
+import { exigerConsole, exigerMenuConsole, POINTS_TABLEAU_DE_BORD } from './lib/console-acces.js'
 import { inventaireRouter } from './routes/inventaire.js'
+import { usineRouter } from './routes/usine.js'
 import { createFacturesRecuesRouter } from './routes/factures-recues.js'
 import { exigerExpe } from './lib/expe-acces.js'
 import { expeRouter } from './routes/expe.js'
@@ -324,6 +325,8 @@ app.use('/api/charge-ops', exigerConsole(undefined, ['etm', 'charge']), createCh
 app.use('/api/rh', exigerConsole(), rhRouter)
 // Console Administration › Inventaire: the yearly stock inventory (ETS Malterre).
 app.use('/api/inventaire', exigerConsole(undefined, ['etm', 'inventaire']), inventaireRouter)
+// Console Administration › Usine: the factory's closures, one calendar for the building.
+app.use('/api/usine', exigerMenuConsole('usine'), usineRouter)
 // Console Administration › Comptabilité › Factures reçues: one router per company.
 app.use('/api/factures-recues', exigerConsole(undefined, ['etm', 'compta_factures']), createFacturesRecuesRouter(1))
 app.use('/api/factures-recues-trm', exigerConsole(undefined, ['trm', 'compta_factures']), createFacturesRecuesRouter(2))

@@ -80,6 +80,7 @@ export const AUTOMATES: readonly AutomateDef[] = [
     declencheur: 'Toutes les heures : recalcule les 7 prochains jours et met le NVR à jour s’il diffère.',
     lit: [
       'Le planning de l’atelier TRM (Planning atelier, toutes les équipes planifiées, régleurs compris) de la semaine en cours et des deux suivantes.',
+      'Les fermetures de l’usine déclarées dans la console (Usine).',
       'Le réglage des notifications de chaque caméra en ligne sur le NVR Reolink (10.10.40.10).',
     ],
     ecritures: [
@@ -89,7 +90,7 @@ export const AUTOMATES: readonly AutomateDef[] = [
       'Avant chaque écriture, le réglage complet de chaque caméra est gardé dans l’exécution.',
     ],
     abstention:
-      'Une semaine sans aucune équipe planifiée (planning pas encore saisi, ou fermeture) reprend le planning fixe d’avant : du vendredi 18 h au lundi 5 h. Une heure est considérée occupée dès qu’une équipe y travaille, avec une heure de marge avant et après. En passant de « actif » à un autre mode, l’automate remet une fois le planning fixe sur le NVR.',
+      'Un jour où l’usine est déclarée fermée (console, Usine) est en alerte toute la journée ; une équipe planifiée ce jour-là garde ses heures. Hors fermeture déclarée, une semaine sans aucune équipe planifiée (planning pas encore saisi) reprend le planning fixe d’avant : du vendredi 18 h au lundi 5 h. Une heure est considérée occupée dès qu’une équipe y travaille, avec une heure de marge avant et après. En passant de « actif » à un autre mode, l’automate remet une fois le planning fixe sur le NVR.',
     modes: {
       off: 'Ne fait rien. Le NVR garde le planning fixe.',
       essai: 'Calcule chaque heure ce qu’il changerait sur le NVR, n’écrit rien.',

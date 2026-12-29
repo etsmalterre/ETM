@@ -13,9 +13,17 @@
 // ⚠️ An ISO week of the horizon with NO planning row at all is uncertain (not
 // planned yet, or a holiday nobody entered): its slots take the fixed schedule
 // the NVR had before the automate, Fri 18:00 → Mon 05:00 (read on the NVR 2026-09-28).
+//
+// A day the factory is DECLARED closed (Console Administration › Usine,
+// lib/fermetures-usine.ts; v4, Vincent 2026-12-29) is closed all day, whatever
+// its week: the week of 28/12/2026, holidays with an empty planning, fell on
+// the fixed schedule and pushed nothing from Monday 5:00 to Friday 18:00. A
+// shift planned on such a day still wins on its own hours, margin included
+// (someone comes in to work), and the rest of the day alerts.
 
 import { HEURES_SEMAINE, indexHeure } from '../../reolink.js'
 import { partiesParis } from '../../pointage-etat.js'
+import type { Periode } from '../../jours-ouvres.js'
 
 export const MARGE_MS = 60 * 60_000
 const HEURE_MS = 60 * 60_000
@@ -50,16 +58,24 @@ export function lundiParis(ms: number): string {
 export interface Cible {
   /** 168 chars, NVR day order: '1' = push on (closed). */
   table: string
-  /** Mondays (`YYYY-MM-DD`) of the horizon's weeks with no planning row. */
+  /** Mondays (`YYYY-MM-DD`) of the horizon's weeks with no planning row, where
+   *  at least one hour took the fixed schedule (a week declared closed from end
+   *  to end is not one). */
   semainesNonPlanifiees: string[]
+  /** Days (`YYYY-MM-DD`) of the horizon the factory is declared closed. */
+  joursFermes: string[]
 }
 
-/** The motion table the planning asks for, from the current hour for 168 hours. */
-export function calculerCible(postes: readonly Poste[], nowMs: number): Cible {
+const deux = (n: number) => String(n).padStart(2, '0')
+
+/** The motion table the planning asks for, from the current hour for 168 hours.
+ *  `fermetures`: the factory's declared closures (YYYYMMDD, Paris days). */
+export function calculerCible(postes: readonly Poste[], nowMs: number, fermetures: readonly Periode[] = []): Cible {
   const fixe = tableFixe()
   const table = fixe.split('')
   const semainesPlanifiees = new Set(postes.map((p) => lundiParis(p.debutMs)))
   const nonPlanifiees = new Set<string>()
+  const joursFermes = new Set<string>()
   const depart = Math.floor(nowMs / HEURE_MS) * HEURE_MS
   // A DST day: the autumn's repeated hour writes its slot twice (the later
   // wins), the spring's missing hour keeps the fixed value.
@@ -68,15 +84,34 @@ export function calculerCible(postes: readonly Poste[], nowMs: number): Cible {
     const p = partiesParis(t)
     const idx = indexHeure(jourIso(p.y, p.mo, p.d), p.h)
     const lundi = lundiParis(t)
+    const occupe = postes.some((s) => s.debutMs - MARGE_MS < t + HEURE_MS && s.finMs + MARGE_MS > t)
+    const jour = `${p.y}${deux(p.mo)}${deux(p.d)}`
+    if (fermetures.some((f) => jour >= f.du && jour <= f.au)) {
+      joursFermes.add(`${p.y}-${deux(p.mo)}-${deux(p.d)}`)
+      table[idx] = occupe ? '0' : '1'
+      continue
+    }
     if (!semainesPlanifiees.has(lundi)) {
       nonPlanifiees.add(lundi)
       table[idx] = fixe[idx]
       continue
     }
-    const occupe = postes.some((s) => s.debutMs - MARGE_MS < t + HEURE_MS && s.finMs + MARGE_MS > t)
     table[idx] = occupe ? '0' : '1'
   }
-  return { table: table.join(''), semainesNonPlanifiees: [...nonPlanifiees].sort() }
+  return { table: table.join(''), semainesNonPlanifiees: [...nonPlanifiees].sort(), joursFermes: [...joursFermes].sort() }
+}
+
+/** Consecutive days (`YYYY-MM-DD`, sorted) as « du 28/12 au 03/01 », a single
+ *  day as « le 24/12 »; several runs joined by « , ». */
+export function plagesJours(jours: readonly string[]): string {
+  const fr = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
+  const runs: [string, string][] = []
+  for (const j of jours) {
+    const dernier = runs[runs.length - 1]
+    if (dernier && Date.parse(`${j}T00:00:00Z`) - Date.parse(`${dernier[1]}T00:00:00Z`) === 86_400_000) dernier[1] = j
+    else runs.push([j, j])
+  }
+  return runs.map(([a, b]) => (a === b ? `le ${fr(a)}` : `du ${fr(a)} au ${fr(b)}`)).join(', ')
 }
 
 type PushLu = { enable: number; scheduleEnable: number; schedule: { table: Record<string, string> } }

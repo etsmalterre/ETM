@@ -2,7 +2,8 @@
 // factory is closed, from the TRM atelier planning. Rules in regles.ts, NVR
 // client in lib/reolink.ts, doctrine in screen_notes.md § 13 « Automates ».
 //
-// A run: read planning_bonnetier (one flat SELECT) → NVR session: online
+// A run: read planning_bonnetier (one flat SELECT) and the factory's declared
+// closures (lib/fermetures-usine.ts, v4) → NVR session: online
 // channels + their push settings (the snapshot kept in the run) → target MD
 // table → channels that differ → essai: report only; actif: SetPushV20 on those
 // channels (scheduleEnable + the table of every detection a person left on;
@@ -14,11 +15,12 @@ import { createHash } from 'node:crypto'
 import { query } from '../../hfsql-auto.js'
 import { parseDtParisMs } from '../../pointage-etat.js'
 import { avecSession, canaux, ecrirePush, lirePush, plagesLisibles, ReolinkError, type PushCanal, type Session } from '../../reolink.js'
-import { calculerCible, conforme, coupeeALaMain, detectionsActives, lundiParis, tableFixe, tablesCibles, type Cible, type Poste } from './regles.js'
+import { calculerCible, conforme, coupeeALaMain, detectionsActives, lundiParis, plagesJours, tableFixe, tablesCibles, type Cible, type Poste } from './regles.js'
+import { periodesUsine } from '../../fermetures-usine.js'
 import type { Issue } from '../catalog.js'
 
 export const SLUG = 'videosurveillance'
-export const VERSION = 3
+export const VERSION = 4
 export const VERSIONS = [
   {
     version: 1,
@@ -34,6 +36,11 @@ export const VERSIONS = [
     version: 3,
     date: '2026-09-30',
     note: 'L’automate ne règle plus que les horaires. Les détections choisies dans l’application Reolink (mouvement, personne, véhicule, animal) sont respectées : une détection décochée n’est jamais rallumée, et toutes les détections cochées suivent le planning.',
+  },
+  {
+    version: 4,
+    date: '2026-12-29',
+    note: 'Un jour où l’usine est déclarée fermée (console, Usine) est en alerte toute la journée, même dans une semaine sans planning. Une équipe planifiée ce jour-là garde ses heures, avec l’heure de marge.',
   },
 ] as const
 
@@ -78,7 +85,9 @@ function vueCanal(canal: number, nom: string, push: PushCanal): VueCanal {
   return { canal, nom, enable: push.enable, scheduleEnable: push.scheduleEnable, detections, coupee: coupeeALaMain(push) }
 }
 
-const vueCible = (c: Cible) => ({ md: c.table, plages: plagesLisibles(c.table), semainesNonPlanifiees: c.semainesNonPlanifiees })
+/** `fermee`: the declared closed days of the horizon as the screen prints them
+ *  (« du 29/12 au 03/01 »), empty when there is none. */
+const vueCible = (c: Cible) => ({ md: c.table, plages: plagesLisibles(c.table), semainesNonPlanifiees: c.semainesNonPlanifiees, joursFermes: c.joursFermes, fermee: plagesJours(c.joursFermes) })
 
 const fmtLundi = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
 
@@ -116,14 +125,15 @@ const noteCoupees = (coupees: string[]) =>
 
 export async function executer(mode: 'essai' | 'actif', resultat: Record<string, unknown>): Promise<Issue> {
   const now = Date.now()
-  const postes = await lirePlanning(now)
+  const [postes, fermetures] = await Promise.all([lirePlanning(now), periodesUsine()])
   resultat.planning = { postes: postes.map((p) => ({ debut: new Date(p.debutMs).toISOString(), fin: new Date(p.finMs).toISOString() })) }
-  const cible = calculerCible(postes, now)
+  const cible = calculerCible(postes, now, fermetures)
   resultat.cible = vueCible(cible)
   const { changes, total, coupees } = await avecSession((s) => appliquer(s, cible.table, mode, resultat))
-  const repli = cible.semainesNonPlanifiees.length
-    ? ` Semaine du ${cible.semainesNonPlanifiees.map(fmtLundi).join(', du ')} sans planning : planning fixe.`
-    : ''
+  const repli = (cible.joursFermes.length ? ` Usine déclarée fermée ${plagesJours(cible.joursFermes)}.` : '')
+    + (cible.semainesNonPlanifiees.length
+      ? ` Semaine du ${cible.semainesNonPlanifiees.map(fmtLundi).join(', du ')} sans planning : planning fixe.`
+      : '')
   const empreinte = createHash('sha1').update(cible.table + changes.map((c) => c.canal).join(',')).digest('hex').slice(0, 12)
   const actives = total - coupees.length
   const aJour = actives === total ? `Les ${total} caméras sont déjà à jour.` : `${actives} caméra(s) sur ${total} déjà à jour.`
@@ -139,7 +149,7 @@ export async function executer(mode: 'essai' | 'actif', resultat: Record<string,
  *  the NVR would repeat every week, wrong. */
 export async function remettreFixe(resultat: Record<string, unknown>): Promise<Issue> {
   const table = tableFixe()
-  resultat.cible = { md: table, plages: plagesLisibles(table), semainesNonPlanifiees: [] }
+  resultat.cible = { md: table, plages: plagesLisibles(table), semainesNonPlanifiees: [], joursFermes: [], fermee: '' }
   const { changes, total, coupees } = await avecSession((s) => appliquer(s, table, 'actif', resultat))
   return changes.length
     ? { statut: 'applique', resume: `Planning fixe remis sur ${changes.length} caméra(s) sur ${total} (vendredi 18 h → lundi 5 h).${noteCoupees(coupees)}` }
@@ -149,7 +159,8 @@ export async function remettreFixe(resultat: Record<string, unknown>): Promise<I
 /** « État » tab: the NVR as it is now, and what the planning asks for now. */
 export async function etat() {
   const now = Date.now()
-  const cible = calculerCible(await lirePlanning(now), now)
+  const [postes, fermetures] = await Promise.all([lirePlanning(now), periodesUsine()])
+  const cible = calculerCible(postes, now, fermetures)
   const cameras = await avecSession(async (s) => {
     const liste = await canaux(s)
     const pushs = await lirePush(s, liste.map((c) => c.canal))

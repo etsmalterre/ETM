@@ -27,6 +27,7 @@
 import { ajouterJoursOuvres, dernierDepart, dernierOuvre, joursOuvresEntre, type Periode } from './jours-ouvres.js'
 import { CONTROLE_QUALITE_JOURS, RESERVE_MALTERRE_JOURS, fermetures, standards, tricotageJours, type StandardsSst } from './delais-standards.js'
 import { MATEL_IDSOUS_TRAITANT } from './pricing-sst.js'
+import { periodesUsine } from './fermetures-usine.js'
 import { SEUIL_EXPEDIE } from './statut-ligne-client.js'
 
 /** v1: no measured yarn délai yet (lib/fil-appro.ts later): 4 working weeks. */
@@ -128,7 +129,7 @@ export interface EntreeDelai {
   aujourdhui: string
   tricoteur: PartenaireDelai
   ennoblisseur: PartenaireDelai
-  /** Malterre's own closures (none recorded yet) */
+  /** Malterre's own closures: the factory's (Console Administration › Usine, lib/fermetures-usine.ts) */
   fermeturesMalterre?: Periode[]
   /** YYYYMMDD the date retained, for the doctrine's plan */
   dateRetenue?: string | null
@@ -395,11 +396,14 @@ export function ennoblissementApresTricotage(a: DelaiAuPlusTot | null | undefine
 export const TRICOTEUR_DEFAUT = 1
 export const ENNOBLISSEUR_DEFAUT = MATEL_IDSOUS_TRAITANT
 
-export async function partenairesParDefaut(): Promise<{ tricoteur: PartenaireDelai; ennoblisseur: PartenaireDelai }> {
+/** With them, Malterre's own closures (Console Administration › Usine, lib/fermetures-usine.ts,
+ *  Vincent 2026-12-29): the quality control, the reserve and the margin are counted in the factory's
+ *  working days. Spread as it is into `delaiAuPlusTot` and `dateSouhaiteeUrgence`. */
+export async function partenairesParDefaut(): Promise<{ tricoteur: PartenaireDelai; ennoblisseur: PartenaireDelai; fermeturesMalterre: Periode[] }> {
   const ids = [TRICOTEUR_DEFAUT, ENNOBLISSEUR_DEFAUT]
-  const [s, f] = await Promise.all([standards(ids), fermetures(ids)])
+  const [s, f, fermeturesMalterre] = await Promise.all([standards(ids), fermetures(ids), periodesUsine()])
   const de = (id: number): PartenaireDelai => ({ standards: s.get(id)!, fermetures: (f.get(id) ?? []).map(({ du, au }) => ({ du, au })) })
-  return { tricoteur: de(TRICOTEUR_DEFAUT), ennoblisseur: de(ENNOBLISSEUR_DEFAUT) }
+  return { tricoteur: de(TRICOTEUR_DEFAUT), ennoblisseur: de(ENNOBLISSEUR_DEFAUT), fermeturesMalterre }
 }
 
 /** Today as YYYYMMDD, local time. */

@@ -23,7 +23,9 @@ interface Standards {
   tricot_jours3: number
 }
 type Champ = keyof Standards
-interface Fermeture { id: number; du: string; au: string; motif: string | null }
+/** `usine`: a closure of the factory itself (console › Usine), which Tricotage
+ *  Malterre inherits: shown here, changed there. */
+interface Fermeture { id: number; du: string; au: string; motif: string | null; usine?: true }
 export interface DelaisPayload {
   standards: Standards
   stockes: { [K in Champ]: number | null } | null
@@ -142,7 +144,11 @@ function FermeturesInfo({ sousTraitantId, fermetures, isEditing }: { sousTraitan
             <div key={f.id} className="group flex items-center gap-2 text-sm">
               <span className="tabular-nums">{formatHfsqlDate(f.du)} → {formatHfsqlDate(f.au)}</span>
               {f.motif && <span className="text-xs text-muted-foreground truncate">{f.motif}</span>}
-              {isEditing && (
+              {f.usine && (
+                <span className="ml-auto flex-shrink-0 rounded-full border border-border/60 bg-zinc-100 px-1.5 py-0 text-[10px] font-medium text-muted-foreground cursor-pointer"
+                  title="Fermeture de l’usine, déclarée dans la console d’administration (Usine)">Usine</span>
+              )}
+              {isEditing && !f.usine && (
                 <Button variant="ghost" size="icon" className="h-6 w-6 ml-auto text-destructive hover:text-destructive opacity-0 group-hover:opacity-100"
                   title="Supprimer cette fermeture" disabled={retrait.isPending} onClick={() => retrait.mutate(f.id)}>
                   <Trash2 className="h-3 w-3" />

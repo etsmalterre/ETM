@@ -21,6 +21,10 @@
 //     RH › Entretiens of the company, as before. Migration
 //     0121_console_onglets_rh gave every RH member all of them.
 //
+//   • a menu of NO entity (Vincent 2026-12-29): Usine, the factory's closures,
+//     one calendar for the building. Its grant `screen_console_usine` is the
+//     whole right, reads and writes; it has no screen to hide (`ouvreMenu`).
+//
 // Unlike an ERP's screen keys, these are a security boundary: every console
 // route checks them (exigerConsole's `section`, lib/console-acces.ts; RH per
 // company, routes/rh.ts). The effective admin passes everywhere. Utilisateurs
@@ -74,7 +78,13 @@ const MENUS: readonly MenuConsole[] = [
   { id: 'compta', label: 'Comptabilité', ecrans: (['etm', 'trm'] as const).map((e) => ({ cle: `${e}_factures`, label: `${NOMS[e]} › Factures reçues` })) },
   { id: 'outils', label: 'Outils', ecrans: parEntite('etm', 'trm') },
   { id: 'inventaire', label: 'Inventaire', ecrans: parEntite('etm') },
+  // The factory's closures: no entity, so no screen under the menu.
+  { id: 'usine', label: 'Usine', ecrans: [] },
 ]
+
+/** The console's menus that belong to no entity (the foot of its sidebar,
+ *  Utilisateurs aside: the admin's alone, no key). */
+export type MenuGlobalConsole = 'usine'
 
 /** The menu and the screen a route's section of an entity is. */
 function cible(e: EntiteConsole, s: SectionConsole): { menu: string; ecran: string } {
@@ -146,6 +156,16 @@ export function ouvreOnglet(granted: ReadonlySet<string>, e: EntiteConsole, ongl
   if (!ouvre(granted, e, 'rh_employes')) return false
   if (!granted.has(cleOnglet(e, onglet))) return false
   return onglet !== 'entretiens' || ouvre(granted, e, 'rh_entretiens')
+}
+
+/** Whether these keys open a menu of no entity: its grant, nothing else. */
+export const ouvreMenu = (granted: ReadonlySet<string>, menu: MenuGlobalConsole): boolean => granted.has(cleMenu(menu))
+
+/** Whether a user may open a menu of no entity (exigerMenuConsole). */
+export async function menuConsoleOuvert(userId: number | undefined, admin: boolean, menu: MenuGlobalConsole): Promise<boolean> {
+  if (admin) return true
+  if (!userId) return false
+  return ouvreMenu(new Set(await getConsolePermissions(userId)), menu)
 }
 
 export interface DroitsConsole {

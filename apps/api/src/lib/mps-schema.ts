@@ -3932,6 +3932,25 @@ ${grantApi('SELECT, INSERT, DELETE', 'sage_document')}
 ${grantApi('USAGE, SELECT', 'SEQUENCE sage_document_id_seq')}
 `,
   },
+  {
+    // The factory's own closures (Vincent 2026-12-29): ONE calendar for the
+    // building (ETS Malterre, Tricotage Malterre, Expéditions), entered in the
+    // Console Administration › Usine. Same shape as a partner's (fermeture_sst).
+    name: '0141_fermeture_usine',
+    sql: `
+CREATE TABLE fermeture_usine (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  du date NOT NULL,
+  au date NOT NULL CHECK (au >= du),
+  motif text,
+  saisi_le timestamptz NOT NULL DEFAULT now(),
+  saisi_par text
+);
+CREATE INDEX fermeture_usine_au ON fermeture_usine (au);
+${grantApi('SELECT, INSERT, UPDATE, DELETE', 'fermeture_usine')}
+${grantApi('USAGE, SELECT', 'SEQUENCE fermeture_usine_id_seq')}
+`,
+  },
 ]
 
 export interface MigrationStatus {

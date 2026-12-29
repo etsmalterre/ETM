@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { calculerCible, conforme, coupeeALaMain, detectionsActives, lundiParis, tableFixe, tablesCibles, type Poste } from './regles.js'
+import { calculerCible, conforme, coupeeALaMain, detectionsActives, lundiParis, plagesJours, tableFixe, tablesCibles, type Poste } from './regles.js'
 import { indexHeure, plagesLisibles, semaineDepuisLundi } from '../../reolink.js'
 import { msHeureParis } from '../../pointage-etat.js'
 
@@ -94,6 +94,58 @@ describe('calculerCible', () => {
     expect(table).toMatch(/^[01]{168}$/)
     expect(table[indexHeure(7, 2)]).toBe('1')
     expect(table[indexHeure(1, 6)]).toBe('0')
+  })
+})
+
+describe('calculerCible — the factory declared closed (v4)', () => {
+  // Christmas 2026 as it happened: last shift Wed 23/12 until 12h, closed from
+  // 24/12 to 03/01, back on Mon 04/01 at 5h. The week of 28/12 has no planning.
+  const noel = [{ du: '20261224', au: '20270103' }]
+  const postes = [poste('2026-12-23', 5, '2026-12-23', 12), poste('2027-01-04', 5, '2027-01-04', 13)]
+  const mardi = h('2026-12-29', 10)
+
+  it('a declared day alerts all day, even in a week without planning', () => {
+    const sans = calculerCible(postes, mardi)
+    expect(sans.semainesNonPlanifiees).toEqual(['2026-12-28'])
+    expect(sans.table[indexHeure(3, 10)]).toBe('0') // Wednesday 10h: the fixed schedule, nothing pushed
+
+    const { table, semainesNonPlanifiees, joursFermes } = calculerCible(postes, mardi, noel)
+    expect(semainesNonPlanifiees).toEqual([])
+    expect(joursFermes).toEqual(['2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03'])
+    for (const jour of [2, 3, 4, 5, 6, 7]) expect(table[indexHeure(jour, 10)]).toBe('1')
+    // Monday 04/01, the return: its shift 05–13 disarms 04h–13h, as on any planned week.
+    expect(table[indexHeure(1, 3)]).toBe('1')
+    expect(table[indexHeure(1, 4)]).toBe('0')
+    expect(table[indexHeure(1, 13)]).toBe('0')
+    expect(table[indexHeure(1, 14)]).toBe('1')
+  })
+
+  it('a shift planned on a declared day keeps its hours, margin included', () => {
+    const now = h('2026-10-05', 0, 20)
+    const toute = [{ du: '20261005', au: '20261011' }]
+    const { table, joursFermes } = calculerCible(semaineType, now, toute)
+    expect(joursFermes).toHaveLength(7)
+    expect(table).toBe(calculerCible(semaineType, now).table)
+    expect(semaineDepuisLundi(table).slice(0, 24)).toBe('1111' + '0'.repeat(18) + '11')
+  })
+
+  it('the open days of a week without planning keep the fixed schedule', () => {
+    const now2 = h('2026-10-08', 15)
+    const { table, semainesNonPlanifiees, joursFermes } = calculerCible(semaineType.slice(0, 4), now2, [{ du: '20261012', au: '20261013' }])
+    expect(joursFermes).toEqual(['2026-10-12', '2026-10-13'])
+    expect(semainesNonPlanifiees).toEqual(['2026-10-12'])
+    expect(table[indexHeure(1, 10)]).toBe('1') // Monday, declared closed
+    expect(table[indexHeure(2, 10)]).toBe('1') // Tuesday, declared closed
+    expect(table[indexHeure(3, 10)]).toBe('0') // Wednesday: fixed schedule
+  })
+})
+
+describe('plagesJours', () => {
+  it('joins consecutive days, across a month and a year', () => {
+    expect(plagesJours(['2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01'])).toBe('du 29/12 au 01/01')
+    expect(plagesJours(['2026-12-24'])).toBe('le 24/12')
+    expect(plagesJours(['2026-10-12', '2026-10-13', '2026-10-15'])).toBe('du 12/10 au 13/10, le 15/10')
+    expect(plagesJours([])).toBe('')
   })
 })
 

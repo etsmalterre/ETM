@@ -1,14 +1,24 @@
 import { describe, it, expect } from 'vitest'
-import { CONSOLE_PERMISSION_KEYS, CONSOLE_SCREEN_MENUS, cleMasque, cleMenu, cleOnglet, isConsoleKey, ouvre, ouvreOnglet, tousLesMenus } from './console-droits.js'
+import { CONSOLE_PERMISSION_KEYS, CONSOLE_SCREEN_MENUS, cleMasque, cleMenu, cleOnglet, isConsoleKey, ouvre, ouvreMenu, ouvreOnglet, tousLesMenus } from './console-droits.js'
 
 describe('Console Administration rights', () => {
   it('has the console sidebar menus, each with the entities it exists for', () => {
-    expect(CONSOLE_SCREEN_MENUS.map((m) => m.id)).toEqual(['agents', 'automates', 'taches', 'charge', 'rh', 'compta', 'outils', 'inventaire'])
+    expect(CONSOLE_SCREEN_MENUS.map((m) => m.id)).toEqual(['agents', 'automates', 'taches', 'charge', 'rh', 'compta', 'outils', 'inventaire', 'usine'])
     expect(CONSOLE_SCREEN_MENUS.find((m) => m.id === 'inventaire')!.screens.map((s) => s.label)).toEqual(['ETS Malterre'])
     expect(CONSOLE_SCREEN_MENUS.find((m) => m.id === 'rh')!.screens).toHaveLength(4)
     expect(cleMenu('rh')).toBe('screen_console_rh')
     expect(cleMasque('rh', 'trm_entretiens')).toBe('hide_console_rh_trm_entretiens')
-    expect(tousLesMenus()).toHaveLength(8)
+    expect(tousLesMenus()).toHaveLength(9)
+  })
+
+  it('opens Usine, a menu of no entity, by its grant alone', () => {
+    expect(CONSOLE_SCREEN_MENUS.find((m) => m.id === 'usine')!.screens).toEqual([])
+    expect(isConsoleKey('screen_console_usine')).toBe(true)
+    expect(ouvreMenu(new Set(['screen_console_usine']), 'usine')).toBe(true)
+    expect(ouvreMenu(new Set(['screen_console_outils']), 'usine')).toBe(false)
+    // No entity under it: nothing to hide, and no entity's section opens with it.
+    expect(isConsoleKey('hide_console_usine_etm')).toBe(false)
+    expect(ouvre(new Set(['screen_console_usine']), 'etm', 'outils')).toBe(false)
   })
 
   it('opens Comptabilité › Factures reçues per company, for whoever was given it', () => {
