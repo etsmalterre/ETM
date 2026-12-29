@@ -1,5 +1,6 @@
-﻿// Lecteur Sage : dès que Sage 50 (ex Ciel) est démarré, lit les écritures des dossiers de DOSSIERS et les envoie à l'API MPS.
-// La personne n'a rien à ouvrir : Sage rend un dossier à partir de son chemin, sans changer ce qui est à l'écran.
+﻿// Lecteur Sage : une fois par jour, quand un dossier de DOSSIERS est ouvert dans Sage 50 (ex Ciel), lit les écritures de tous
+// les dossiers de DOSSIERS, puis les documents du dossier affiché, et les envoie à l'API MPS. Un panneau le dit à la personne.
+// Pour les écritures, Sage rend un dossier à partir de son chemin, sans changer ce qui est à l'écran.
 // Se compile avec le compilateur livré avec Windows (C# 5), en 32 bits comme Sage : voir installer.ps1.
 //
 // ⚠️ LECTURE SEULE CÔTÉ PROGRAMME : les fonctions de Sage qui écrivent sont des emplacements « _nn » sans nom ni usage.
@@ -46,7 +47,8 @@ static class Programme {
   const int TABLE_MOUVEMENTS = 105014, TABLE_LIGNES = 105015;
   const int MVT_NUMERO = 1, MVT_MODIFIE = 44, LIGNE_MOUVEMENT = 1;
   static readonly string[] CHAMPS = { "NumUnic=2", "NumMvt=1", "NumLic=3", "DtEc=4", "CdeJrn=8", "CdeCpt=6", "LibLic=5", "NumPic=10", "MtDeb=13", "MtCred=14", "DtEch=17", "CdeLet=25", "DtLet=26", "CdeAna=21", "Status=29" };
-  static readonly TimeSpan ENTRE_COMPLETES = TimeSpan.FromHours(20), APRES_OUVERTURE = TimeSpan.FromSeconds(60), ENTRE_LECTURES = TimeSpan.FromMinutes(30), APRES_ECHEC = TimeSpan.FromMinutes(5);
+  // APRES_AFFICHAGE : le temps que Sage finisse d'ouvrir le dossier. ABSENTE : personne au clavier depuis ce temps = poste vide.
+  static readonly TimeSpan ENTRE_COMPLETES = TimeSpan.FromHours(20), APRES_AFFICHAGE = TimeSpan.FromSeconds(15), APRES_ECHEC = TimeSpan.FromHours(1), ABSENTE = TimeSpan.FromMinutes(3);
   static readonly string Dossier = AppDomain.CurrentDomain.BaseDirectory;
 
   delegate bool Rappel(IntPtr h, IntPtr l);
@@ -54,6 +56,15 @@ static class Programme {
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [StructLayout(LayoutKind.Sequential)] struct DerniereSaisie { public uint Taille, Quand; }
+  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref DerniereSaisie d);
+
+  // Quelqu'un est au clavier ou à la souris : rien ne part devant un poste vide ou verrouillé (Sage resté ouvert la nuit).
+  static bool Presente() {
+    var d = new DerniereSaisie { Taille = 8 };
+    return GetLastInputInfo(ref d) && unchecked((uint)Environment.TickCount - d.Quand) < ABSENTE.TotalMilliseconds;
+  }
 
   static void Note(string t) {
     try {
@@ -293,31 +304,33 @@ static class Programme {
     catch (Exception e) { Note(nom + " : DOCUMENTS, ÉCHEC, " + e.Message + (zip != null ? " (archive gardée : " + zip + ")" : "")); return 1; }
   }
 
-  // Une fois par jour et par dossier (Vincent, 2026-12-24) ; après un échec, un seul autre essai, une heure plus tard.
-  static string FichierJour(string nom) { return Path.Combine(Dossier, "documents-" + nom + ".txt"); }
-  static bool AFaire(string nom) {
-    string f = FichierJour(nom); if (!File.Exists(f)) return true;
-    var c = File.ReadAllText(f).Split('|'); DateTime quand; int essais; // date et heure du dernier essai | fait ou échec | nombre d'essais du jour
-    if (c.Length != 3 || !DateTime.TryParse(c[0], out quand) || !int.TryParse(c[2], out essais) || quand.Date != DateTime.Today) return true;
-    return c[1] == "échec" && essais < 2 && DateTime.Now > quand.AddHours(1);
+  // ---- Une fois par jour (Vincent, 2026-12-24 et 2026-12-29) : « ecritures » pour tous les dossiers ensemble,
+  // « documents-<nom> » pour chaque dossier. Après un échec, un seul autre essai, une heure plus tard.
+  static string FichierJour(string cle) { return Path.Combine(Dossier, cle + ".txt"); }
+  static bool DernierEssai(string cle, out DateTime quand, out bool fait, out int essais) {
+    quand = DateTime.MinValue; fait = false; essais = 0;
+    try {
+      var c = File.ReadAllText(FichierJour(cle)).Split('|'); // date et heure du dernier essai | fait ou échec | nombre d'essais ce jour-là
+      if (c.Length != 3 || !DateTime.TryParse(c[0], out quand) || !int.TryParse(c[2], out essais)) return false;
+      fait = c[1] == "fait"; return true;
+    } catch (IOException) { return false; }
   }
-  static void Marquer(string nom, int code) {
-    string f = FichierJour(nom); int essais = 1; if (File.Exists(f)) { var c = File.ReadAllText(f).Split('|'); DateTime q; int n; if (c.Length == 3 && DateTime.TryParse(c[0], out q) && q.Date == DateTime.Today && int.TryParse(c[2], out n)) essais = n + 1; }
+  static bool FaitAujourdhui(string cle) { DateTime q; bool fait; int n; return DernierEssai(cle, out q, out fait, out n) && fait && q.Date == DateTime.Today; }
+  static bool AFaire(string cle) {
+    DateTime q; bool fait; int n; if (!DernierEssai(cle, out q, out fait, out n) || q.Date != DateTime.Today) return true;
+    return !fait && n < 2 && DateTime.Now > q + APRES_ECHEC;
+  }
+  static bool Reessaiera(string cle) { DateTime q; bool fait; int n; return DernierEssai(cle, out q, out fait, out n) && q.Date == DateTime.Today && !fait && n < 2; }
+  static void Marquer(string cle, int code) {
+    DateTime q; bool fait; int n; int essais = (DernierEssai(cle, out q, out fait, out n) && q.Date == DateTime.Today) ? n + 1 : 1;
     if (code == 4) essais = 2; // Sage s'est figé : plus rien aujourd'hui
-    File.WriteAllText(f, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "|" + (code == 0 ? "fait" : "échec") + "|" + essais);
+    File.WriteAllText(FichierJour(cle), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "|" + (code == 0 ? "fait" : "échec") + "|" + essais);
   }
-
-  static void Recuperer(string nom) {
-    if (occupe) return;
-    occupe = true; icone.Text = "Lecteur Sage : récupère les documents";
-    icone.ShowBalloonTip(8000, "Documents de Sage", "Je récupère les documents de " + nom + ". Une fenêtre va s'ouvrir dans Sage puis se refermer : ne touche à rien pendant une minute.", ToolTipIcon.Info);
-    var ui = SynchronizationContext.Current;
-    ThreadPool.QueueUserWorkItem(_ => {
-      int code = Enfant("--documents \"" + nom + "\"", 900000); Marquer(nom, code);
-      ui.Post(__ => { occupe = false; icone.Text = "Lecteur Sage : documents " + (code == 0 ? "à jour à " : "en échec à ") + DateTime.Now.ToString("HH:mm");
-        icone.ShowBalloonTip(5000, "Documents de Sage", code == 0 ? "C'est fait, tu peux continuer." : "Ça n'a pas marché cette fois. Tu peux continuer à travailler.", code == 0 ? ToolTipIcon.Info : ToolTipIcon.Warning); }, null);
-    });
+  static string Etat(string cle) {
+    DateTime q; bool fait; int n; if (!DernierEssai(cle, out q, out fait, out n)) return "pas encore";
+    return (q.Date == DateTime.Today ? "aujourd'hui" : "le " + q.ToString("dd/MM")) + " à " + q.ToString("HH:mm") + (fait ? "" : ", sans succès");
   }
+  static string De(string nom) { return ("AEIOUYaeiouyÉé".IndexOf(nom[0]) >= 0 ? "d'" : "de ") + nom; }
 
   // Le travail dans un autre processus : si Sage ne répond pas, seul celui-là est arrêté.
   static int Enfant(string arguments, int delai) {
@@ -328,18 +341,66 @@ static class Programme {
     } catch (Exception e) { Note("ÉCHEC : " + e.Message); return 1; }
   }
 
-  static NotifyIcon icone; static bool lu; static int vu; static DateTime prochaine; static bool occupe;
-  static void Passer() {
-    if (occupe) return;
-    occupe = true; icone.Text = "Lecteur Sage : lecture en cours";
+  // ---- Ce que la personne voit. Les mêmes mots pour le vrai passage et pour --apercu.
+  static Panneau Ouvrir(IntPtr sage, string nom, bool ecritures, bool documents) {
+    var etapes = new List<string>();
+    if (ecritures) etapes.Add("Écritures " + string.Join(" et ", DOSSIERS.Select(d => De(d))));
+    if (documents) etapes.Add("Documents (PDF) " + De(nom));
+    var p = new Panneau((sage != IntPtr.Zero ? Screen.FromHandle(sage) : Screen.PrimaryScreen).WorkingArea, "Je récupère les données de Sage pour ETM",
+      "Ne touche pas à Sage pendant ce temps : " + (ecritures && documents ? "deux à trois minutes" : "une à deux minutes") + ". Je te préviens dès que c'est fini.", etapes.ToArray());
+    p.Show(); return p;
+  }
+  // `rate` : null, « ecritures » ou « documents ». Un échec ne demande rien à la personne : ni rouge, ni alarme.
+  static void Conclure(Panneau p, string rate, bool encore) {
+    if (rate == null) p.Finir("C'est terminé", "Tu peux reprendre ton travail dans Sage.", 15);
+    else p.Finir(rate == "ecritures" ? "Ça n'a pas marché cette fois" : "Les documents n'ont pas pu être récupérés",
+      "Rien de grave et rien à faire : tu peux travailler normalement dans Sage. Je réessaierai " + (encore ? "dans une heure." : "demain."), 30);
+  }
+
+  // La récupération, devant la personne : les écritures de tous les dossiers, puis les documents du dossier affiché.
+  // Les écritures d'abord : elles disent aussi que Sage va bien. Sans elles, les documents attendent le prochain essai.
+  static NotifyIcon icone; static bool occupe;
+  static void Collecter(string nom, bool ecritures, bool documents, DateTime pasAvant) {
+    occupe = true; icone.Text = "Lecteur Sage : récupération en cours";
+    var p = Ouvrir(Ecran.Fenetre(NumeroSage()), nom, ecritures, documents);
     var ui = SynchronizationContext.Current;
     ThreadPool.QueueUserWorkItem(_ => {
-      int code = Enfant("--une-fois", 600000); lu = code == 0;
-      ui.Post(__ => {
-        occupe = false; prochaine = DateTime.Now + (code == 0 ? ENTRE_LECTURES : APRES_ECHEC);
-        icone.Text = "Lecteur Sage : " + (code == 0 ? "à jour à " : code == 2 ? "Sage fermé, vu à " : "échec à ") + DateTime.Now.ToString("HH:mm");
+      var attente = pasAvant - DateTime.Now; if (attente > TimeSpan.Zero) Thread.Sleep(attente);
+      int i = 0; string rate = null;
+      if (ecritures) {
+        int n = i++; ui.Post(x => p.Etape(n, Panneau.EN_COURS), null);
+        int code = Enfant("--une-fois", 600000); Marquer("ecritures", code); if (code != 0) rate = "ecritures";
+        ui.Post(x => p.Etape(n, code == 0 ? Panneau.FAIT : Panneau.ECHEC), null);
+      }
+      if (documents) {
+        int n = i++;
+        if (rate != null) ui.Post(x => p.Etape(n, Panneau.REMIS), null);
+        else {
+          ui.Post(x => p.Etape(n, Panneau.EN_COURS), null);
+          int code = Enfant("--documents \"" + nom + "\"", 900000); Marquer("documents-" + nom, code); if (code != 0) rate = "documents";
+          ui.Post(x => p.Etape(n, code == 0 ? Panneau.FAIT : Panneau.ECHEC), null);
+        }
+      }
+      bool encore = rate != null && Reessaiera(rate == "ecritures" ? rate : "documents-" + nom);
+      ui.Post(x => {
+        occupe = false; icone.Text = "Lecteur Sage : " + (rate == null ? "à jour à " : "échec à ") + DateTime.Now.ToString("HH:mm");
+        Conclure(p, rate, encore);
       }, null);
     });
+  }
+
+  // Montre le panneau sans toucher à Sage ni à ETM : --apercu [echec].
+  static int Apercu(bool echec) {
+    var p = Ouvrir(IntPtr.Zero, DOSSIERS[0], true, true); int t = 0;
+    var h = new System.Windows.Forms.Timer { Interval = 4000 };
+    h.Tick += (s, e) => {
+      t++;
+      if (t == 1) p.Etape(0, Panneau.EN_COURS);
+      else if (t == 2) { p.Etape(0, Panneau.FAIT); p.Etape(1, Panneau.EN_COURS); }
+      else if (t == 3) { h.Stop(); p.Etape(1, echec ? Panneau.ECHEC : Panneau.FAIT); Conclure(p, echec ? "documents" : null, true); }
+    };
+    p.FormClosed += (s, e) => Application.Exit(); h.Start(); Application.Run();
+    return 0;
   }
 
   [STAThread]
@@ -347,35 +408,112 @@ static class Programme {
     if (args.Length > 0 && args[0] == "--une-fois") return UnPassage();
     if (args.Length >= 2 && args[0] == "--documents") return Documents(args[1], !args.Contains("sans-refaire"));
     if (args.Length == 4 && args[0] == "--essai") return Essai(args[1], args[2], args[3] == "tout");
+    // Net à l'écran pour ce qui s'affiche ; pas pour les passages ci-dessus, où Ecran.cs compare des positions à l'écran.
+    SetProcessDPIAware(); Application.EnableVisualStyles();
+    if (args.Length > 0 && args[0] == "--apercu") return Apercu(args.Contains("echec"));
     bool seul; using (var verrou = new Mutex(true, "MalterreLecteurSage", out seul)) {
       if (!seul) return 0;
-      Application.EnableVisualStyles();
       var menu = new ContextMenuStrip();
-      menu.Items.Add("Lire maintenant", null, (s, e) => Passer());
-      menu.Items.Add("Récupérer les documents", null, (s, e) => {
+      var cles = new[] { "ecritures" }.Concat(DOSSIERS.Select(d => "documents-" + d)).ToArray();
+      foreach (var c in cles) menu.Items.Add(c).Enabled = false;
+      menu.Opening += (s, e) => { for (int i = 0; i < cles.Length; i++) menu.Items[i].Text = (i == 0 ? "Écritures" : "Documents " + De(DOSSIERS[i - 1])) + " : " + Etat(cles[i]); };
+      menu.Items.Add(new ToolStripSeparator());
+      menu.Items.Add("Récupérer maintenant", null, (s, e) => {
         int sage = NumeroSage(); string nom = sage == 0 ? null : Ecran.DossierLibre(sage);
-        if (nom != null && Array.IndexOf(DOSSIERS, nom) >= 0 && !occupe) Recuperer(nom);
-        else icone.ShowBalloonTip(6000, "Documents de Sage", occupe ? "Une lecture est en cours, réessaie dans une minute." : "Ouvre Ets Malterre ou Tricotage Malterre dans Sage, ferme les fenêtres de travail, puis réessaie.", ToolTipIcon.Warning);
+        if (nom != null && Array.IndexOf(DOSSIERS, nom) >= 0 && !occupe) Collecter(nom, true, true, DateTime.Now);
+        else icone.ShowBalloonTip(6000, "Lecteur Sage", occupe ? "Une récupération est déjà en cours." : "Ouvre Ets Malterre ou Tricotage Malterre dans Sage, ferme les fenêtres de travail, puis réessaie.", ToolTipIcon.Warning);
       });
       menu.Items.Add("Voir le journal", null, (s, e) => { string f = Path.Combine(Dossier, "journal.txt"); if (File.Exists(f)) Process.Start("notepad.exe", "\"" + f + "\""); });
       menu.Items.Add("Quitter", null, (s, e) => Application.Exit());
-      icone = new NotifyIcon { Icon = SystemIcons.Information, Text = "Lecteur Sage : attend Sage", ContextMenuStrip = menu, Visible = true };
+      var tete = Panneau.Mascotte(32) as Bitmap;
+      icone = new NotifyIcon { Icon = tete != null ? Icon.FromHandle(tete.GetHicon()) : SystemIcons.Information, Text = "Lecteur Sage : attend Sage", ContextMenuStrip = menu, Visible = true };
       SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
-      var horloge = new System.Windows.Forms.Timer { Interval = 10000 };
+      int vu = 0; string affiche = null; DateTime depuis = DateTime.MinValue;
+      var horloge = new System.Windows.Forms.Timer { Interval = 3000 };
       horloge.Tick += (s, e) => {
-        // Un autre numéro = Sage a été redémarré. Une fenêtre de Sage qui brouille un instant les titres ne compte pas.
-        int sage = NumeroSage(); bool ouvert = sage != 0 && Titres().Count > 0;
-        if (ouvert && sage != vu) { vu = sage; lu = false; prochaine = DateTime.Now + APRES_OUVERTURE; }
-        if (sage == 0 && vu != 0) { vu = 0; if (!occupe) icone.Text = "Lecteur Sage : attend Sage"; }
-        if (ouvert && DateTime.Now >= prochaine) Passer();
-        else if (ouvert && lu && !occupe) { // les écritures d'abord : elles disent aussi que Sage va bien
-          string nom = Ecran.DossierLibre(sage); if (nom != null && Array.IndexOf(DOSSIERS, nom) >= 0 && AFaire(nom)) Recuperer(nom);
-        }
+        if (occupe) return;
+        int sage = NumeroSage();
+        if (sage == 0) { if (vu != 0) { vu = 0; icone.Text = "Lecteur Sage : attend Sage"; } affiche = null; return; }
+        vu = sage;
+        // Le dossier affiché, Sage à l'accueil et libre : une saisie ouverte, et on attend qu'elle soit refermée.
+        string nom = Ecran.DossierLibre(sage);
+        if (nom == null || Array.IndexOf(DOSSIERS, nom) < 0) { affiche = null; return; }
+        if (nom != affiche) { affiche = nom; depuis = DateTime.Now; return; } // vu une première fois : on attend de le revoir
+        if (!Presente()) return;
+        bool ecritures = AFaire("ecritures"), documents = AFaire("documents-" + nom) && (ecritures || FaitAujourdhui("ecritures"));
+        if (ecritures || documents) Collecter(nom, ecritures, documents, depuis + APRES_AFFICHAGE);
       };
       horloge.Start(); Note("démarré");
       Application.Run();
       icone.Visible = false; Note("arrêté");
     }
     return 0;
+  }
+}
+
+// Le panneau qui dit à la personne ce qui se passe : en bas à droite de l'écran de Sage, au-dessus de tout, sans lui prendre
+// la main. Couleurs de Malterre (bleu marine, or). Il reste pendant le travail ; à la fin il se ferme tout seul, ou d'un clic.
+class Panneau : Form {
+  public const int A_VENIR = 0, EN_COURS = 1, FAIT = 2, ECHEC = 3, REMIS = 4;
+  static readonly Color MARINE = Color.FromArgb(0x14, 0x3D, 0x6B), OR = Color.FromArgb(0xF2, 0xB8, 0x0A), PALE = Color.FromArgb(0xC5, 0xD3, 0xE4);
+  readonly Rectangle zone; readonly string[] etapes; readonly float echelle; readonly List<Label> pile = new List<Label>(); readonly int gauche;
+  readonly Label titre, consigne, temps; readonly Label[] lignes; readonly Font normal = new Font("Segoe UI", 10f), gras = new Font("Segoe UI", 10f, FontStyle.Bold);
+  readonly System.Windows.Forms.Timer horloge = new System.Windows.Forms.Timer { Interval = 1000 }; readonly DateTime debut = DateTime.Now; DateTime fermeture = DateTime.MaxValue;
+  protected override bool ShowWithoutActivation { get { return true; } }
+  // sans activation, hors de la barre des tâches, au-dessus de tout
+  protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80 | 0x8; return p; } }
+  int P(int v) { return (int)Math.Round(v * echelle); }
+  /// Tricobot (tricobot.png, copie de apps/gmail-extension/static/icons/tricobot-128.png, rangée dans le programme par installer.ps1). Null s'il manque.
+  public static Image Mascotte(int cote) {
+    try {
+      using (var f = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("tricobot.png")) {
+        if (f == null) return null;
+        using (var source = Image.FromStream(f)) { var b = new Bitmap(cote, cote); using (var g = Graphics.FromImage(b)) { g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic; g.DrawImage(source, 0, 0, cote, cote); } return b; }
+      }
+    } catch (Exception) { return null; }
+  }
+  void Fermer() { if (fermeture != DateTime.MaxValue) Close(); }
+  Label Texte(string t, Font police, Color couleur, int apres) {
+    var l = new Label { Text = t, Font = police, ForeColor = couleur, AutoSize = false, UseMnemonic = false, Tag = apres };
+    l.Click += (s, e) => Fermer(); Controls.Add(l); pile.Add(l); return l;
+  }
+
+  public Panneau(Rectangle zone, string titre0, string consigne0, string[] etapes) {
+    this.zone = zone; this.etapes = etapes; using (var g = Graphics.FromHwnd(IntPtr.Zero)) echelle = g.DpiX / 96f;
+    FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual; ShowInTaskbar = false; BackColor = MARINE; AutoScaleMode = AutoScaleMode.None;
+    Controls.Add(new Panel { BackColor = OR, Bounds = new Rectangle(0, 0, P(6), 4000) });
+    var tricobot = Mascotte(P(64)); gauche = P(tricobot != null ? 102 : 26);
+    if (tricobot != null) { var image = new PictureBox { Image = tricobot, Bounds = new Rectangle(P(22), P(16), P(64), P(64)) }; image.Click += (s, e) => Fermer(); Controls.Add(image); }
+    Texte("LECTEUR SAGE", new Font("Segoe UI", 8f, FontStyle.Bold), OR, 4);
+    titre = Texte(titre0, new Font("Segoe UI", 13f, FontStyle.Bold), Color.White, 6); consigne = Texte(consigne0, normal, Color.White, 14);
+    lignes = new Label[etapes.Length]; for (int i = 0; i < etapes.Length; i++) lignes[i] = Texte("", normal, PALE, i == etapes.Length - 1 ? 14 : 5);
+    temps = Texte("Commencé il y a 0:00", new Font("Segoe UI", 8.5f), PALE, 0);
+    for (int i = 0; i < etapes.Length; i++) Etape(i, A_VENIR);
+    Click += (s, e) => Fermer(); FormClosed += (s, e) => horloge.Dispose();
+    horloge.Tick += (s, e) => {
+      if (DateTime.Now >= fermeture) { Close(); return; }
+      if (fermeture == DateTime.MaxValue) { var d = DateTime.Now - debut; temps.Text = "Commencé il y a " + (int)d.TotalMinutes + ":" + d.Seconds.ToString("00"); }
+    };
+    horloge.Start();
+  }
+
+  public void Etape(int i, int etat) {
+    if (IsDisposed) return; var l = lignes[i]; string n = etapes[i];
+    l.Text = etat == EN_COURS ? "►  " + n + "…" : etat == FAIT ? "✓  " + n : etat == ECHEC ? "✕  " + n + " : pas cette fois" : etat == REMIS ? "○  " + n + " : remis à plus tard" : "○  " + n;
+    l.Font = etat == EN_COURS ? gras : normal; l.ForeColor = etat == EN_COURS || etat == FAIT ? Color.White : PALE;
+    Ranger();
+  }
+  public void Finir(string t, string c, int secondes) {
+    if (IsDisposed) return;
+    titre.Text = t; consigne.Text = c; temps.Text = "Ce message se ferme tout seul, ou d'un clic."; fermeture = DateTime.Now.AddSeconds(secondes); Ranger();
+  }
+  void Ranger() {
+    int dedans = P(404), large = gauche + dedans + P(20), y = P(16);
+    foreach (var l in pile) {
+      var s = TextRenderer.MeasureText(l.Text, l.Font, new Size(dedans, 0), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+      l.Bounds = new Rectangle(gauche, y, dedans, s.Height + 2); y += l.Height + P((int)l.Tag);
+    }
+    y = Math.Max(y, P(16 + 64)) + P(16); // jamais plus bas que Tricobot
+    Bounds = new Rectangle(zone.Right - large - P(16), zone.Bottom - y - P(16), large, y);
   }
 }

@@ -97,6 +97,8 @@ static class Ecran {
 
   static IntPtr Sage(int pid, Func<IntPtr, bool> f) { var r = IntPtr.Zero; EnumWindows((h, l) => { int p; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h) && f(h)) { r = h; return false; } return true; }, IntPtr.Zero); return r; }
   static IntPtr Principale(int pid) { return Sage(pid, h => Classe(h) == "CamMainFrame"); }
+  /// La fenêtre principale de Sage, pour savoir sur quel écran elle est. Zéro si elle n'est pas là.
+  public static IntPtr Fenetre(int pid) { return Principale(pid); }
   static IntPtr Business(int pid) { return Sage(pid, h => Titre(h) == FENETRE && Classe(h) == "CamDialog"); }
   static List<IntPtr> Onglets(IntPtr main) { var r = new List<IntPtr>(); EnumChildWindows(main, (h, l) => { if (Classe(h) == "CamDialog" && IsWindowVisible(h) && Titre(h) != "") r.Add(h); return true; }, IntPtr.Zero); return r; }
   static IntPtr Services(IntPtr main) { return Onglets(main).FirstOrDefault(h => Titre(h) == ONGLET); }

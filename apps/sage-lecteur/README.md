@@ -1,6 +1,20 @@
 # Lecteur Sage
 
-Lit les écritures de Sage 50 (ex Ciel) et les envoie à l'API (`/api/sage`). Il n'écrit jamais dans Sage.
+Lit les écritures et les documents de Sage 50 (ex Ciel) et les envoie à l'API (`/api/sage`). Il n'écrit jamais dans Sage.
+
+## Quand : une récupération par jour, devant la personne (Vincent, 2026-12-29)
+
+- **Déclencheur** : un dossier de `DOSSIERS` affiché dans Sage, à l'accueil, sans fenêtre de travail, et quelqu'un au clavier
+  (jamais devant un poste vide : Sage resté ouvert la nuit attend le matin).
+- **Ce qui part** : les écritures de TOUS les dossiers (`ecritures.txt`), puis les documents du dossier AFFICHÉ
+  (`documents-<nom>.txt`), chacun une fois par jour. Ouvrir l'autre dossier dans la journée ne prend que ses documents.
+  Plus de relecture toutes les 30 minutes.
+- **Échec** : un seul autre essai, une heure plus tard ; sans écritures réussies, pas de documents.
+- **Le panneau** (`Panneau`, en bas à droite de l'écran de Sage, Tricobot, couleurs de Malterre) dit de ne pas toucher à Sage,
+  coche chaque étape, annonce la fin et se ferme seul. Un échec ne demande rien à la personne : ni rouge, ni alarme.
+  Le voir sans Sage ni ETM : `LecteurSage.exe --apercu [echec]`.
+- **Icône près de l'horloge** : dernière récupération de chaque chose, « Récupérer maintenant » (tout, sans attendre demain).
+- Durées mesurées sur le PC de Vincent : écritures 100 s en relecture complète (une par jour), 15 s sinon ; documents 50 s.
 
 - **Installer** : `installer.ps1 -Api <adresse> -Cle <SAGE_TOKEN>` ; sans argument pour recompiler ; `-Retirer`.
 - **Autre PC** : `preparer-cle-usb.ps1 -Vers <dossier>` (contient la clé : à effacer après usage).
@@ -11,8 +25,7 @@ Lit les écritures de Sage 50 (ex Ciel) et les envoie à l'API (`/api/sage`). Il
 
 ## Les documents (Sage Business Docs), `Ecran.cs`
 
-- **Quand** : une fois par jour et par dossier, à l'ouverture de Sage (après les écritures), sur le dossier AFFICHÉ, si aucune
-  fenêtre de travail n'est ouverte ; ou par le bouton « Récupérer les documents » (Vincent, 2026-12-24).
+- **Quand** : voir plus haut ; toujours sur le dossier AFFICHÉ, après les écritures.
 - **Comment** : Sage n'a que son écran. On appuie ses boutons par leur nom ou leur identifiant, sans souris :
   Services Connectés > Sage Business Docs > Gérer le service > Récupérer mes fichiers, puis le zip seul (il contient l'index).
 - **Le lien** : colonne « Liens » de l'index, `NumMvt|<n>` ; sans lui, le document est en « bannette », pas encore saisi.

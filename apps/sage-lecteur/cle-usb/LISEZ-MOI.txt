@@ -1,22 +1,29 @@
 ﻿LECTEUR SAGE - installation chez Isa
 
 1. Ouvre Sage, puis ouvre une fois « Ets Malterre » et une fois
-   « Tricotage Malterre ». Laisse Sage ouvert.
+   « Tricotage Malterre ». Laisse Sage ouvert sur l'un des deux,
+   sans fenêtre de travail ouverte.
 2. Double-clique sur INSTALLER.
 3. Il doit afficher « TOUT EST BON ». Sinon, règle ce qu'il indique
    et relance INSTALLER.
-4. Attends 3 minutes, puis clic droit sur l'icône près de l'horloge
-   > « Voir le journal ». Il doit y avoir une ligne « Ets Malterre »
-   et une ligne « Tricotage Malterre », sans échec.
+4. En moins d'une minute, Tricobot affiche un message en bas à droite
+   de l'écran : « Je récupère les données de Sage pour ETM ».
+   Ne touche pas à Sage tant qu'il est là (deux à trois minutes) :
+   une fenêtre s'ouvre dans Sage et se referme toute seule.
+   Il se termine par « C'est terminé ».
 
-5. Une bulle annonce la récupération des documents : ne touche à rien
-   pendant une minute. Une fenêtre s'ouvre dans Sage et se referme.
+C'est fini. Ensuite, une fois par jour, à l'ouverture d'un dossier
+dans Sage, le même message revient et récupère :
+- les écritures d'Ets Malterre et de Tricotage Malterre ;
+- les documents (PDF) du dossier ouvert. Si tu ouvres l'autre dossier
+  dans la journée, il prend aussi ses documents (une minute).
+Le reste de la journée, il ne fait plus rien.
 
-C'est fini. Ensuite, tout est automatique :
-- les écritures, dès qu'un dossier est ouvert dans Sage ;
-- les documents (PDF), une fois par jour pour chaque dossier ouvert.
-  Pour les avoir tout de suite : clic droit sur l'icône
-  > « Récupérer les documents ».
+Près de l'horloge, clic droit sur la tête de Tricobot :
+- en haut, la date de la dernière récupération ;
+- « Récupérer maintenant » pour ne pas attendre demain ;
+- « Voir le journal » si quelque chose ne va pas.
+
 Le programme n'écrit et ne supprime jamais rien dans Sage.
 
 Pour l'enlever : RETIRER.
